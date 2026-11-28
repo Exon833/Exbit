@@ -422,10 +422,12 @@ test: $(TEST_BINS) $(TEST_PLUGINS) $(ALL_WINE) $(ALL_WINEFIX) $(ALL_WIN_TEST) $(
 # (make test TESTS=build/tests/test_plugin_speed), not by test-affected and the pre-push hook
 BENCHMARKS := $(BUILD)/tests/test_plugin_speed$(EXE)
 # only the tests the change from commit BASE reaches (tools/affected_tests.sh), benchmarks left out; every test if it
-# can't tell
+# can't tell; and of those only the ones not passed already on the code and data they have now (a test that passes
+# leaves a stamp: tools/passed_already.sh)
 test-affected: $(TEST_BINS) $(TEST_PLUGINS) $(ALL_WINE) $(ALL_WINEFIX) $(ALL_WIN_TEST) $(ALL_SPEED_REFERENCE)
 	@t=$$(tools/affected_tests.sh $(BASE)) || t="$(TEST_BINS)"; \
 	t=$$(for x in $$t; do case " $(BENCHMARKS) " in *" $$x "*) echo "== $$x: a benchmark, run by hand" >&2 ;; *) echo $$x ;; esac; done); \
+	t=$$(for x in $$t; do if tools/passed_already.sh $$x; then echo "== $$x: passed already on this code" >&2; else echo $$x; fi; done); \
 	t=$$(echo $$t); \
 	if [ -z "$$t" ]; then echo "== no test reaches this change"; \
 	else echo "== $$(echo $$t | wc -w) of $(words $(TEST_BINS)) tests reach this change"; \

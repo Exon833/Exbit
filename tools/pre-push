@@ -1,5 +1,5 @@
 #!/bin/sh
-# Git's pre-push hook: the tests the pushed commits reach run before a push (`make test-affected`, picked by
+# Git's pre-push hook: the tests the pushed commits reach (and not passed since they last changed) run before a push (`make test-affected`, picked by
 # tools/affected_tests.sh from what the remote already has); every test when that can't be told. Installed by
 # `make hooks` (a link in .git/hooks); `git push --no-verify` skips it once. Not for the unstable branch (pushed
 # untested), the webpage's gh-pages branch, tags (the release's) or a branch being deleted.
@@ -28,9 +28,9 @@ while read -r localRef localSha remoteRef remoteSha; do
     base=$from
 done
 [ "$need" = 1 ] || exit 0
-if [ "$all" = 1 ]; then
-    echo "pre-push: make test, every test (git push --no-verify skips it)"
-    exec make -j"$(nproc)" test
+if [ "$all" = 1 ]; then  # (every test, but those passed already on the code they have now: make test-affected's own)
+    echo "pre-push: make test-affected, every test not passed since it last changed (git push --no-verify skips it)"
+    exec make -j"$(nproc)" test-affected BASE=
 fi
 echo "pre-push: make test-affected BASE=$(git rev-parse --short "$base") (git push --no-verify skips it)"
 exec make -j"$(nproc)" test-affected BASE="$base"
