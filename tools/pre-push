@@ -11,6 +11,12 @@ while read -r localRef localSha remoteRef remoteSha; do
     refs/heads/unstable | refs/heads/gh-pages | refs/tags/*) continue ;;
     esac
     [ "$localSha" = "$zero" ] && continue
+    # every push to main is a new version: VERSION's feature or bug fix number raised (the major on request)
+    if [ "$remoteRef" = refs/heads/main ] && [ "$remoteSha" != "$zero" ] &&
+        [ "$(git show "$localSha:VERSION" 2>/dev/null)" = "$(git show "$remoteSha:VERSION" 2>/dev/null)" ]; then
+        echo "pre-push: VERSION is still $(git show "$localSha:VERSION" 2>/dev/null): raise the feature or bug fix number" >&2
+        exit 1
+    fi
     need=1
     # from what the remote has (a new branch: from where it left main); unknown, or not what is checked out: all
     from=$remoteSha

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds build/appimage/Exbit-<version>-x86_64.AppImage, and with --publish makes it a GitHub release
-# (one is made and published before every push). The version is the build's time, UTC:
-# YEAR.MONTH.DAY.HOUR.MINUTE.SECOND (VERSION=... gives another); the release's tag is the same, on HEAD.
+# (one is made and published before every push). The version is the VERSION file's, MAJOR.FEATURE.FIX
+# (VERSION=... gives another); the release's tag is the same, on HEAD.
 #
 #   tools/appimage.sh             build it (make appimage)
 #   tools/appimage.sh --publish   build it, push its tag and publish the release with it (gh, logged in)
@@ -27,7 +27,11 @@ if [ "$publish" = 1 ]; then
     [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes: commit them first" >&2; exit 1; }
 fi
 
-version=${VERSION:-$(date -u +%Y.%m.%d.%H.%M.%S)}
+version=${VERSION:-$(cat VERSION)}
+echo "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || { echo "VERSION isn't MAJOR.FEATURE.FIX: $version" >&2; exit 1; }
+if [ "$publish" = 1 ] && git rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+    echo "$version is released already: raise the feature or bug fix number in VERSION" >&2; exit 1
+fi
 out=build/appimage
 app=$out/Exbit.AppDir
 image=$out/Exbit-$version-x86_64.AppImage

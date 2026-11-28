@@ -4,7 +4,7 @@
 #   make DEBUG=1    build ./exbit-debug with -O0 -g and sanitizers (objects in build-debug/)
 #   make test       build and run the unit tests (tests/*.cpp), the worst-case runs too (tests/test_stress.cpp)
 #   make hooks      run `make test` before every git push (tools/pre-push; --no-verify skips it once)
-#   make appimage   build build/appimage/Exbit-<YEAR.MONTH.DAY.HOUR.MINUTE.SECOND>-x86_64.AppImage
+#   make appimage   build build/appimage/Exbit-<VERSION>-x86_64.AppImage
 #   make publish    the same, published as a GitHub release (before every push; tools/appimage.sh)
 #   make clean
 #
@@ -48,9 +48,15 @@ else
 endif
 TARGET := $(TARGET)$(EXE)
 
+# the release's version, MAJOR.FEATURE.FIX (the VERSION file: raised with every push to main)
+EXBIT_VERSION := $(shell cat VERSION 2>/dev/null || echo 0.0.0)
+VERSION_PARTS := $(subst ., ,$(EXBIT_VERSION))
+WINDRES_VERSION := -DEXBIT_MAJOR=$(word 1,$(VERSION_PARTS)) -DEXBIT_FEATURE=$(word 2,$(VERSION_PARTS)) \
+                   -DEXBIT_FIX=$(word 3,$(VERSION_PARTS))
 CXXFLAGS ?=
 CXXFLAGS += -std=c++17 $(OPT) -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-            -MMD -MP -Isrc -pthread -DEXBIT_COMMIT='"$(shell git rev-parse HEAD 2>/dev/null)"'
+            -MMD -MP -Isrc -pthread -DEXBIT_COMMIT='"$(shell git rev-parse HEAD 2>/dev/null)"' \
+            -DEXBIT_VERSION='"$(EXBIT_VERSION)"'
 LDLIBS   := -ldl -pthread -lm
 
 SRCS  := $(shell find src -name '*.cpp' -not -path 'src/winehost/*' | sort)
@@ -223,9 +229,9 @@ build/pluginhost32/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(MINGW32_ENV) $(MINGW32) $(HOST_FLAGS) -c $< -o $@
 
-build/pluginhost32/manifest.res.o: src/platform/exbit_win.rc src/platform/exbit_win.manifest src/platform/exbit_win.ico
+build/pluginhost32/manifest.res.o: src/platform/exbit_win.rc src/platform/exbit_win.manifest src/platform/exbit_win.ico VERSION
 	@mkdir -p $(dir $@)
-	$(MINGW32_ENV) $(dir $(MINGW32))windres -I src/platform -O coff -o $@ $<
+	$(MINGW32_ENV) $(dir $(MINGW32))windres $(WINDRES_VERSION) -I src/platform -O coff -o $@ $<
 endif
 
 hooks:
@@ -316,9 +322,9 @@ build/winehost/%.o: %.cpp
 $(TARGET): $(OBJS) $(WIN_RES)
 	$(CXX) $(LDOPT) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/src/platform/exbit_win.res.o: src/platform/exbit_win.rc src/platform/exbit_win.manifest src/platform/exbit_win.ico
+$(BUILD)/src/platform/exbit_win.res.o: src/platform/exbit_win.rc src/platform/exbit_win.manifest src/platform/exbit_win.ico VERSION
 	@mkdir -p $(dir $@)
-	windres -I src/platform -O coff -o $@ $<
+	windres $(WINDRES_VERSION) -I src/platform -O coff -o $@ $<
 
 $(BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
