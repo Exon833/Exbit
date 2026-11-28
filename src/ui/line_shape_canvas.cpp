@@ -316,7 +316,7 @@ bool LineShapeCanvas::textCells(int cols, int rows, std::vector<ui::TextCell>& c
     for (int col = 0; col < cols; col++) cell(rowOf(0), col) = ui::TextCell{U'─', 4, 9, 0};  // ─ (blue: dim)
     for (int col = 0; col < cols; col++) {
         double phase = cols > 1 ? std::min((double)col / (cols - 1), ALMOST_ONE) : 0;
-        cell(rowOf(subsynth::lineShapeValue(safe, phase)), col) = ui::TextCell{U'•', 2, 9, 0};  // •
+        cell(rowOf(subsynth::lineShapeValue(safe, phase)), col) = ui::TextCell{U'●', 2, 9, 0};  // ● (as WaveCanvas plots)
     }
     const int chosen = std::clamp(selected, 0, (int)safe.points.size() - 1);
     for (int i = 0; i < (int)safe.points.size(); i++)  // ● (the chosen one reversed: tui::Reverse)
