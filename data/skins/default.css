@@ -1022,7 +1022,8 @@ SamplerDialog { padding: 9px; row-gap: 6px; }
 /* The built-in synth's window (SynthDialog: padding, row-gap) and its page of knobs (SynthPage: its text's colour and
    font): ::section a section's box, ::title its title, ::knob, ::pointer and ::arc a knob and its value, ::choice a
    choice's box, ::current the control with the keyboard, ::handle a source's ⊕ (its background-color: else the
-   source's colour), ::target a knob the dragged source can modulate, ::env1 ::env2 ::lfo each source's ring. */
+   source's colour), ::target a knob the dragged source can modulate, ::chip a source's chip in the strip along the
+   top, ::env1 ::env2 ::lfo ::env3 ::lfo2 ::lfo3 ::velocity ::key ::random ::macro1 … ::macro4 each source's ring. */
 SynthDialog { padding: 9px; row-gap: 6px; }
 SynthPage { color: var(--window-text); }
 SynthPage::section { background-color: var(--panel); border: 1px solid var(--frame-edge); border-radius: 4px; }
@@ -1036,6 +1037,17 @@ SynthPage::handle { color: var(--window); }
 SynthPage::env1 { color: #f0b43c; stroke-width: 2.5px; }
 SynthPage::env2 { color: #5ac878; stroke-width: 2.5px; }
 SynthPage::lfo { color: color-mix(in srgb, #5aa0f0 70%, var(--window-text)); stroke-width: 2.5px; }  /* (3:1 on light skins too) */
+SynthPage::chip { background-color: var(--panel); border: 1px solid var(--frame-edge); border-radius: 11px; color: var(--window-text); }
+SynthPage::env3 { color: color-mix(in srgb, #e6784a 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::lfo2 { color: color-mix(in srgb, #9678f0 75%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::lfo3 { color: color-mix(in srgb, #46c8d2 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::velocity { color: color-mix(in srgb, #f06ea0 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::key { color: color-mix(in srgb, #c8c85a 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::random { color: color-mix(in srgb, #aaaaaa 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::macro1 { color: color-mix(in srgb, #aadc32 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::macro2 { color: color-mix(in srgb, #dc5050 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::macro3 { color: color-mix(in srgb, #6e78ff 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::macro4 { color: color-mix(in srgb, #3c9678 80%, var(--window-text)); stroke-width: 2.5px; }
 /* the Drawn synth's canvas (ui/wave_canvas.h): its background, the wave (color); ::grid the centre line and
    quarters, ::cursor the keyboard's point */
 WaveCanvas { background-color: var(--base); color: var(--accent); }

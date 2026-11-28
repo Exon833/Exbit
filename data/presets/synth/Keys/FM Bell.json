@@ -1,0 +1,33 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "FM Bell",
+  "category": "Keys",
+  "params": {
+    "osc1_wave": 0,
+    "osc1_warp": 9,
+    "osc1_warp_amount": 0.55,
+    "osc2_wave": 0,
+    "osc2_octave": 2,
+    "osc2_semi": 0,
+    "osc2_level": 0,
+    "env1_decay": 2.5,
+    "env1_sustain": 0,
+    "env1_release": 1.2,
+    "env3_decay": 1.2,
+    "fx_reverb_on": 1,
+    "fx_reverb_mix": 30
+  },
+  "mods": [
+    {
+      "source": "env3",
+      "target": "osc1_warp_amount",
+      "depth": 0.35
+    },
+    {
+      "source": "velocity",
+      "target": "osc1_warp_amount",
+      "depth": 0.2
+    }
+  ]
+}

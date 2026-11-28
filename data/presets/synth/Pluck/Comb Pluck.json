@@ -1,0 +1,29 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Comb Pluck",
+  "category": "Pluck",
+  "params": {
+    "osc1_level": 0.15,
+    "noise": 1,
+    "noise_color": 1,
+    "filter_model": 4,
+    "cutoff": 261.63,
+    "key_track": 1,
+    "resonance": 0.95,
+    "filter_morph": 0.4,
+    "env1_attack": 0.001,
+    "env1_decay": 0.9,
+    "env1_sustain": 0,
+    "env1_release": 0.4,
+    "fx_reverb_on": 1,
+    "fx_reverb_mix": 20
+  },
+  "mods": [
+    {
+      "source": "velocity",
+      "target": "filter_morph",
+      "depth": 0.4
+    }
+  ]
+}

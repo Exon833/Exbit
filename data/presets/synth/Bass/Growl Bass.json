@@ -1,0 +1,33 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Growl Bass",
+  "category": "Bass",
+  "params": {
+    "osc1_wave": 4,
+    "osc1_frame": 0.8,
+    "osc1_morph": 8,
+    "osc1_morph_amount": 0.3,
+    "lfo_sync": 6,
+    "filter_model": 2,
+    "cutoff": 900,
+    "resonance": 0.5,
+    "mono": 1,
+    "fx_distortion_on": 1,
+    "fx_distortion_type": 3,
+    "fx_distortion_drive": 14,
+    "fx_distortion_mix": 60
+  },
+  "mods": [
+    {
+      "source": "lfo",
+      "target": "osc1_morph_amount",
+      "depth": 0.6
+    },
+    {
+      "source": "lfo",
+      "target": "cutoff",
+      "depth": 0.25
+    }
+  ]
+}

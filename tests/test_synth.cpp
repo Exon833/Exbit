@@ -82,7 +82,7 @@ void testParams() {
     CHECK(b.mods.empty());
 }
 
-// 128 notes at once, unison 8, both oscillators and noise (2,048 oscillators), every modulation
+// 128 notes at once, unison MAX_UNISON, both oscillators and noise (2,048 oscillators), every modulation
 void testWorstCase() {
     Patch p = everything();
     std::vector<Note> notes;
@@ -92,9 +92,9 @@ void testWorstCase() {
     double took = util::wallClock() - t0;
     Stats st = stats(a->samples);
     double seconds = (double)a->frames() / SR;
-    printf("worst case: 128 voices x unison 8 x 2 oscillators + noise, %zu modulations: %.2f s for %.2f s of audio "
+    printf("worst case: 128 voices x unison %d x 2 oscillators + noise, %zu modulations: %.2f s for %.2f s of audio "
            "(real-time factor %.3f, %d cores), peak %.2f\n",
-           p.mods.size(), took, seconds, took / seconds, workers::availableCores(), st.peak);
+           MAX_UNISON, p.mods.size(), took, seconds, took / seconds, workers::availableCores(), st.peak);
     CHECK(st.finite);
     CHECK(st.peak > 0.01 && st.peak < 200);
     // the same, bit for bit, every time (and however many threads)

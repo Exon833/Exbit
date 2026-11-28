@@ -15,6 +15,13 @@
 
 #include "audio/fft.h"
 #include "audio/synth_patch.h"
+#include "audio/synth/colored_noise.h"
+#include "audio/synth/envelope.h"
+#include "audio/synth/filter_unit.h"
+#include "audio/synth/lfo.h"
+#include "audio/synth/random.h"
+#include "audio/synth/unison_stack.h"
+#include "audio/synth/wavetable.h"
 #include "audio/workers.h"
 #include "core/util.h"
 
@@ -29,19 +36,11 @@ constexpr double FILTER_ENV_OCT = 6;  // the filter's Env 2 amount at 100 %: oct
 constexpr double DRIFT_CENTS = 18;    // drift at 100 %: the slow pitch wander's reach…
 constexpr double DRIFT_OCT = 0.4;     // …the cutoff's…
 constexpr double DRIFT_STATIC = 6;    // …and each unison voice's own fixed detune (cents)
+constexpr int SPECTRAL_BLOCK = 256;   // frames between a spectral oscillator's new cycles (crossfaded across)
+constexpr double FM_DEPTH = 2.0;      // FM at full warp amount: the phase moved this many cycles at full level
 
-uint64_t mix64(uint64_t x) {  // (splitmix64's finalizer)
-    x ^= x >> 30;
-    x *= 0xbf58476d1ce4e5b9ULL;
-    x ^= x >> 27;
-    x *= 0x94d049bb133111ebULL;
-    x ^= x >> 31;
-    return x;
-}
-double unit(uint64_t& state) {  // [0, 1), and the state stepped on
-    state = mix64(state + 0x9e3779b97f4a7c15ULL);
-    return (double)(state >> 11) * (1.0 / 9007199254740992.0);
-}
+// [0, 1), and the state stepped on (synth/random.h)
+inline double unit(uint64_t& state) { return unitRandom(state); }
 
 // PolyBLEP: the band-limited step's residual around a wrap at t = 0 (t: the phase 0…1, dt: per frame)
 inline double blep(double t, double dt) {
@@ -134,66 +133,6 @@ void oscillate(int wave, double& phase, double dt, double width, float gainL, fl
     phase = p;
 }
 
-// Simper's trapezoidal state-variable filter (zero-delay feedback): stable for any g > 0, k > 0
-struct Svf {
-    double ic1 = 0, ic2 = 0;
-    inline double run(double x, double a1, double a2, double a3, double k, int type) {
-        double v3 = x - ic2;
-        double v1 = a1 * ic1 + a2 * v3;
-        double v2 = ic2 + a2 * ic1 + a3 * v3;
-        ic1 = 2 * v1 - ic1;
-        ic2 = 2 * v2 - ic2;
-        return type == LOWPASS ? v2 : type == HIGHPASS ? x - k * v1 - v2 : k * v1;
-    }
-};
-
-// an ADSR envelope, frame by frame: a linear attack, exponential decay and release (exactly 0 at its end)
-struct Env {
-    double a, d, s, r;  // frames, frames, level, frames
-    int stage = 0;      // 0 attack, 1 decay / sustain, 2 release, 3 done
-    double level = 0, x = 1, from = 0, dc = 0, rc = 0;
-    int64_t t = 0;
-    void start(double attackS, double decayS, double sustain, double releaseS, int sr) {
-        a = std::max(1.0, attackS * sr), d = std::max(1.0, decayS * sr), s = sustain, r = std::max(1.0, releaseS * sr);
-        dc = std::exp(-ENV_SHAPE / d), rc = std::exp(-ENV_SHAPE / r);
-    }
-    void letGo() {
-        if (stage >= 2) return;
-        stage = 2, from = level, x = 1, t = 0;
-    }
-    inline double next() {
-        switch (stage) {
-        case 0:
-            level += 1.0 / a;
-            if (level >= 1) level = 1, stage = 1;
-            break;
-        case 1: level = s + (level - s) * dc; break;
-        case 2: {
-            const double q = std::exp(-ENV_SHAPE);
-            x *= rc;
-            level = from * std::max(0.0, (x - q) / (1 - q));
-            if (++t >= (int64_t)r) level = 0, stage = 3;
-            break;
-        }
-        default: level = 0;
-        }
-        return level;
-    }
-};
-
-double lfoWave(int shape, double p, uint64_t seed, int64_t cycle) {
-    switch (shape) {
-    case 0: return std::sin(2 * PI * p);
-    case 1: return p < 0.5 ? 4 * p - 1 : 3 - 4 * p;
-    case 2: return 2 * p - 1;
-    case 3: return p < 0.5 ? 1 : -1;
-    default: {
-        uint64_t s = seed ^ ((uint64_t)cycle * 0x632be59bd9b4e019ULL);
-        return unit(s) * 2 - 1;
-    }
-    }
-}
-
 struct Part {
     int64_t at;        // frames into the voice
     double pitch, gain, pan;
@@ -211,6 +150,25 @@ struct Voice {
 
 double heardPitch(const Note& n) { return n.pitch + n.fine / 100; }
 
+// an oscillator's per-voice state: the unison voices' phases, and (the spectral path: wavetables, warps, morphs) the
+// band-limited cycle playing now and the one before it, crossfaded across each SPECTRAL_BLOCK
+struct OscState {
+    double phase[MAX_UNISON] = {};
+    bool spectral = false;     // played from cycles (else the PolyBLEP shapes, as ever)
+    bool modulates = false;    // another oscillator's FM or RM reads it (its mono output kept: `mono`)
+    std::vector<float> cycle, previous;
+    wavetable::Spectrum spectrum;
+    float mono[CONTROL] = {};  // its last block, mono, at full level (what FM and RM read, whatever its own level)
+};
+
+// the cents an oscillator's unison voice u (of n) is detuned by: the spread, its voices placed along the curve
+double unisonCents(const double* val, int u, int n) {
+    if (n <= 1) return 0.0;
+    double place = 2.0 * u / (n - 1) - 1;
+    if (val[UNISON_SHAPE] != 0) place = (place < 0 ? -1 : 1) * std::pow(std::fabs(place), std::pow(4.0, val[UNISON_SHAPE]));
+    return val[SPREAD] * place;
+}
+
 // the voice as stereo frames into l / r (resized)
 void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::vector<float>& outL,
                  std::vector<float>& outR) {
@@ -220,8 +178,10 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     outL.assign((size_t)n, 0.0f);
     outR.assign((size_t)n, 0.0f);
     const int unison = std::clamp((int)P[UNISON], 1, MAX_UNISON);  // (a patch made in code may hold anything)
-    const int ftype = std::clamp((int)P[F_TYPE], 0, 2);
-    const int waves[2] = {P.drawn ? DRAWN : (int)P[O1_WAVE], (int)P[O2_WAVE]};
+    int waves[OSCILLATORS];
+    for (int o = 0; o < OSCILLATORS; o++)
+        waves[o] = std::clamp((int)P[OSC[o].wave], 0, TABLE_WAVES + wavetable::TABLES - 1);
+    if (P.drawn) waves[0] = DRAWN;
     std::vector<float> table;  // (a Drawn synth's Osc 1: band-limited for the voice's highest pitch, as tuned)
     if (P.drawn && P.drawn->size() >= 2) {
         double top = voice.fromPitch;
@@ -229,10 +189,8 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         top += 12 * P[O1_OCT] + P[O1_SEMI] + (P[O1_FINE] + P[SPREAD] + std::abs(DRIFT_STATIC) + DRIFT_CENTS) / 100;
         table = drawnTable(*P.drawn, 440.0 * std::pow(2.0, (top - 69) / 12), sr);
     }
-    const int lfoShape = (int)P[LFO_SHAPE];
-    const int sync = std::clamp((int)P[LFO_SYNC], 0, 11);
-    const bool retrig = P[LFO_RETRIG] >= 0.5;
     uint64_t rng = mix64(voice.seed);
+    uint64_t moreRng = mix64(voice.seed ^ 0x5bd1e9955bd1e995ULL);  // (what the synth grew: apart, so old voices stay)
 
     // what modulates what
     double base[PARAMS];
@@ -249,41 +207,115 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     double val[PARAMS];
     for (int p = 0; p < PARAMS; p++) val[p] = P[p];
     // (an oscillator silent with nothing raising its level isn't worked out)
-    bool oscOn[2] = {P[O1_LEVEL] > 0 || modded[O1_LEVEL], P[O2_LEVEL] > 0 || modded[O2_LEVEL]};
+    bool oscOn[OSCILLATORS];
+    for (int o = 0; o < OSCILLATORS; o++) oscOn[o] = P[OSC[o].level] > 0 || modded[OSC[o].level];
     bool noiseOn = P[NOISE] > 0 || modded[NOISE];
+    const int noiseColor = std::clamp((int)P[NOISE_COLOR], 0, 2);
+
+    // where each sound goes: filter 1, filter 2, both, or past the filters (only what is used is summed: an old
+    // patch's sound takes the same additions, bit for bit)
+    int dest[OSCILLATORS + 1];
+    for (int o = 0; o <= OSCILLATORS; o++) dest[o] = std::clamp((int)P[o < OSCILLATORS ? OSC[o].dest : NOISE_DEST], 0, 3);
+    const bool filter2On = P[F2_ON] >= 0.5, serial = P[F_ROUTING] >= 0.5;
+    bool toFilter2 = false, toDirect = false;
+    for (int o = 0; o <= OSCILLATORS; o++)
+        if (o == OSCILLATORS ? noiseOn : oscOn[o]) {
+            toFilter2 |= dest[o] == TO_FILTER2 || dest[o] == TO_BOTH;
+            toDirect |= dest[o] == TO_DIRECT;
+        }
+
+    // each oscillator's warp (a phase warp, or FM / RM from another oscillator) and whether it plays from cycles
+    OscState osc[OSCILLATORS];
+    int warpOf[OSCILLATORS], modFrom[OSCILLATORS];
+    bool ringMod[OSCILLATORS];
+    for (int o = 0; o < OSCILLATORS; o++) {
+        int w = std::clamp((int)P[OSC[o].warp], 0, wavetable::PHASE_WARPS + 2 * (OSCILLATORS - 1) - 1);
+        warpOf[o] = w < wavetable::PHASE_WARPS ? w : wavetable::WARP_NONE;
+        modFrom[o] = -1, ringMod[o] = false;
+        if (w >= wavetable::PHASE_WARPS) {  // FM / RM: from the other oscillators, in their order
+            int k = w - wavetable::PHASE_WARPS, other = k % (OSCILLATORS - 1);
+            ringMod[o] = k >= OSCILLATORS - 1;
+            modFrom[o] = other >= o ? other + 1 : other;
+            if (oscOn[o]) osc[modFrom[o]].modulates = true;  // (a modulator runs even at level 0: heard only through o)
+        }
+        osc[o].spectral = waves[o] != DRAWN &&
+                          (waves[o] >= TABLE_WAVES || warpOf[o] != wavetable::WARP_NONE || modFrom[o] >= 0 ||
+                           std::clamp((int)P[OSC[o].morph], 0, wavetable::MORPHS - 1) != wavetable::MORPH_NONE);
+    }
+    // the order they are worked out in: an oscillator another one's FM / RM reads, first (the rest as ever)
+    int oscOrder[OSCILLATORS], ordered = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int o = 0; o < OSCILLATORS; o++)
+            if ((modFrom[o] < 0) == (pass == 0)) oscOrder[ordered++] = o;
 
     // the unison voices: start phases, places across the stereo field, fixed drift detunes
-    double phase[2][MAX_UNISON], uPan[MAX_UNISON], uDrift[MAX_UNISON];
+    double uPan[MAX_UNISON], uDrift[MAX_UNISON], uStack[MAX_UNISON];
     float uL[MAX_UNISON], uR[MAX_UNISON];
+    double weights[MAX_UNISON], weightSum = 0;
     for (int u = 0; u < unison; u++) {
-        for (int o = 0; o < 2; o++) phase[o][u] = unison > 1 ? unit(rng) : 0.0;
-        uPan[u] = unison > 1 ? 0.8 * (2.0 * u / (unison - 1) - 1) : 0.0;
+        double place = unison > 1 ? 2.0 * u / (unison - 1) - 1 : 0.0;
+        weights[u] = P[UNISON_BLEND] >= 1 ? 1.0 : 1 - (1 - P[UNISON_BLEND]) * std::fabs(place);
+        weightSum += weights[u] * weights[u];
+    }
+    for (int u = 0; u < unison; u++) {
+        for (int o = 0; o < 2; o++) osc[o].phase[u] = unison > 1 ? unit(rng) * P[UNISON_PHASE] : 0.0;
+        osc[2].phase[u] = unison > 1 ? unit(moreRng) * P[UNISON_PHASE] : 0.0;
+        uPan[u] = unison > 1 ? P[UNISON_WIDTH] * (2.0 * u / (unison - 1) - 1) : 0.0;
         uDrift[u] = (unit(rng) * 2 - 1) * DRIFT_STATIC * P[DRIFT];
+        uStack[u] = unisonStackSemitones((int)P[UNISON_STACK], u, unison);
         double l, r;
         note_props::panGains(uPan[u], l, r);
-        double norm = 1 / std::sqrt((double)unison);
+        double norm = P[UNISON_BLEND] >= 1 ? 1 / std::sqrt((double)unison) : weights[u] / std::sqrt(weightSum);
         uL[u] = (float)(l * norm), uR[u] = (float)(r * norm);
     }
-    bool stereo = unison > 1;
+    bool oscPanned = false;
+    for (int o = 0; o < OSCILLATORS; o++) oscPanned |= oscOn[o] && (P[OSC[o].pan] != 0 || modded[OSC[o].pan]);
+    // (a voice of one unison voice, unpanned, through filter 1 alone: one channel worked out, the other a copy)
+    bool stereo = unison > 1 || oscPanned || toFilter2 || toDirect;
     double driftRate[4], driftPhase[4];
     for (int k = 0; k < 4; k++) driftRate[k] = 0.08 + 0.35 * unit(rng), driftPhase[k] = unit(rng);
-    uint32_t noise = (uint32_t)(rng >> 32) | 1u;
+    ColoredNoise noise;
+    noise.state = (uint32_t)(rng >> 32) | 1u;
     uint64_t lfoSeed = mix64(rng);
+    const double randomSource = unit(moreRng);
 
-    Env e1, e2;
-    e1.start(P[E1_A], P[E1_D], P[E1_S], P[E1_R], sr);
-    e2.start(P[E2_A], P[E2_D], P[E2_S], P[E2_R], sr);
-    double lfoRate = sync > 0 ? 1.0 / (SYNC_BEATS[sync] * std::max(1e-3, beatS)) : P[LFO_RATE];
-    double lfoPhase = retrig ? 0.0 : wrap(voice.startS * lfoRate);
-    int64_t lfoCycle = retrig ? 0 : (int64_t)std::floor(voice.startS * lfoRate);
-    double src[SOURCES] = {0, 0, 0};
+    Envelope env[ENVELOPES];
+    for (int e = 0; e < ENVELOPES; e++) {
+        const EnvParams& ep = ENV[e];
+        env[e].start(P[ep.delay], P[ep.attack], P[ep.hold], P[ep.decay], P[ep.sustain], P[ep.release],
+                     P[ep.attackCurve], P[ep.curve], sr);
+    }
+    bool envUsed[ENVELOPES] = {true, true, false};  // (Env 3 only stepped when something listens)
+    LfoState lfo[LFOS];
+    double lfoRate[LFOS];
+    int lfoSync[LFOS];
+    bool lfoUsed[LFOS] = {true, false, false};
+    for (int r = 0; r < nRoutes; r++) {
+        if (routes[r].source == ENV3) envUsed[2] = true;
+        if (routes[r].source == LFO2) lfoUsed[1] = true;
+        if (routes[r].source == LFO3) lfoUsed[2] = true;
+    }
+    for (int l = 0; l < LFOS; l++) {
+        const LfoParams& lp = LFO_PARAMS[l];
+        lfoSync[l] = std::clamp((int)P[lp.sync], 0, 11);
+        bool retrig = P[lp.retrigger] >= 0.5;
+        lfoRate[l] = lfoSync[l] > 0 ? 1.0 / (SYNC_BEATS[lfoSync[l]] * std::max(1e-3, beatS)) : P[lp.rate];
+        double startPhase = retrig ? 0.0 : wrap(voice.startS * lfoRate[l]);
+        int64_t startCycle = retrig ? 0 : (int64_t)std::floor(voice.startS * lfoRate[l]);
+        uint64_t seed = l == 0 ? lfoSeed : mix64(moreRng + (uint64_t)l);
+        lfo[l].start((int)P[lp.shape], P[lp.phase], P[lp.fade], P[lp.oneShot] >= 0.5, seed, startPhase, startCycle);
+    }
+    double src[SOURCES] = {};
+    for (int m = 0; m < MACROS; m++) src[MACRO1_SOURCE + m] = P[MACRO1 + m];
+    src[RANDOM] = randomSource;
 
-    Svf fl, fr;
+    FilterUnit filterUnit[FILTERS][2];
     size_t part = 0;
     const Part* p0 = &voice.parts[0];
     double pitchFrom = voice.fromPitch, gainFrom = p0->gain, panFrom = p0->pan;
     double pitch = voice.fromPitch, gain = p0->gain, pan = p0->pan;
-    float bl[CONTROL], br[CONTROL];
+    // the sound of a block, by where it goes: filter 1, filter 2, past the filters
+    float bl[CONTROL], br[CONTROL], b2l[CONTROL], b2r[CONTROL], bdl[CONTROL], bdr[CONTROL];
     // a Drawn synth: what is drawn is what is heard: no filter, and the canvas's height full scale (its top 0 dBFS
     // at full velocity), where the other patches leave headroom (OUT_GAIN) for their resonance and unison
     const bool drawn = !table.empty();
@@ -303,25 +335,29 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         gain = gainFrom + (pt.gain - gainFrom) * along;
         pan = panFrom + (pt.pan - panFrom) * along;
 
-        // --- the modulation sources (Env 1 as it is now, Env 2 stepped a block, the LFO) ---
-        src[ENV1] = e1.level;
-        for (int k = 0; k < m; k++) {
-            if (i0 + k == voice.gate) e2.letGo();
-            e2.next();
+        // --- the modulation sources (Env 1 as it is now, the other envelopes stepped a block, the LFOs) ---
+        src[ENV1] = env[0].level;
+        for (int e = 1; e < ENVELOPES; e++) {
+            if (!envUsed[e]) continue;
+            for (int k = 0; k < m; k++) {
+                if (i0 + k == voice.gate) env[e].letGo();
+                env[e].next();
+            }
+            src[ENV_SOURCE[e]] = env[e].level;
         }
-        src[ENV2] = e2.level;
-        double rate = lfoRate;
-        if (sync == 0 && modded[LFO_RATE]) {
-            double nr = base[LFO_RATE];
-            for (int r = 0; r < nRoutes; r++)
-                if (routes[r].target == LFO_RATE) nr += routes[r].depth * src[routes[r].source];
-            rate = fromNorm(LFO_RATE, nr);
-        }
-        src[LFO] = lfoWave(lfoShape, lfoPhase, lfoSeed, lfoCycle);
-        lfoPhase += rate * m / sr;
-        if (lfoPhase >= 1) {
-            lfoCycle += (int64_t)lfoPhase;
-            lfoPhase -= std::floor(lfoPhase);
+        src[VELOCITY] = pt.gain;
+        src[KEY] = pt.pitch / 127;
+        for (int l = 0; l < LFOS; l++) {
+            if (!lfoUsed[l]) continue;
+            const int rateParam = LFO_PARAMS[l].rate;
+            double rate = lfoRate[l];
+            if (lfoSync[l] == 0 && modded[rateParam]) {
+                double nr = base[rateParam];
+                for (int r = 0; r < nRoutes; r++)
+                    if (routes[r].target == rateParam) nr += routes[r].depth * src[routes[r].source];
+                rate = fromNorm(rateParam, nr);
+            }
+            src[LFO_SOURCE[l]] = lfo[l].advance(rate * m / sr, (double)m / sr);
         }
         if (nRoutes) {
             double norm[PARAMS];
@@ -342,58 +378,140 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         // --- the oscillators, a block ---
         std::fill(bl, bl + m, 0.0f);
         std::fill(br, br + m, 0.0f);
-        for (int o = 0; o < 2; o++) {
-            if (!oscOn[o]) continue;
-            int b = o ? O2_WAVE : O1_WAVE;
-            double level = std::clamp(val[b + 4], 0.0, 1.0);
-            if (level <= 0) continue;
-            double semis = pitch + 12 * P[b + 1] + val[b + 2] + (val[b + 3] + driftCents) / 100;
-            double width = std::clamp(val[b + 5], 0.05, 0.95);
+        if (toFilter2) std::fill(b2l, b2l + m, 0.0f), std::fill(b2r, b2r + m, 0.0f);
+        if (toDirect) std::fill(bdl, bdl + m, 0.0f), std::fill(bdr, bdr + m, 0.0f);
+        for (int oi = 0; oi < OSCILLATORS; oi++) {
+            const int o = oscOrder[oi];
+            OscState& os = osc[o];
+            if (!oscOn[o] && !os.modulates) continue;
+            const OscParams& op = OSC[o];
+            double level = std::clamp(val[op.level], 0.0, 1.0);
+            if (level <= 0 && !os.modulates) continue;
+            double semis = pitch + 12 * P[op.octave] + val[op.semi] + (val[op.fine] + driftCents) / 100;
+            double width = std::clamp(val[op.width], 0.05, 0.95);
+            float panL = 1, panR = 1;
+            if (P[op.pan] != 0 || modded[op.pan]) {
+                double l, r;
+                note_props::panGains(std::clamp(val[op.pan], -1.0, 1.0), l, r);
+                panL = (float)(l * std::sqrt(2.0)), panR = (float)(r * std::sqrt(2.0));  // (centre: as unpanned)
+            }
+            float *toL = dest[o] == TO_FILTER2 ? b2l : dest[o] == TO_DIRECT ? bdl : bl;
+            float *toR = dest[o] == TO_FILTER2 ? b2r : dest[o] == TO_DIRECT ? bdr : br;
+            if (os.spectral && (i0 % SPECTRAL_BLOCK == 0 || os.cycle.empty())) {
+                // a new band-limited cycle for this stretch: the frame (or classic wave) as modulated now, morphed,
+                // with no harmonic past Nyquist at the highest unison voice's pitch and the warp's speed-up
+                int wave = waves[o];
+                if (wave >= TABLE_WAVES) wavetable::tableSpectrum(wave - TABLE_WAVES, std::clamp(val[op.frame], 0.0, 1.0), os.spectrum);
+                else wavetable::classicSpectrum(wave, width, os.spectrum);
+                wavetable::morphSpectrum(std::clamp((int)P[op.morph], 0, wavetable::MORPHS - 1),
+                                         std::clamp(val[op.morphAmount], 0.0, 1.0), os.spectrum);
+                double highest = semis + (val[SPREAD] + DRIFT_STATIC + DRIFT_CENTS) / 100;
+                for (int u = 0; u < unison; u++) highest = std::max(highest, semis + uStack[u] + val[SPREAD] / 100);
+                double topHz = 440.0 * std::pow(2.0, (highest - 69) / 12) *
+                               wavetable::warpSpeed(warpOf[o], std::clamp(val[op.warpAmount], 0.0, 1.0));
+                int maxHarmonic = std::clamp((int)std::floor(0.5 * sr / std::max(1.0, topHz)), 1, wavetable::HARMONICS);
+                std::swap(os.previous, os.cycle);
+                wavetable::bandLimitedCycle(os.spectrum, maxHarmonic, os.cycle);
+                if (os.previous.empty()) os.previous = os.cycle;
+            }
+            const double warpAmount = std::clamp(val[op.warpAmount], 0.0, 1.0);
+            const float* fm = modFrom[o] >= 0 ? osc[modFrom[o]].mono : nullptr;
+            if (os.modulates) std::fill(os.mono, os.mono + m, 0.0f);
             for (int u = 0; u < unison; u++) {
-                double cents = unison > 1 ? val[SPREAD] * (2.0 * u / (unison - 1) - 1) : 0.0;
-                double f = 440.0 * std::pow(2.0, (semis - 69 + (cents + uDrift[u]) / 100) / 12);
+                double cents = unisonCents(val, u, unison);
+                double f = 440.0 * std::pow(2.0, (semis + uStack[u] - 69 + (cents + uDrift[u]) / 100) / 12);
                 double dt = std::min(0.45, f / sr);
                 float gl = (float)level * (stereo ? uL[u] : 1.0f), gr = (float)level * (stereo ? uR[u] : 1.0f);
+                if (panL != 1 || panR != 1) gl *= panL, gr *= panR;
                 if (waves[o] == DRAWN && table.empty()) continue;  // (a drawn wave of under 2 points: silent)
-                oscillate(waves[o], phase[o][u], dt, width, gl, gr, bl, br, m, table.data());
+                if (!os.spectral) {
+                    if (os.modulates) {  // (its mono copy for FM / RM: the same phases, stepped separately)
+                        double copy = os.phase[u];
+                        float scratch[CONTROL];
+                        oscillate(waves[o], copy, dt, width, 1.0f / unison, 0.0f, os.mono, scratch, m, table.data());
+                    }
+                    if (dest[o] == TO_BOTH) {  // (the same again into filter 2: its phase stepped once)
+                        double copy = os.phase[u];
+                        oscillate(waves[o], copy, dt, width, gl, gr, b2l, b2r, m, table.data());
+                    }
+                    oscillate(waves[o], os.phase[u], dt, width, gl, gr, toL, toR, m, table.data());
+                    continue;
+                }
+                double p = os.phase[u];
+                for (int k = 0; k < m; k++) {
+                    double read = p, warpGain = 1;
+                    if (warpOf[o] != wavetable::WARP_NONE) read = wavetable::warpPhase(warpOf[o], warpAmount, p, warpGain);
+                    if (fm && !ringMod[o]) read += fm[k] * warpAmount * warpAmount * FM_DEPTH;
+                    float fade = (float)((i0 % SPECTRAL_BLOCK + k) / (double)SPECTRAL_BLOCK);
+                    float v = wavetable::readCycle(os.previous.data(), read) * (1 - fade) +
+                              wavetable::readCycle(os.cycle.data(), read) * fade;
+                    v *= (float)warpGain;
+                    if (fm && ringMod[o]) v *= (float)(1 - warpAmount + warpAmount * fm[k]);
+                    toL[k] += v * gl, toR[k] += v * gr;
+                    if (dest[o] == TO_BOTH) b2l[k] += v * gl, b2r[k] += v * gr;
+                    if (os.modulates) os.mono[k] += v / unison;  // (FM and RM read it at full level)
+                    p += dt;
+                    if (p >= 1) p -= 1;
+                }
+                os.phase[u] = p;
             }
         }
         if (noiseOn) {
             float level = (float)std::clamp(val[NOISE], 0.0, 1.0);
+            const int d = dest[OSCILLATORS];
+            float *toL = d == TO_FILTER2 ? b2l : d == TO_DIRECT ? bdl : bl, *toR = d == TO_FILTER2 ? b2r : d == TO_DIRECT ? bdr : br;
             for (int k = 0; k < m; k++) {
-                noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
-                float w = (float)((double)noise * (2.0 / 4294967295.0) - 1.0) * level;
-                bl[k] += w, br[k] += w;
+                float w = noise.next(noiseColor) * level;
+                toL[k] += w, toR[k] += w;
+                if (d == TO_BOTH) b2l[k] += w, b2r[k] += w;
             }
         }
 
-        // --- the filter ---
-        double oct = std::log2(std::max(20.0, val[CUTOFF])) + val[KEYTRACK] * (pt.pitch - 60) / 12 +
-                     val[F_ENV] * FILTER_ENV_OCT * src[ENV2] + driftOct;
-        double fc = std::clamp(std::exp2(oct), 20.0, 0.45 * sr);
-        double res = std::clamp(val[RESO], 0.0, 1.0);
-        double g = std::tan(PI * fc / sr), k = 2 - 1.96 * res;  // (k 0.04 at full resonance: Q 25, still stable)
-        double a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
-        double comp = ftype == BANDPASS ? 1.0 : 1 / (1 + 1.5 * res);  // (its resonance's level kept in hand)
-        double drive = std::clamp(val[DRIVE], 0.0, 1.0), dg = 1 + 9 * drive, dn = 1 / std::tanh(dg),
-               dmix = std::min(1.0, drive * 4);
+        // --- the filters ---
+        FilterSettings fs[FILTERS];
+        double mix[FILTERS];
+        for (int f = 0; f < FILTERS; f++) {
+            if (f == 1 && !filter2On) continue;
+            const FilterParams& fp = FILTER[f];
+            double oct = std::log2(std::max(20.0, val[fp.cutoff])) + val[fp.keytrack] * (pt.pitch - 60) / 12 +
+                         val[fp.env] * FILTER_ENV_OCT * src[ENV2] + driftOct;
+            fs[f].model = std::clamp((int)P[fp.model], 0, FILTER_MODELS - 1);
+            fs[f].response = std::clamp((int)P[fp.type], 0, 3);
+            fs[f].steep = P[fp.slope] >= 0.5;
+            fs[f].cutoffHz = std::clamp(std::exp2(oct), 20.0, 0.45 * sr);
+            fs[f].resonance = std::clamp(val[fp.reso], 0.0, 1.0);
+            fs[f].drive = std::clamp(val[fp.drive], 0.0, 1.0);
+            fs[f].morph = std::clamp(val[fp.morph], 0.0, 1.0);
+            fs[f].sampleRate = sr;
+            mix[f] = std::clamp(val[fp.mix], 0.0, 1.0);
+            filterUnit[f][0].configure(fs[f]);
+            if (stereo) filterUnit[f][1].configure(fs[f]);
+        }
+        // (a filter's dry / wet: only worked out when not fully wet)
+        auto filtered = [&](int f, int channel, double x) {
+            double y = filterUnit[f][channel].process((float)x);
+            return mix[f] >= 1 ? y : x + (y - x) * mix[f];
+        };
 
         // --- level and pan, frame by frame ---
         double nl, nr;
         note_props::panGains(pan, nl, nr);
-        double out = outBase * gain * dsp::dbToGain(val[OUTPUT], -1000);
+        double velocityGain = P[VELOCITY_TRACK] >= 1 ? gain : 1 - P[VELOCITY_TRACK] + P[VELOCITY_TRACK] * gain;
+        double out = outBase * velocityGain * dsp::dbToGain(val[OUTPUT], -1000);
         for (int k2 = 0; k2 < m; k2++) {
             int64_t i = i0 + k2;
-            if (i == voice.gate) e1.letGo();
-            double env = e1.next();
-            double xl = bl[k2], xr = br[k2];
-            if (drive > 0) {
-                xl += (std::tanh(dg * xl) * dn - xl) * dmix;
-                if (stereo) xr += (std::tanh(dg * xr) * dn - xr) * dmix;
+            if (i == voice.gate) env[0].letGo();
+            double envelope = env[0].next();
+            double yl = drawn ? bl[k2] : filtered(0, 0, bl[k2]);
+            double yr = !stereo ? yl : drawn ? br[k2] : filtered(0, 1, br[k2]);
+            if (toFilter2 || filter2On) {
+                double inL = toFilter2 ? b2l[k2] : 0.0, inR = toFilter2 ? b2r[k2] : 0.0;
+                if (serial) inL += yl, inR += yr, yl = yr = 0;
+                if (filter2On) inL = filtered(1, 0, inL), inR = filtered(1, 1, inR);
+                yl += inL, yr += inR;
             }
-            double yl = drawn ? xl : fl.run(xl, a1, a2, a3, k, ftype) * comp;
-            double yr = !stereo ? yl : drawn ? xr : fr.run(xr, a1, a2, a3, k, ftype) * comp;
-            double level = out * env;
+            if (toDirect) yl += bdl[k2], yr += bdr[k2];
+            double level = out * envelope;
             if (voice.cut >= 0 && i >= voice.cut) level *= std::max(0.0, 1.0 - (double)(i - voice.cut) / CUT_FADE);
             outL[(size_t)i] = (float)(yl * level * nl);
             outR[(size_t)i] = (float)(yr * level * nr);
@@ -481,7 +599,8 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
 
 AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, double lengthS, double beatS) {
     double t0 = util::wallClock();
-    int64_t len = (int64_t)((lengthS + std::max(synth::RELEASE_S, tailS(patch))) * sr) + 1;
+    const double fxTail = fx::fxTailSeconds(&patch.v[FX_FIRST], beatS);
+    int64_t len = (int64_t)((lengthS + std::max(synth::RELEASE_S, tailS(patch)) + fxTail) * sr) + 1;
     auto out = std::make_shared<AudioBuffer>();
     out->samples.assign((size_t)len * 2, 0.0f);
     std::vector<Voice> voices = voicesOf(patch, notes, sr);
@@ -523,6 +642,15 @@ AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, doub
             for (int64_t k = 0; k < m; k++) o[2 * k] += l[k], o[2 * k + 1] += r[k];
         }
     }
+    // the effects, over the voices summed (their tails rung out within the length)
+    fx::Chain chain;
+    chain.prepare(&patch.v[FX_FIRST], sr, beatS);
+    if (chain.active()) {
+        std::vector<float> left((size_t)len), right((size_t)len);
+        for (int64_t k = 0; k < len; k++) left[(size_t)k] = out->samples[(size_t)(2 * k)], right[(size_t)k] = out->samples[(size_t)(2 * k + 1)];
+        chain.process(left.data(), right.data(), (int)len);
+        for (int64_t k = 0; k < len; k++) out->samples[(size_t)(2 * k)] = left[(size_t)k], out->samples[(size_t)(2 * k + 1)] = right[(size_t)k];
+    }
     util::debugf("synth: %zu notes as %zu voices (patch \"%s\", unison %d, %zu modulations) rendered in %.3f s on %d "
                  "worker threads +1\n",
                  notes.size(), voices.size(), patch.name.c_str(), (int)patch[UNISON], patch.mods.size(),
@@ -536,8 +664,11 @@ std::vector<float> renderNote(const Patch& patch, int pitch, int velocity, doubl
     std::vector<Voice> voices = voicesOf(patch, {n}, sr);
     std::vector<float> l, r;
     renderVoice(patch, voices[0], sr, beatS, l, r);
-    std::vector<float> out(l.size() * 2);
+    const double fxTail = fx::fxTailSeconds(&patch.v[FX_FIRST], beatS);
+    size_t frames = l.size() + (size_t)(fxTail * sr);  // (room for the effects' tail: a live note's own echoes)
+    std::vector<float> out(frames * 2, 0.0f);
     for (size_t i = 0; i < l.size(); i++) out[2 * i] = l[i], out[2 * i + 1] = r[i];
+    out = fx::processedStereo(&patch.v[FX_FIRST], sr, beatS, std::move(out));
     return out;
 }
 

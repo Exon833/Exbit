@@ -1,0 +1,24 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Sync Lead",
+  "category": "Lead",
+  "params": {
+    "osc1_warp": 1,
+    "osc1_warp_amount": 0.3,
+    "env2_decay": 0.6,
+    "mono": 1,
+    "glide": 0.04,
+    "cutoff": 9000,
+    "fx_delay_on": 1,
+    "fx_delay_sync": 3,
+    "fx_delay_mix": 20
+  },
+  "mods": [
+    {
+      "source": "env2",
+      "target": "osc1_warp_amount",
+      "depth": 0.5
+    }
+  ]
+}

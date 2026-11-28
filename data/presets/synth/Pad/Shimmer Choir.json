@@ -1,0 +1,31 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Shimmer Choir",
+  "category": "Pad",
+  "params": {
+    "osc1_wave": 8,
+    "osc1_frame": 0.3,
+    "unison": 6,
+    "unison_stack": 1,
+    "spread": 10,
+    "filter_model": 5,
+    "cutoff": 1000,
+    "resonance": 0.4,
+    "env1_attack": 0.6,
+    "env1_release": 2.0,
+    "lfo2_rate": 0.1,
+    "fx_chorus_on": 1,
+    "fx_reverb_on": 1,
+    "fx_reverb_size": 90,
+    "fx_reverb_mix": 45,
+    "output": 10
+  },
+  "mods": [
+    {
+      "source": "lfo2",
+      "target": "filter_morph",
+      "depth": 0.8
+    }
+  ]
+}

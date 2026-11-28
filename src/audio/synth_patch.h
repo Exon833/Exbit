@@ -1,19 +1,36 @@
-// The built-in synth's patch (a MIDI track's Track::synth): a simple subtractive synth on one page.
+// The built-in synth's patch (a MIDI track's Track::synth): a full subtractive / wavetable synth, its ideas taken
+// from the Vital synth's design (studied for reference, none of its code used).
 //
-// TWO VOICES. A track without a patch (Track::synth null, every project made before it existed) plays
-// the CLASSIC voice (synth.h: three sine harmonics, untouched, bit for bit). A track with a patch plays
-// this synth: two oscillators (sine, triangle, saw, pulse with width; octave, semitones, cents, level)
-// and noise, unison (1…8 voices, detuned by `spread`, panned across), one filter (low-, high- or
-// band-pass: cutoff, resonance, drive, key tracking, Env 2's amount), Env 1 (the level) and Env 2 (for
-// modulation), an LFO (five shapes; free in Hz or synced to the song's beats; retriggered by each note or
-// free-running), glide, mono or poly, drift (slow random pitch and cutoff movement per voice) and an
-// output level. MODULATION: any of Env 1, Env 2 and the LFO moves any modulatable knob (ParamInfo::mod)
-// by `depth` (-1…1 of the knob's whole range), as many routings as wanted.
+// TWO VOICES. A track without a patch (Track::synth null, every project made before it existed) plays the CLASSIC
+// voice (synth.h: three sine harmonics, untouched, bit for bit). A track with a patch plays this synth:
+//   OSCILLATORS (3): a classic wave (sine, triangle, saw, pulse with width) or a WAVETABLE (synth/wavetable.h:
+//     basic shapes, harmonic series, pulse width, saw sync, vowels, organ drawbars, FM bell, stepped sine) read at
+//     its FRAME; octave, semitones, cents, level, pan; a WARP (sync, formant, bend, squeeze, quantize, mirror,
+//     pulse, phase distortion, or FM / RM from another oscillator — a modulator runs even at level 0) and a
+//     SPECTRAL MORPH (low- / high-pass, harmonic and inharmonic stretch, smear, random amplitudes, phase disperse,
+//     formant shift), each with an amount; where it goes: filter 1, filter 2, both, or past the filters.
+//   NOISE (white, pink, brown), going where it is sent. UNISON: 1…16 voices, detuned by `spread` along a curve,
+//     stacked (octaves, fifth, chords, harmonics), blended (the middle against the sides), spread across the
+//     stereo field (width), each starting at a random phase (phase).
+//   FILTERS (2): a model (digital SVF, analog, ladder, diode, comb, formant, phaser: synth/filter_unit.h), low- /
+//     high- / band-pass or notch, 12 or 24 dB, cutoff, resonance, drive, key tracking, Env 2's amount, morph, mix;
+//     filter 2 switched on, in parallel or in series after filter 1.
+//   ENVELOPES (3; Env 1 the level): delay, attack (its curve), hold, decay, sustain, release (their curve).
+//   LFOS (3): eight shapes (smooth random and Lorenz chaos among them), free in Hz or synced to the song's beats,
+//     retriggered or free-running, phase, fade-in, one shot. MACROS (4): knobs that are only sources.
+//   VOICE: glide, mono or poly, drift, output, velocity tracking. EFFECTS after the voices (synth/synth_effects.h,
+//     Exbit's own built-in effects): distortion, compressor, EQ, chorus, phaser, flanger, delay, reverb.
+// MODULATION: any source — the envelopes, the LFOs, the note's velocity, key and a random value, the macros —
+// moves any modulatable knob (ParamInfo::mod) by `depth` (-1…1 of the knob's whole range), as many routings as
+// wanted. An old patch (none of the new controls in its file) takes the new controls' defaults, which leave its
+// sound bit for bit as it was (tests/test_synth_compat.cpp).
 //
 // SOUND (synth_voice.cpp). Band-limited oscillators (PolyBLEP for the saw's and pulse's steps,
 // PolyBLAMP for the triangle's corners: Välimäki et al.), a zero-delay-feedback state-variable filter
 // (Simper's trapezoidal SVF: stable at any cutoff and resonance; drive saturates its input, so it stays
-// stable), modulation worked out every CONTROL frames. Notes are rendered ahead of time, as the
+// stable), modulation worked out every CONTROL frames. Wavetables, warps and morphs play from band-limited cycles
+// rebuilt from their spectra every SPECTRAL_BLOCK frames by an inverse FFT (no harmonic past Nyquist at the voice's
+// pitch and the warp's speed-up) and crossfaded; the effects run over the voices summed (a live note: its own). Notes are rendered ahead of time, as the
 // classic voice's are: a clip's on the worker pool (one job per voice, summed in note order: the same,
 // bit for bit, however many threads), a live note on the GUI thread (noteRenderer) — nothing is ever
 // worked out or allocated on the audio thread. Everything random (unison phases, drift, noise, S&H) is
@@ -32,6 +49,8 @@
 
 #include "audio/dsp.h"
 #include "audio/synth.h"
+#include "audio/synth/param_info.h"
+#include "audio/synth/synth_effects.h"
 #include "core/json.h"
 
 struct Track;
@@ -40,41 +59,70 @@ namespace live { struct NoteRender; }
 namespace subsynth {
 
 enum Param : int {
-    O1_WAVE, O1_OCT, O1_SEMI, O1_FINE, O1_LEVEL, O1_WIDTH,
-    O2_WAVE, O2_OCT, O2_SEMI, O2_FINE, O2_LEVEL, O2_WIDTH,
-    NOISE, UNISON, SPREAD,
-    F_TYPE, CUTOFF, RESO, DRIVE, KEYTRACK, F_ENV,
-    E1_A, E1_D, E1_S, E1_R,
-    E2_A, E2_D, E2_S, E2_R,
-    LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG,
-    GLIDE, MONO, DRIFT, OUTPUT,
-    PARAMS
+    // each oscillator's controls, in the order OscParams lists them (an index, then +1 for the next control)
+    O1_WAVE, O1_OCT, O1_SEMI, O1_FINE, O1_LEVEL, O1_WIDTH, O1_FRAME, O1_WARP, O1_WARP_AMOUNT, O1_MORPH,
+    O1_MORPH_AMOUNT, O1_PAN, O1_DEST,
+    O2_WAVE, O2_OCT, O2_SEMI, O2_FINE, O2_LEVEL, O2_WIDTH, O2_FRAME, O2_WARP, O2_WARP_AMOUNT, O2_MORPH,
+    O2_MORPH_AMOUNT, O2_PAN, O2_DEST,
+    O3_WAVE, O3_OCT, O3_SEMI, O3_FINE, O3_LEVEL, O3_WIDTH, O3_FRAME, O3_WARP, O3_WARP_AMOUNT, O3_MORPH,
+    O3_MORPH_AMOUNT, O3_PAN, O3_DEST,
+    NOISE, NOISE_COLOR, NOISE_DEST,
+    UNISON, SPREAD, UNISON_SHAPE, UNISON_STACK, UNISON_BLEND, UNISON_WIDTH, UNISON_PHASE,
+    F_TYPE, CUTOFF, RESO, DRIVE, KEYTRACK, F_ENV, F_MODEL, F_SLOPE, F_MORPH, F_MIX,
+    F2_ON, F2_TYPE, F2_CUTOFF, F2_RESO, F2_DRIVE, F2_KEYTRACK, F2_ENV, F2_MODEL, F2_SLOPE, F2_MORPH, F2_MIX, F_ROUTING,
+    E1_A, E1_D, E1_S, E1_R, E1_DELAY, E1_HOLD, E1_ATTACK_CURVE, E1_CURVE,
+    E2_A, E2_D, E2_S, E2_R, E2_DELAY, E2_HOLD, E2_ATTACK_CURVE, E2_CURVE,
+    E3_A, E3_D, E3_S, E3_R, E3_DELAY, E3_HOLD, E3_ATTACK_CURVE, E3_CURVE,
+    LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_ONESHOT,
+    LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_ONESHOT,
+    LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_ONESHOT,
+    MACRO1, MACRO2, MACRO3, MACRO4,
+    GLIDE, MONO, DRIFT, OUTPUT, VELOCITY_TRACK,
+    FX_FIRST,  // the effects' controls (synth/synth_effects.h's FxParam, in its order)
+    PARAMS = FX_FIRST + fx::FX_PARAMS
 };
-enum Wave : int { SINE, TRIANGLE, SAW, PULSE };
-enum FilterType : int { LOWPASS, HIGHPASS, BANDPASS };
-enum Source : int { ENV1, ENV2, LFO, SOURCES };
-constexpr int MAX_UNISON = 8;
+// the classic waves (PolyBLEP), then the wavetables (synth/wavetable.h's Table, from TABLE_WAVES on)
+enum Wave : int { SINE, TRIANGLE, SAW, PULSE, TABLE_WAVES };
+enum FilterType : int { LOWPASS, HIGHPASS, BANDPASS, NOTCH };
+enum Destination : int { TO_FILTER1, TO_FILTER2, TO_BOTH, TO_DIRECT };  // where an oscillator (or the noise) goes
+enum Source : int {
+    ENV1, ENV2, LFO, ENV3, LFO2, LFO3, VELOCITY, KEY, RANDOM, MACRO1_SOURCE, MACRO2_SOURCE, MACRO3_SOURCE,
+    MACRO4_SOURCE, SOURCES
+};
+constexpr int OSCILLATORS = 3, FILTERS = 2, ENVELOPES = 3, LFOS = 3, MACROS = 4;
+constexpr int MAX_UNISON = 16;
 constexpr int CONTROL = 16;            // frames between modulation updates
 constexpr double MAX_TAIL_S = 30.0;    // a release never rings longer
 constexpr double OUT_GAIN = 0.2;       // a note's level at velocity 127, one oscillator at full level, 0 dB
 constexpr const char* FORMAT = "exbit-synth";
 constexpr int WAVE_POINTS = 256;       // a drawn wave's points across its one cycle (Patch::drawn)
 
-struct ParamInfo {
-    enum Kind { Number, Log, Int, Choice, Toggle };
-    const char* key;      // in files
-    const char* name;     // shown
-    const char* section;  // "Osc 1", "Filter"…
-    Kind kind;
-    double lo, hi, def;
-    const char* unit;     // after the value ("Hz", "s"…)
-    std::vector<const char*> choices;  // Choice
-    bool mod;             // a modulation target
-};
+// each block's controls by name (the enum lists them in this order)
+struct OscParams { int wave, octave, semi, fine, level, width, frame, warp, warpAmount, morph, morphAmount, pan, dest; };
+constexpr OscParams OSC[OSCILLATORS] = {
+    {O1_WAVE, O1_OCT, O1_SEMI, O1_FINE, O1_LEVEL, O1_WIDTH, O1_FRAME, O1_WARP, O1_WARP_AMOUNT, O1_MORPH, O1_MORPH_AMOUNT, O1_PAN, O1_DEST},
+    {O2_WAVE, O2_OCT, O2_SEMI, O2_FINE, O2_LEVEL, O2_WIDTH, O2_FRAME, O2_WARP, O2_WARP_AMOUNT, O2_MORPH, O2_MORPH_AMOUNT, O2_PAN, O2_DEST},
+    {O3_WAVE, O3_OCT, O3_SEMI, O3_FINE, O3_LEVEL, O3_WIDTH, O3_FRAME, O3_WARP, O3_WARP_AMOUNT, O3_MORPH, O3_MORPH_AMOUNT, O3_PAN, O3_DEST}};
+struct FilterParams { int on, type, cutoff, reso, drive, keytrack, env, model, slope, morph, mix; };
+constexpr FilterParams FILTER[FILTERS] = {
+    {-1, F_TYPE, CUTOFF, RESO, DRIVE, KEYTRACK, F_ENV, F_MODEL, F_SLOPE, F_MORPH, F_MIX},  // (filter 1 is always on)
+    {F2_ON, F2_TYPE, F2_CUTOFF, F2_RESO, F2_DRIVE, F2_KEYTRACK, F2_ENV, F2_MODEL, F2_SLOPE, F2_MORPH, F2_MIX}};
+struct EnvParams { int attack, decay, sustain, release, delay, hold, attackCurve, curve; };
+constexpr EnvParams ENV[ENVELOPES] = {{E1_A, E1_D, E1_S, E1_R, E1_DELAY, E1_HOLD, E1_ATTACK_CURVE, E1_CURVE},
+                                      {E2_A, E2_D, E2_S, E2_R, E2_DELAY, E2_HOLD, E2_ATTACK_CURVE, E2_CURVE},
+                                      {E3_A, E3_D, E3_S, E3_R, E3_DELAY, E3_HOLD, E3_ATTACK_CURVE, E3_CURVE}};
+struct LfoParams { int shape, rate, sync, retrigger, phase, fade, oneShot; };
+constexpr LfoParams LFO_PARAMS[LFOS] = {
+    {LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_ONESHOT},
+    {LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_ONESHOT},
+    {LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_ONESHOT}};
+constexpr int ENV_SOURCE[ENVELOPES] = {ENV1, ENV2, ENV3};  // each envelope's and LFO's place among the sources
+constexpr int LFO_SOURCE[LFOS] = {LFO, LFO2, LFO3};
+
 const ParamInfo& info(int p);
 int paramOf(const std::string& key);  // -1: none
-const char* sourceName(int s);        // "Env 1", "Env 2", "LFO"
-const char* sourceKey(int s);         // "env1", "env2", "lfo"
+const char* sourceName(int s);        // "Env 1", "Env 2", "LFO 1"…
+const char* sourceKey(int s);         // "env1", "env2", "lfo"…
 int sourceOf(const std::string& key); // -1: none
 // a value as 0…1 across its range (logarithmic ones by their logarithm) and back (clamped, whole for steps)
 double toNorm(int p, double v);
@@ -128,6 +176,8 @@ AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, doub
 std::vector<float> renderNote(const Patch& patch, int pitch, int velocity, double durationS, int sr, double beatS = 0.5);
 // how long a note's release rings (Env 1's release, at most MAX_TAIL_S)
 double tailS(const Patch& patch);
+// how long the patch's effects ring after its notes (delay echoes, reverb), at most 30 s; 0 with every effect off
+double fxTailS(const Patch& patch, double beatS);
 
 // --- a track ---
 bool plays(const Track& track);  // does it play its patch (it has one, and nothing else plays)?

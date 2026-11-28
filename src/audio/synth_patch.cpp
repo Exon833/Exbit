@@ -3,9 +3,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 
 #include "audio/live.h"
 #include "audio/sampler.h"
+#include "audio/synth/filter_unit.h"
+#include "audio/synth/lfo.h"
+#include "audio/synth/wavetable.h"
 #include "core/format_marker.h"
 #include "core/util.h"
 #include "model/model.h"
@@ -16,48 +20,137 @@ namespace subsynth {
 
 namespace {
 using K = ParamInfo;
-const std::vector<const char*> WAVES = {"Sine", "Triangle", "Saw", "Pulse"};
+const std::vector<const char*> SYNC_CHOICES = {"Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8",
+                                               "1/16", "1/32", "1/4 T", "1/8 T", "1/4 dotted"};
+const std::vector<const char*> DESTINATIONS = {"Filter 1", "Filter 2", "Both filters", "Direct"};
+const std::vector<const char*> FILTER_TYPES = {"Low-pass", "High-pass", "Band-pass", "Notch"};
+const std::vector<const char*> SLOPES = {"12 dB", "24 dB"};
+const std::vector<const char*> STACKS = {"Unison", "Octave", "2 octaves", "Fifth", "Power chord", "Major",
+                                         "Minor", "Harmonics", "Odd harmonics", "Center drop"};
+
+// text kept for the table's keys and names made from a pattern ("osc2_frame"): never moved once made
+const char* kept(const std::string& text) {
+    static std::deque<std::string> texts;
+    texts.push_back(text);
+    return texts.back().c_str();
+}
+// names from a module's own list (the waves: the classic ones, then the wavetables)
+std::vector<const char*> waveChoices() {
+    std::vector<const char*> out = {"Sine", "Triangle", "Saw", "Pulse"};
+    for (int t = 0; t < wavetable::TABLES; t++) out.push_back(wavetable::tableName(t));
+    return out;
+}
+// an oscillator's warps: the phase warps, then FM and RM from each of the other two oscillators
+std::vector<const char*> warpChoices(int osc) {
+    std::vector<const char*> out;
+    for (int w = 0; w < wavetable::PHASE_WARPS; w++) out.push_back(wavetable::warpName(w));
+    for (const char* kind : {"FM", "RM"})
+        for (int other = 0; other < OSCILLATORS; other++)
+            if (other != osc) out.push_back(kept(std::string(kind) + " \xe2\x86\x90 Osc " + std::to_string(other + 1)));
+    return out;
+}
+std::vector<const char*> namesOf(int count, const char* (*name)(int)) {
+    std::vector<const char*> out;
+    for (int i = 0; i < count; i++) out.push_back(name(i));
+    return out;
+}
+
+// every control, in the enum's order (an oscillator, filter, envelope or LFO block from its pattern)
+std::vector<ParamInfo> makeTable() {
+    std::vector<ParamInfo> t;
+    const std::vector<const char*> waves = waveChoices();
+    const std::vector<const char*> morphs = namesOf(wavetable::MORPHS, wavetable::morphName);
+    const std::vector<const char*> models = namesOf(FILTER_MODELS, filterModelName);
+    const std::vector<const char*> shapes = namesOf(LFO_SHAPES, lfoShapeName);
+    for (int o = 0; o < OSCILLATORS; o++) {
+        std::string k = "osc" + std::to_string(o + 1) + "_";
+        const char* sec = kept("Osc " + std::to_string(o + 1));
+        auto key = [&](const char* name) { return kept(k + name); };
+        t.push_back({key("wave"), "Wave", sec, K::Choice, 0, (double)waves.size() - 1, SAW, "", waves, false});
+        t.push_back({key("octave"), "Octave", sec, K::Int, -3, 3, 0, "", {}, false});
+        t.push_back({key("semi"), "Semitones", sec, K::Int, -24, 24, 0, "st", {}, true});
+        t.push_back({key("detune"), "Detune", sec, K::Number, -100, 100, o == 1 ? 7.0 : 0.0, "ct", {}, true});
+        t.push_back({key("level"), "Level", sec, K::Number, 0, 1, o == 0 ? 1.0 : 0.0, "%", {}, true});
+        t.push_back({key("width"), "Width", sec, K::Number, 0.05, 0.95, 0.5, "%", {}, true});
+        t.push_back({key("frame"), "Frame", sec, K::Number, 0, 1, 0, "%", {}, true});
+        std::vector<const char*> warps = warpChoices(o);
+        t.push_back({key("warp"), "Warp", sec, K::Choice, 0, (double)warps.size() - 1, 0, "", warps, false});
+        t.push_back({key("warp_amount"), "Warp amt", sec, K::Number, 0, 1, 0.5, "%", {}, true});
+        t.push_back({key("morph"), "Morph", sec, K::Choice, 0, (double)morphs.size() - 1, 0, "", morphs, false});
+        t.push_back({key("morph_amount"), "Morph amt", sec, K::Number, 0, 1, 0.5, "%", {}, true});
+        t.push_back({key("pan"), "Pan", sec, K::Number, -1, 1, 0, "%", {}, true});
+        t.push_back({key("dest"), "To", sec, K::Choice, 0, 3, TO_FILTER1, "", DESTINATIONS, false});
+    }
+    t.push_back({"noise", "Noise", "Noise", K::Number, 0, 1, 0, "%", {}, true});
+    t.push_back({"noise_color", "Color", "Noise", K::Choice, 0, 2, 0, "", {"White", "Pink", "Brown"}, false});
+    t.push_back({"noise_dest", "To", "Noise", K::Choice, 0, 3, TO_FILTER1, "", DESTINATIONS, false});
+    t.push_back({"unison", "Voices", "Unison", K::Int, 1, MAX_UNISON, 1, "", {}, false});
+    t.push_back({"spread", "Spread", "Unison", K::Number, 0, 100, 15, "ct", {}, true});
+    t.push_back({"unison_shape", "Curve", "Unison", K::Number, -1, 1, 0, "%", {}, false});
+    t.push_back({"unison_stack", "Stack", "Unison", K::Choice, 0, (double)STACKS.size() - 1, 0, "", STACKS, false});
+    t.push_back({"unison_blend", "Blend", "Unison", K::Number, 0, 1, 1, "%", {}, true});
+    t.push_back({"unison_width", "Width", "Unison", K::Number, 0, 1, 0.8, "%", {}, true});
+    t.push_back({"unison_phase", "Phase", "Unison", K::Number, 0, 1, 1, "%", {}, false});
+    for (int f = 0; f < FILTERS; f++) {
+        std::string k = f == 0 ? "filter_" : "filter2_";
+        const char* sec = f == 0 ? "Filter 1" : "Filter 2";
+        auto key = [&](const char* name) { return kept(k + name); };
+        if (f == 1) t.push_back({"filter2_on", "On", sec, K::Toggle, 0, 1, 0, "", {}, false});
+        t.push_back({key("type"), "Type", sec, K::Choice, 0, 3, LOWPASS, "", FILTER_TYPES, false});
+        t.push_back({f == 0 ? "cutoff" : "filter2_cutoff", "Cutoff", sec, K::Log, 20, 20000, 12000, "Hz", {}, true});
+        t.push_back({f == 0 ? "resonance" : "filter2_resonance", "Resonance", sec, K::Number, 0, 1, 0, "%", {}, true});
+        t.push_back({f == 0 ? "drive" : "filter2_drive", "Drive", sec, K::Number, 0, 1, 0, "%", {}, true});
+        t.push_back({f == 0 ? "key_track" : "filter2_key_track", "Key track", sec, K::Number, 0, 1, 0, "%", {}, true});
+        t.push_back({f == 0 ? "filter_env" : "filter2_env", "Env 2", sec, K::Number, -1, 1, 0, "%", {}, true});
+        t.push_back({key("model"), "Model", sec, K::Choice, 0, FILTER_MODELS - 1, DIGITAL, "", models, false});
+        t.push_back({key("slope"), "Slope", sec, K::Choice, 0, 1, 0, "", SLOPES, false});
+        t.push_back({key("morph"), "Morph", sec, K::Number, 0, 1, 0, "%", {}, true});
+        t.push_back({key("mix"), "Mix", sec, K::Number, 0, 1, 1, "%", {}, true});
+    }
+    t.push_back({"filter_routing", "Routing", "Filter 2", K::Choice, 0, 1, 0, "", {"Parallel", "Serial"}, false});
+    const double envDefaults[ENVELOPES][4] = {{0.005, 0.3, 1, 0.15}, {0.005, 0.4, 0, 0.2}, {0.005, 0.4, 0, 0.2}};
+    for (int e = 0; e < ENVELOPES; e++) {
+        std::string k = "env" + std::to_string(e + 1) + "_";
+        const char* sec = kept("Env " + std::to_string(e + 1));
+        auto key = [&](const char* name) { return kept(k + name); };
+        const double* d = envDefaults[e];
+        t.push_back({key("attack"), "Attack", sec, K::Log, 0.001, 10, d[0], "s", {}, false});
+        t.push_back({key("decay"), "Decay", sec, K::Log, 0.001, 10, d[1], "s", {}, false});
+        t.push_back({key("sustain"), "Sustain", sec, K::Number, 0, 1, d[2], "%", {}, false});
+        t.push_back({key("release"), "Release", sec, K::Log, 0.001, 10, d[3], "s", {}, false});
+        t.push_back({key("delay"), "Delay", sec, K::Number, 0, 4, 0, "s", {}, false});
+        t.push_back({key("hold"), "Hold", sec, K::Number, 0, 4, 0, "s", {}, false});
+        t.push_back({key("attack_curve"), "Att. curve", sec, K::Number, -1, 1, 0, "%", {}, false});
+        t.push_back({key("curve"), "Curve", sec, K::Number, 1, 10, 5, "", {}, false});
+    }
+    const double lfoRates[LFOS] = {2, 0.5, 6};
+    for (int l = 0; l < LFOS; l++) {
+        std::string k = l == 0 ? "lfo_" : "lfo" + std::to_string(l + 1) + "_";
+        const char* sec = kept("LFO " + std::to_string(l + 1));
+        auto key = [&](const char* name) { return kept(k + name); };
+        t.push_back({key("shape"), "Shape", sec, K::Choice, 0, LFO_SHAPES - 1, 0, "", shapes, false});
+        t.push_back({key("rate"), "Rate", sec, K::Log, 0.05, 30, lfoRates[l], "Hz", {}, true});
+        t.push_back({key("sync"), "Sync", sec, K::Choice, 0, 11, 0, "", SYNC_CHOICES, false});
+        t.push_back({key("retrigger"), "Retrigger", sec, K::Toggle, 0, 1, 1, "", {}, false});
+        t.push_back({key("phase"), "Phase", sec, K::Number, 0, 1, 0, "%", {}, false});
+        t.push_back({key("fade"), "Fade in", sec, K::Number, 0, 10, 0, "s", {}, false});
+        t.push_back({key("oneshot"), "One shot", sec, K::Toggle, 0, 1, 0, "", {}, false});
+    }
+    for (int m = 0; m < MACROS; m++)
+        t.push_back({kept("macro" + std::to_string(m + 1)), "Value", kept("Macro " + std::to_string(m + 1)), K::Number,
+                     0, 1, 0, "%", {}, false});
+    t.push_back({"glide", "Glide", "Voice", K::Number, 0, 2, 0, "s", {}, false});
+    t.push_back({"mono", "Mode", "Voice", K::Choice, 0, 1, 0, "", {"Poly", "Mono"}, false});
+    t.push_back({"drift", "Drift", "Voice", K::Number, 0, 1, 0, "%", {}, true});
+    t.push_back({"output", "Output", "Voice", K::Number, -24, 12, 0, "dB", {}, true});
+    t.push_back({"velocity_track", "Velocity", "Voice", K::Number, 0, 1, 1, "%", {}, false});
+    for (int i = 0; i < fx::FX_PARAMS; i++) t.push_back(fx::fxInfo(i));
+    if ((int)t.size() != PARAMS)  // (fail-safe: the enum and the table out of step would mislabel every control)
+        util::debugf("synth: the parameter table has %zu controls, the enum %d: fix synth_patch.h\n", t.size(), PARAMS);
+    return t;
+}
 const std::vector<ParamInfo>& table() {
-    static const std::vector<ParamInfo> t = {
-        {"osc1_wave", "Wave", "Osc 1", K::Choice, 0, 3, SAW, "", WAVES, false},
-        {"osc1_octave", "Octave", "Osc 1", K::Int, -3, 3, 0, "", {}, false},
-        {"osc1_semi", "Semitones", "Osc 1", K::Int, -24, 24, 0, "st", {}, true},
-        {"osc1_detune", "Detune", "Osc 1", K::Number, -100, 100, 0, "ct", {}, true},
-        {"osc1_level", "Level", "Osc 1", K::Number, 0, 1, 1, "%", {}, true},
-        {"osc1_width", "Width", "Osc 1", K::Number, 0.05, 0.95, 0.5, "%", {}, true},
-        {"osc2_wave", "Wave", "Osc 2", K::Choice, 0, 3, SAW, "", WAVES, false},
-        {"osc2_octave", "Octave", "Osc 2", K::Int, -3, 3, 0, "", {}, false},
-        {"osc2_semi", "Semitones", "Osc 2", K::Int, -24, 24, 0, "st", {}, true},
-        {"osc2_detune", "Detune", "Osc 2", K::Number, -100, 100, 7, "ct", {}, true},
-        {"osc2_level", "Level", "Osc 2", K::Number, 0, 1, 0, "%", {}, true},
-        {"osc2_width", "Width", "Osc 2", K::Number, 0.05, 0.95, 0.5, "%", {}, true},
-        {"noise", "Noise", "Noise", K::Number, 0, 1, 0, "%", {}, true},
-        {"unison", "Voices", "Unison", K::Int, 1, MAX_UNISON, 1, "", {}, false},
-        {"spread", "Spread", "Unison", K::Number, 0, 100, 15, "ct", {}, true},
-        {"filter_type", "Type", "Filter", K::Choice, 0, 2, LOWPASS, "", {"Low-pass", "High-pass", "Band-pass"}, false},
-        {"cutoff", "Cutoff", "Filter", K::Log, 20, 20000, 12000, "Hz", {}, true},
-        {"resonance", "Resonance", "Filter", K::Number, 0, 1, 0, "%", {}, true},
-        {"drive", "Drive", "Filter", K::Number, 0, 1, 0, "%", {}, true},
-        {"key_track", "Key track", "Filter", K::Number, 0, 1, 0, "%", {}, true},
-        {"filter_env", "Env 2", "Filter", K::Number, -1, 1, 0, "%", {}, true},
-        {"env1_attack", "Attack", "Env 1", K::Log, 0.001, 10, 0.005, "s", {}, false},
-        {"env1_decay", "Decay", "Env 1", K::Log, 0.001, 10, 0.3, "s", {}, false},
-        {"env1_sustain", "Sustain", "Env 1", K::Number, 0, 1, 1, "%", {}, false},
-        {"env1_release", "Release", "Env 1", K::Log, 0.001, 10, 0.15, "s", {}, false},
-        {"env2_attack", "Attack", "Env 2", K::Log, 0.001, 10, 0.005, "s", {}, false},
-        {"env2_decay", "Decay", "Env 2", K::Log, 0.001, 10, 0.4, "s", {}, false},
-        {"env2_sustain", "Sustain", "Env 2", K::Number, 0, 1, 0, "%", {}, false},
-        {"env2_release", "Release", "Env 2", K::Log, 0.001, 10, 0.2, "s", {}, false},
-        {"lfo_shape", "Shape", "LFO", K::Choice, 0, 4, 0, "", {"Sine", "Triangle", "Saw", "Square", "Random"}, false},
-        {"lfo_rate", "Rate", "LFO", K::Log, 0.05, 30, 2, "Hz", {}, true},
-        {"lfo_sync", "Sync", "LFO", K::Choice, 0, 11, 0, "",
-         {"Free", "4 bars", "2 bars", "1 bar", "1/2", "1/4", "1/8", "1/16", "1/32", "1/4 T", "1/8 T", "1/4 dotted"}, false},
-        {"lfo_retrigger", "Retrigger", "LFO", K::Toggle, 0, 1, 1, "", {}, false},
-        {"glide", "Glide", "Voice", K::Number, 0, 2, 0, "s", {}, false},
-        {"mono", "Mode", "Voice", K::Choice, 0, 1, 0, "", {"Poly", "Mono"}, false},
-        {"drift", "Drift", "Voice", K::Number, 0, 1, 0, "%", {}, true},
-        {"output", "Output", "Voice", K::Number, -24, 12, 0, "dB", {}, true},
-    };
+    static const std::vector<ParamInfo> t = makeTable();
     return t;
 }
 }  // namespace
@@ -65,7 +158,7 @@ const std::vector<ParamInfo>& table() {
 const double SYNC_BEATS[] = {0, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125, 2.0 / 3, 1.0 / 3, 1.5};
 const std::vector<const char*> CATEGORIES = {"Bass", "Lead", "Pad", "Keys", "Pluck", "FX"};
 
-const ParamInfo& info(int p) { return table()[(size_t)std::clamp(p, 0, PARAMS - 1)]; }
+const ParamInfo& info(int p) { return table()[(size_t)std::clamp(p, 0, std::min((int)PARAMS, (int)table().size()) - 1)]; }
 
 int paramOf(const std::string& key) {
     for (int p = 0; p < PARAMS; p++)
@@ -73,8 +166,14 @@ int paramOf(const std::string& key) {
     return -1;
 }
 
-const char* sourceName(int s) { return s == ENV1 ? "Env 1" : s == ENV2 ? "Env 2" : "LFO"; }
-const char* sourceKey(int s) { return s == ENV1 ? "env1" : s == ENV2 ? "env2" : "lfo"; }
+namespace {
+const char* const SOURCE_NAMES[SOURCES] = {"Env 1", "Env 2", "LFO 1", "Env 3", "LFO 2", "LFO 3", "Velocity",
+                                           "Key", "Random", "Macro 1", "Macro 2", "Macro 3", "Macro 4"};
+const char* const SOURCE_KEYS[SOURCES] = {"env1", "env2", "lfo", "env3", "lfo2", "lfo3", "velocity",
+                                          "key", "random", "macro1", "macro2", "macro3", "macro4"};
+}  // namespace
+const char* sourceName(int s) { return SOURCE_NAMES[std::clamp(s, 0, SOURCES - 1)]; }
+const char* sourceKey(int s) { return SOURCE_KEYS[std::clamp(s, 0, SOURCES - 1)]; }
 int sourceOf(const std::string& key) {
     for (int s = 0; s < SOURCES; s++)
         if (key == sourceKey(s)) return s;
@@ -113,10 +212,12 @@ std::string valueText(int p, double v) {
         return util::format(i.lo < 0 ? "%+d%s%s" : "%d%s%s", (int)std::nearbyint(v), unit.empty() ? "" : " ", unit.c_str());
     default: break;
     }
-    if (unit == "%") return util::format("%.0f %%", v * 100);
+    if (unit == "%") return util::format("%.0f %%", i.hi > 1 ? v : v * 100);  // (0…1 as a share; 0…100 as it is)
+    if (unit == "ms") return util::format(v < 10 ? "%.1f ms" : "%.0f ms", v);
     if (unit == "Hz") return v >= 1000 ? util::format("%.2f kHz", v / 1000) : util::format(v < 10 ? "%.2f Hz" : "%.0f Hz", v);
     if (unit == "s") return v < 1 ? util::format("%.0f ms", v * 1000) : util::format("%.2f s", v);
     if (unit == "dB") return util::format("%+.1f dB", v);
+    if (unit.empty()) return util::format("%.1f", v);
     return util::format("%+.0f %s", v, unit.c_str());
 }
 
@@ -216,6 +317,7 @@ Patch fromJson(const Json& j) {
 }
 
 double tailS(const Patch& patch) { return std::min(MAX_TAIL_S, patch[E1_R]); }
+double fxTailS(const Patch& patch, double beatS) { return fx::fxTailSeconds(&patch.v[FX_FIRST], beatS); }
 
 bool plays(const Track& track) {
     return std::atomic_load(&track.synth) && !track.sampler && !track.padKit && !track.instrument && !track.usesRack &&
@@ -225,6 +327,7 @@ bool plays(const Track& track) {
 live::NoteRender noteRenderer(const Track& track) {
     PatchPtr patch = std::atomic_load(&track.synth);
     if (!patch || !plays(track)) return sampler::noteRenderer(track);
+    wavetable::frameCount(0);  // (the wavetables built now, once, not with the first note: about 9 ms)
     TempoMapPtr map = clip_hooks::currentTempoMap();
     double beatS = map ? map->beatSAt(0) : 0.5;
     live::NoteRender r;
@@ -233,7 +336,7 @@ live::NoteRender noteRenderer(const Track& track) {
     };
     r.channels = 2;
     r.period = [](int, int) { return -1.0; };  // (unison, drift and the LFO: no exact period; LOOP_S crossfaded)
-    r.releaseS = tailS(*patch);
+    r.releaseS = tailS(*patch) + fxTailS(*patch, beatS);
     return r;
 }
 

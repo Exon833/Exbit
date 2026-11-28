@@ -1,0 +1,40 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Chaos Drone",
+  "category": "FX",
+  "params": {
+    "osc1_wave": 7,
+    "osc2_wave": 10,
+    "osc2_level": 0.6,
+    "osc2_octave": -1,
+    "osc2_dest": 1,
+    "lfo3_shape": 7,
+    "lfo3_rate": 0.4,
+    "lfo2_shape": 6,
+    "lfo2_rate": 0.3,
+    "filter2_on": 1,
+    "filter2_model": 4,
+    "filter2_cutoff": 220,
+    "filter2_resonance": 0.8,
+    "env1_attack": 1.5,
+    "env1_release": 3.0,
+    "fx_phaser_on": 1,
+    "fx_reverb_on": 1,
+    "fx_reverb_size": 85,
+    "fx_reverb_mix": 40,
+    "output": 6
+  },
+  "mods": [
+    {
+      "source": "lfo3",
+      "target": "osc1_frame",
+      "depth": 0.6
+    },
+    {
+      "source": "lfo2",
+      "target": "cutoff",
+      "depth": 0.4
+    }
+  ]
+}

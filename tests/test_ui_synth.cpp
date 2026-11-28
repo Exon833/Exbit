@@ -3,6 +3,7 @@
 // the Modulation view, undo shown again; then in the terminal (exbit --tui): the page as a list, Left/Right on
 // a control, M and the Modulate… dialog, the hints and the F1 list. Pictures go to build/ui-samples/synth/.
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <string>
@@ -20,6 +21,7 @@
 #include "ui/main_window.h"
 #include "ui/plugin_host.h"
 #include "ui/sampler_dialog.h"
+#include "ui/skin.h"
 #include "ui/synth_dialog.h"
 #include "ui/theme.h"
 #include "ui/timeline.h"
@@ -107,6 +109,10 @@ static void testWindow() {
     CHECK(!track->synth && d->classicNote->isVisible());  // (the classic voice until something changes)
     savePicture(*d, "classic");
     synth_dialog::SynthPage* page = d->page;
+    // the pages: a button each (and the Modulation view); Cutoff is on Filters
+    CHECK(d->pageButtons.size() == synth_dialog::SynthPage::pageTitles().size());
+    d->showPage(page->pageOf(CUTOFF));
+    CHECK(page->page() == 1 && d->pageButtons[1]->isChecked() && !d->pageButtons[0]->isChecked());
 
     // the LFO's ⊕ dragged onto Cutoff: LFO → Cutoff at MOD_START, the track plays the patch, its clip rendered again
     drag(page, page->handleOf(LFO).center(), page->knobCentre(CUTOFF));
@@ -116,7 +122,7 @@ static void testWindow() {
     CHECK(clip->data != classic && clip->data->samples != classic->samples);
     CHECK(hist.check(SR));
     // dropped where nothing can be modulated (the wave's choice, empty space): nothing
-    drag(page, page->handleOf(ENV2).center(), page->knobCentre(O1_WAVE));
+    drag(page, page->handleOf(ENV2).center(), page->knobCentre(F_TYPE));
     drag(page, page->handleOf(ENV2).center(), Point(2, 2));
     CHECK(track->synth->mods.size() == 1);
     // Env 2 onto Cutoff too: a second ring
@@ -124,7 +130,7 @@ static void testWindow() {
     CHECK(track->synth->mods.size() == 2 && track->synth->modOf(ENV2, CUTOFF));
     // the LFO's ring dragged up 50 px: its depth up by 2 × 50 / DRAG_PIXELS
     Point c = page->knobCentre(CUTOFF);
-    Point ring(c.x, c.y - page->ringRadius(LFO));
+    Point ring(c.x, c.y - page->ringRadius(CUTOFF, LFO));
     int param = -1;
     CHECK(page->ringAt(ring, param) == LFO && param == CUTOFF);
     drag(page, ring, Point(ring.x, ring.y - 50));
@@ -143,6 +149,25 @@ static void testWindow() {
     drag(page, page->knobCentre(RESO), Point(page->knobCentre(RESO).x, page->knobCentre(RESO).y - 40));
     CHECK(hist.check(SR));
     savePicture(*d, "modulated");
+    // every page, drawn (its sections all there, none past the window)
+    for (size_t i = 0; i < synth_dialog::SynthPage::pageTitles().size(); i++) {
+        d->showPage((int)i);
+        ui::App::get().doLayouts();
+        CHECK(page->page() == (int)i && !page->order().empty());
+        CHECK(page->sizeHint().x <= page->width() && page->sizeHint().y <= page->height());
+        // the terminal's list of it: every row's name and value in the same columns (a long section or name too)
+        std::vector<std::string> rows;
+        int cur = 0;
+        CHECK(page->listRows(rows, cur) && rows.size() == page->order().size());
+        auto columnsOf = [&](size_t r) {
+            int param = page->order()[r];
+            size_t name = rows[r].find(info(param).name, strlen(info(param).section));
+            return std::make_pair(name, rows[r].find(valueText(param, page->patch[param]), name + strlen(info(param).name)));
+        };
+        for (size_t r = 0; r < rows.size(); r++) CHECK(columnsOf(r) == columnsOf(0));
+        savePicture(*d, std::string("page-") + synth_dialog::SynthPage::pageTitles()[i]);
+    }
+    d->showPage(page->pageOf(CUTOFF));
 
     // undo: the depth as it was, shown in the window again
     PatchPtr dragged = track->synth;
@@ -182,6 +207,21 @@ static void testWindow() {
     CHECK(classicAction && !classicAction->checked);
     if (classicAction) ui::Menu::activate(classicAction);
     CHECK(!track->synth && clip->data->samples == classic->samples && d->classicNote->isVisible());
+    // five routings on Resonance (rings of five sources), then every page in other skins
+    page->set(RESO, info(RESO).lo + 0.4 * (info(RESO).hi - info(RESO).lo), true);
+    const std::pair<int, double> routings[] = {{ENV1, 0.3}, {ENV2, -0.25}, {LFO, 0.45}, {VELOCITY, -0.35}, {MACRO1_SOURCE, 0.2}};
+    for (auto& r : routings) page->setDepth(r.first, RESO, r.second, true);
+    d->showPage(page->pageOf(RESO));
+    savePicture(*d, "rings");
+    skin::setBuiltinDir("data/skins");
+    for (const char* name : {"Light", "High contrast", "90s", "Neon District"}) {
+        CHECK(skin::apply(skin::find(name)).empty());
+        for (size_t i = 0; i < synth_dialog::SynthPage::pageTitles().size(); i++) {
+            d->showPage((int)i);
+            savePicture(*d, std::string(name) + "-page-" + synth_dialog::SynthPage::pageTitles()[i]);
+        }
+    }
+    skin::apply(skin::find("Dark"));
     // another instrument chosen: the window closes (the patch kept)
     std::atomic_store(&track->synth, PatchPtr(std::make_shared<const Patch>()));
     track->sampler = std::make_shared<SamplerSettings>();
@@ -250,9 +290,12 @@ static void testTerminal() {
     d.picture("page");
     // Down to Cutoff, Right: a step brighter (the track now plays the patch)
     dlg->page->setFocus();
-    std::vector<tui::Key> down((size_t)CUTOFF, key(plat::Key_Down));
+    d.keys({key(']', 0, "]")});  // (the next page: Filters)
+    const std::vector<int>& order = dlg->page->order();
+    size_t at = (size_t)(std::find(order.begin(), order.end(), (int)CUTOFF) - order.begin());
+    std::vector<tui::Key> down(at, key(plat::Key_Down));
     d.keys(down);
-    CHECK(dlg->page->current == CUTOFF);
+    CHECK(dlg->page->page() == 1 && dlg->page->order()[(size_t)dlg->page->current] == CUTOFF);
     d.keys({key(plat::Key_Right)});
     CHECK(midi->synth && midi->synth->v[CUTOFF] > info(CUTOFF).def);
     // M: Modulate… for it, drawn as text; Down picks the LFO as the source, Enter: OK
@@ -260,7 +303,7 @@ static void testTerminal() {
     app.nestedLoop = [&](const std::function<bool()>& done) {
         if (!sawDialog) {
             d.f->draw(d.screen);
-            sawDialog = d.shows("Modulate") && d.shows("Source") && d.shows("Depth") && d.shows("Filter Cutoff");
+            sawDialog = d.shows("Modulate") && d.shows("Source") && d.shows("Depth") && d.shows("Filter 1 Cutoff");
             d.picture("modulate");
         }
         d.step(done);

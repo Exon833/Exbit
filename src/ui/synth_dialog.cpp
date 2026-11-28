@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 #include "audio/live.h"
 #include "core/util.h"
+#include "ui/colors.h"
 #include "ui/sampler_dialog.h"
 #include "ui/theme.h"
 #include "ui/toolkit/layout.h"
@@ -20,8 +22,20 @@ namespace {
 std::map<const Track*, SynthDialog*> gWindows;  // one per track
 
 constexpr int PAD = 8, GAP = 8, CELL_W = 64, CELL_H = 72, TITLE_H = 18, HANDLE = 14;
-const char* SOURCE_PART[SOURCES] = {"env1", "env2", "lfo"};
-const Color SOURCE_COLOR[SOURCES] = {Color(240, 180, 60), Color(90, 200, 120), Color(90, 160, 240)};
+constexpr int ROW_CELLS = 8;                    // a section's knobs per row (more wrap onto the next)
+constexpr int PAGE_W = 1064;                    // sections flow left to right, wrapping at this width
+constexpr int CHIP_W = 76, CHIP_H = 22, CHIP_GAP = 4, MAX_RINGS = 4;
+// the sources' colours (CSS: SynthPage::<source key>), each distinct around the colour wheel
+const Color SOURCE_COLOR[SOURCES] = {Color(240, 180, 60),  Color(90, 200, 120),  Color(90, 160, 240),  Color(230, 120, 70),
+                                     Color(150, 120, 240), Color(70, 200, 210),  Color(240, 110, 160), Color(200, 200, 90),
+                                     Color(170, 170, 170), Color(170, 220, 50),  Color(220, 80, 80),   Color(110, 120, 255),
+                                     Color(60, 150, 120)};
+// which sections each page shows, by their title (the table's sections)
+const std::vector<std::vector<std::string>> PAGE_SECTIONS = {
+    {"Osc 1", "Osc 2", "Osc 3", "Noise", "Unison"},
+    {"Filter 1", "Filter 2", "Voice"},
+    {"Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3", "Macro 1", "Macro 2", "Macro 3", "Macro 4"},
+    {"Distortion", "Compressor", "EQ", "Chorus", "Phaser", "Flanger", "Delay", "Reverb"}};
 
 bool isChoice(int p) { return info(p).kind == ParamInfo::Choice || info(p).kind == ParamInfo::Toggle; }
 double angleOf(double norm) { return (225 - 270 * std::clamp(norm, 0.0, 1.0)) * M_PI / 180; }  // (0: bottom left)
@@ -49,48 +63,76 @@ SynthPage::SynthPage() {
     setStyleType("SynthPage");
     setFocusPolicy(ui::FocusPolicy::Strong);
     setMouseTracking(true);
-    auto range = [](int a, int b) {
-        std::vector<int> v;
-        for (int p = a; p <= b; p++) v.push_back(p);
-        return v;
-    };
-    sections_ = {{"Osc 1", -1, range(O1_WAVE, O1_WIDTH), {}},   {"Osc 2", -1, range(O2_WAVE, O2_WIDTH), {}},
-                 {"Noise", -1, {NOISE}, {}},                    {"Unison", -1, {UNISON, SPREAD}, {}},
-                 {"Filter", -1, range(F_TYPE, F_ENV), {}},      {"Env 1", ENV1, range(E1_A, E1_R), {}},
-                 {"Env 2", ENV2, range(E2_A, E2_R), {}},        {"LFO", LFO, range(LFO_SHAPE, LFO_RETRIG), {}},
-                 {"Voice", -1, range(GLIDE, OUTPUT), {}}};
+    // the sections from the table (the controls sharing a section's name, in their order), onto their pages; a
+    // section no page names goes on the last (so a control is never left out)
+    std::vector<Section> sections;
+    for (int p = 0; p < PARAMS; p++) {
+        if (sections.empty() || sections.back().title != info(p).section) sections.push_back({info(p).section, {}, {}});
+        sections.back().params.push_back(p);
+    }
+    pages_.resize(PAGE_SECTIONS.size());
+    for (Section& sec : sections) {
+        size_t page = PAGE_SECTIONS.size() - 1;
+        for (size_t i = 0; i < PAGE_SECTIONS.size(); i++)
+            if (std::find(PAGE_SECTIONS[i].begin(), PAGE_SECTIONS[i].end(), sec.title) != PAGE_SECTIONS[i].end()) page = i;
+        pages_[page].sections.push_back(sec);
+        pages_[page].order.insert(pages_[page].order.end(), sec.params.begin(), sec.params.end());
+    }
     layoutCells();
 }
 
-const std::vector<int>& SynthPage::order() {
-    static std::vector<int> o = [] {
-        std::vector<int> v;
-        for (int p = 0; p < PARAMS; p++) v.push_back(p);  // (the page shows them in their own order)
-        return v;
-    }();
-    return o;
+const std::vector<const char*>& SynthPage::pageTitles() {
+    static const std::vector<const char*> titles = {"Oscillators", "Filters", "Modulators", "Effects"};
+    return titles;
+}
+
+const std::vector<int>& SynthPage::order() const { return pages_[(size_t)page_].order; }
+
+int SynthPage::pageOf(int param) const {
+    for (size_t i = 0; i < pages_.size(); i++)
+        if (std::find(pages_[i].order.begin(), pages_[i].order.end(), param) != pages_[i].order.end()) return (int)i;
+    return 0;
+}
+
+void SynthPage::showPage(int page) {
+    page = std::clamp(page, 0, (int)pages_.size() - 1);
+    if (page == page_) return;
+    page_ = page;
+    current = 0;
+    layoutCells();
+    util::debugf("synth: page %s\n", pageTitles()[(size_t)page]);
+    update();
 }
 
 void SynthPage::layoutCells() {
-    const int rows[][3] = {{0, 1, -1}, {2, 3, 4}, {5, 6, 7}, {8, -1, -1}};
-    int y = PAD;
-    for (auto& row : rows) {
-        int x = PAD;
-        for (int s : row) {
-            if (s < 0) continue;
-            Section& sec = sections_[(size_t)s];
-            sec.box = Rect(x, y, (int)sec.params.size() * CELL_W + 8, TITLE_H + CELL_H + 4);
-            for (size_t i = 0; i < sec.params.size(); i++)
-                cells_[sec.params[i]] = Rect(x + 4 + (int)i * CELL_W, y + TITLE_H, CELL_W, CELL_H);
-            x += sec.box.w + GAP;
+    // the sources' strip along the top, then the page's sections flowing left to right, wrapping at PAGE_W
+    chips_.clear();
+    for (int s = 0; s < SOURCES; s++) chips_[s] = Rect(PAD + s * (CHIP_W + CHIP_GAP), PAD, CHIP_W, CHIP_H);
+    // (every page laid out, so the page is as big as its biggest: the window keeps its size between pages)
+    for (size_t pg = 0; pg < pages_.size(); pg++) {
+        int x = PAD, y = PAD + CHIP_H + GAP, rowH = 0;
+        for (Section& sec : pages_[pg].sections) {
+            int count = std::max(1, (int)sec.params.size());
+            int cols = std::min(count, ROW_CELLS), rows = (count + cols - 1) / cols;
+            int w = cols * CELL_W + 8, h = TITLE_H + rows * CELL_H + 4;
+            if (x > PAD && x + w > PAGE_W - PAD) x = PAD, y += rowH + GAP, rowH = 0;
+            sec.box = Rect(x, y, w, h);
+            if ((int)pg == page_) {
+                if (sec.title == pages_[(size_t)page_].sections.front().title) cells_.clear();
+                for (size_t i = 0; i < sec.params.size(); i++)
+                    cells_[sec.params[i]] = Rect(x + 4 + (int)(i % (size_t)cols) * CELL_W,
+                                                 y + TITLE_H + (int)(i / (size_t)cols) * CELL_H, CELL_W, CELL_H);
+            }
+            x += w + GAP;
+            rowH = std::max(rowH, h);
         }
-        y += TITLE_H + CELL_H + 4 + GAP;
     }
 }
 
 Point SynthPage::sizeHint() const {
-    int w = 0, h = 0;
-    for (auto& s : sections_) w = std::max(w, s.box.x + s.box.w), h = std::max(h, s.box.y + s.box.h);
+    int w = PAD + SOURCES * (CHIP_W + CHIP_GAP), h = 0;
+    for (auto& page : pages_)
+        for (auto& s : page.sections) w = std::max(w, s.box.x + s.box.w), h = std::max(h, s.box.y + s.box.h);
     return Point(w + PAD, h + PAD);
 }
 
@@ -105,9 +147,18 @@ Point SynthPage::knobCentre(int param) const {
 }
 
 Rect SynthPage::handleOf(int source) const {
-    for (auto& s : sections_)
-        if (s.source == source) return Rect(s.box.x + s.box.w - HANDLE - 4, s.box.y + 2, HANDLE, HANDLE);
-    return Rect();
+    auto it = chips_.find(source);
+    return it == chips_.end() ? Rect() : it->second;
+}
+
+int SynthPage::ringRadius(int param, int source) const {
+    int k = 0;
+    for (const Mod& m : patch.mods)
+        if (m.target == param) {
+            if (m.source == source) return knobRadius() + 3 + 3 * std::min(k, MAX_RINGS - 1);
+            k++;
+        }
+    return knobRadius() + 3;
 }
 
 int SynthPage::paramAt(Point p) const {
@@ -125,8 +176,8 @@ int SynthPage::ringAt(Point p, int& param) const {
         Point c = knobCentre(kv.first);
         double d = std::hypot(p.x - c.x, p.y - c.y);
         for (int s = 0; s < SOURCES; s++)
-            if (patch.modOf(s, kv.first) && std::fabs(d - ringRadius(s)) < bestD)
-                best = s, param = kv.first, bestD = std::fabs(d - ringRadius(s));
+            if (patch.modOf(s, kv.first) && std::fabs(d - ringRadius(kv.first, s)) < bestD)
+                best = s, param = kv.first, bestD = std::fabs(d - ringRadius(kv.first, s));
     }
     if (best < 0) param = -1;
     return best;
@@ -163,24 +214,34 @@ void SynthPage::paint(Painter& p) {
     Color handleFill[SOURCES], ringColor[SOURCES];
     float ringW[SOURCES];
     Color plus = ui::style::color(computedStyle("handle"), "color", theme::c("window"));
+    // (a source's colour too faint on the skin's boxes, a light skin's yellow: darkened or lightened to 3:1)
+    Color sectionFill = ui::style::color(computedStyle("section"), "background-color", theme::c("window"));
+    Color chipFill = ui::style::color(computedStyle("chip"), "background-color", sectionFill);
     for (int s = 0; s < SOURCES; s++) {
-        ringColor[s] = ui::style::color(computedStyle(SOURCE_PART[s]), "color", SOURCE_COLOR[s]);
-        ringW[s] = (float)computedStyle(SOURCE_PART[s]).length("stroke-width", 2.5);
-        handleFill[s] = ui::style::color(computedStyle("handle"), "background-color", ringColor[s]);
+        ringColor[s] = colors::ensureContrast(ui::style::color(computedStyle(sourceKey(s)), "color", SOURCE_COLOR[s]),
+                                              sectionFill, 3.0);
+        ringW[s] = (float)computedStyle(sourceKey(s)).length("stroke-width", 2.5);
+        handleFill[s] = colors::ensureContrast(
+            ui::style::color(computedStyle("handle"), "background-color", ringColor[s]), chipFill, 3.0);
     }
+    Color chipText = ui::style::foreground(computedStyle("chip"));
     int focusParam = hasFocus() ? order()[(size_t)std::clamp(current, 0, (int)order().size() - 1)] : -1;
-    for (auto& sec : sections_) {
+    for (auto& kv : chips_) {  // the sources: a chip each, its ⊕ to drag onto a knob
+        int s = kv.first;
+        Rect chip = kv.second;
+        ui::style::box(p, chip, computedStyle("chip"));
+        RectF hr((float)(chip.x + 4), (float)(chip.y + (CHIP_H - HANDLE) / 2), (float)HANDLE, (float)HANDLE);
+        p.fillEllipse(hr, handleFill[s]);
+        float cx = hr.x + hr.w / 2, cy = hr.y + hr.h / 2;
+        p.drawLine(PointF(cx - 4, cy), PointF(cx + 4, cy), plus, 1.5f);
+        p.drawLine(PointF(cx, cy - 4), PointF(cx, cy + 4), plus, 1.5f);
+        ui::style::text(p, Rect(chip.x + HANDLE + 7, chip.y, chip.w - HANDLE - 9, chip.h), AlignLeft | AlignVCenter,
+                        sourceName(s), font, chipText, true);
+    }
+    for (auto& sec : pages_[(size_t)page_].sections) {
         ui::style::box(p, sec.box, computedStyle("section"));
         ui::style::text(p, Rect(sec.box.x + 6, sec.box.y, sec.box.w - 12, TITLE_H), AlignLeft | AlignVCenter, sec.title,
                         titleFont, titleColor);
-        if (sec.source >= 0) {  // its ⊕: drag it onto a knob
-            Rect h = handleOf(sec.source);
-            RectF hr(h);
-            p.fillEllipse(hr, handleFill[sec.source]);
-            float cx = hr.x + hr.w / 2, cy = hr.y + hr.h / 2;
-            p.drawLine(PointF(cx - 4, cy), PointF(cx + 4, cy), plus, 1.5f);
-            p.drawLine(PointF(cx, cy - 4), PointF(cx, cy + 4), plus, 1.5f);
-        }
     }
     for (auto& kv : cells_) {
         int param = kv.first;
@@ -201,10 +262,10 @@ void SynthPage::paint(Painter& p) {
             double a = angleOf(n);
             p.drawLine(cf, PointF(cf.x + (float)std::cos(a) * (r - 3), cf.y - (float)std::sin(a) * (r - 3)),
                        pointerColor, pointerW);
-            for (int s = 0; s < SOURCES; s++) {  // its modulation: a ring per source, from the knob's value
+            for (int s = 0; s < SOURCES; s++) {  // its modulation: a ring per routing, from the knob's value
                 const Mod* m = patch.modOf(s, param);
                 if (!m) continue;
-                float rr = (float)ringRadius(s);
+                float rr = (float)ringRadius(param, s);
                 Color col = ringColor[s];
                 Color faint = col;
                 faint.a = 70;
@@ -379,14 +440,22 @@ bool SynthPage::keyPress(ui::KeyEvent& e) {
     case 'M':
         if (in.mod && modulate) modulate(param);
         return true;
+    case '[':
+    case ']':
+        showPage((page_ + (e.key == ']' ? 1 : (int)pages_.size() - 1)) % (int)pages_.size());
+        if (pageChanged) pageChanged(page_);
+        return true;
     default: return false;
     }
 }
 
 bool SynthPage::listRows(std::vector<std::string>& rows, int& cur) const {
+    size_t sectionW = 7, nameW = 10;  // (the page's widest section and name, so its columns line up)
+    for (int param : order())
+        sectionW = std::max(sectionW, strlen(info(param).section) + 1), nameW = std::max(nameW, strlen(info(param).name) + 1);
     for (int param : order()) {
         const ParamInfo& in = info(param);
-        std::string row = pad(in.section, 7) + pad(in.name, 10) + pad(valueText(param, patch[param]), 10);
+        std::string row = pad(in.section, sectionW) + pad(in.name, nameW) + pad(valueText(param, patch[param]), 10);
         for (int s = 0; s < SOURCES; s++)
             if (const Mod* m = patch.modOf(s, param)) row += std::string(" ~") + sourceName(s) + " " + depthText(m->depth);
         rows.push_back(row);
@@ -484,9 +553,9 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     saveButton = ui::pushButton(this, "Save preset\xe2\x80\xa6", [this] { savePreset(); });
     top->addWidget(saveButton);
     modulateButton = ui::pushButton(this, "Modulate\xe2\x80\xa6", [this] {
-        modulateFor(page->order()[(size_t)std::clamp(page->current, 0, PARAMS - 1)]);
+        modulateFor(page->order()[(size_t)std::clamp(page->current, 0, (int)page->order().size() - 1)]);
     });
-    modulateButton->setToolTip("Route Env 1, Env 2 or the LFO to a control (or drag a \xe2\x8a\x95 onto a knob)");
+    modulateButton->setToolTip("Route an envelope, an LFO, a macro or the note to a control (or drag a source's \xe2\x8a\x95 onto a knob)");
     top->addWidget(modulateButton);
     top->addStretch(1);
     col->addLayout(std::move(top));
@@ -495,9 +564,16 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     classicNote->setProperty("hint", "true");
     col->addWidget(classicNote);
     auto views = std::make_unique<ui::HBox>();
-    synthView = ui::pushButton(this, "Synth", [this] { showModulation(false); });
+    for (size_t i = 0; i < SynthPage::pageTitles().size(); i++) {
+        ui::Button* b = ui::pushButton(this, SynthPage::pageTitles()[i], [this, i] { showPage((int)i); });
+        b->setCheckable(true);
+        views->addWidget(b);
+        pageButtons.push_back(b);
+    }
+    synthView = pageButtons.front();
     modView = ui::pushButton(this, "Modulation", [this] { showModulation(true); });
-    for (ui::Button* b : {synthView, modView}) b->setCheckable(true), views->addWidget(b);
+    modView->setCheckable(true);
+    views->addWidget(modView);
     views->addSpacing(12);
     views->addWidget(presetName, 1);
     col->addLayout(std::move(views));
@@ -505,6 +581,7 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     page = add<SynthPage>();
     page->changed = [this](const Patch& p, bool final) { apply(p, final); };
     page->modulate = [this](int target) { modulateFor(target); };
+    page->pageChanged = [this](int) { showModulation(false); };
     page->setSizePolicy(ui::SizePolicy::Fixed, ui::SizePolicy::Fixed);
     page->setFixedSize(page->sizeHint().x, page->sizeHint().y);
     col->addWidget(page);
@@ -692,9 +769,14 @@ void SynthDialog::reload() { showPatch(); }
 void SynthDialog::showModulation(bool on) {
     page->setVisible(!on);
     modPanel->setVisible(on);
-    synthView->setCheckedSilently(!on);
+    for (size_t i = 0; i < pageButtons.size(); i++) pageButtons[i]->setCheckedSilently(!on && (int)i == page->page());
     modView->setCheckedSilently(on);
     (on ? (ui::Widget*)modList : page)->setFocus();
+}
+
+void SynthDialog::showPage(int index) {
+    page->showPage(index);
+    showModulation(false);
 }
 
 bool SynthDialog::modulateFor(int target, int source) {

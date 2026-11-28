@@ -203,7 +203,8 @@ void drawWindow(Screen& s, ui::Window& win, int ax, int ay, int aw, int ah) {
             Item& it = items[i];
             int x = colOf(it.r.x);
             if (it.row != lastRow) end = 0;
-            x = std::max(x, end);
+            // (one at the window's right that the terminal is too narrow for: moved left to end inside the box)
+            x = std::max(std::min(x, aw - 4 - std::max(widthOf(it), minWidth(it.w))), end);
             placedAt[i] = x;
             lastRow = it.row;
             end = x + std::max(widthOf(it), minWidth(it.w)) + 1;

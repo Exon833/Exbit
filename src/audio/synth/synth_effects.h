@@ -1,0 +1,67 @@
+// The built-in synth's effects chain, after its voices: Distortion → Compressor → EQ → Chorus → Phaser →
+// Flanger → Delay → Reverb, each one of Exbit's own built-in effects (effects/builtin.h) set from a few of
+// the patch's controls (fxInfo). Every effect is Off by default, so an old patch sounds exactly as before.
+// Rendering is offline: prepare() makes and sets the effects that are On, process() never allocates.
+#pragma once
+#include <memory>
+#include <vector>
+
+#include "audio/synth/param_info.h"
+
+namespace effects {
+class Effect;
+}
+
+namespace subsynth::fx {
+
+// the chain's controls, in chain order (keys "fx_<effect>_<control>")
+enum FxParam : int {
+    FX_DISTORTION_ON, FX_DISTORTION_TYPE, FX_DISTORTION_DRIVE, FX_DISTORTION_MIX,
+    FX_COMPRESSOR_ON, FX_COMPRESSOR_AMOUNT, FX_COMPRESSOR_ATTACK, FX_COMPRESSOR_RELEASE, FX_COMPRESSOR_GAIN,
+    FX_EQ_ON, FX_EQ_LOW_GAIN, FX_EQ_MID_FREQ, FX_EQ_MID_GAIN, FX_EQ_HIGH_GAIN,
+    FX_CHORUS_ON, FX_CHORUS_RATE, FX_CHORUS_DEPTH, FX_CHORUS_VOICES, FX_CHORUS_MIX,
+    FX_PHASER_ON, FX_PHASER_RATE, FX_PHASER_DEPTH, FX_PHASER_FEEDBACK, FX_PHASER_MIX,
+    FX_FLANGER_ON, FX_FLANGER_RATE, FX_FLANGER_DEPTH, FX_FLANGER_FEEDBACK, FX_FLANGER_MIX,
+    FX_DELAY_ON, FX_DELAY_SYNC, FX_DELAY_TIME, FX_DELAY_FEEDBACK, FX_DELAY_PINGPONG, FX_DELAY_MIX,
+    FX_REVERB_ON, FX_REVERB_SIZE, FX_REVERB_DAMPING, FX_REVERB_PREDELAY, FX_REVERB_MIX,
+    FX_PARAMS
+};
+
+// the distortion's types: the saturation's four curves, then the bit-crusher's two
+enum DistortionType : int { SOFT_CLIP, HARD_CLIP, TUBE, FOLD, BIT_CRUSH, DOWNSAMPLE };
+// the delay's time choices: the delay effect's eight synced lengths, then Free (its time in ms)
+constexpr int DELAY_FREE = 8;
+
+// a control's description (out of range: the first one's)
+const ParamInfo& fxInfo(int fxParam);
+// a control's value from the values given, clamped to its range (null or not finite: its default)
+double fxValue(const double* fxValues, int fxParam);
+
+class Chain {
+public:
+    Chain();
+    ~Chain();
+    Chain(Chain&&) noexcept;
+    Chain& operator=(Chain&&) noexcept;
+
+    // makes and sets the effects that are On (nothing allocated for those Off); values indexed by FxParam
+    void prepare(const double* fxValues, int sampleRate, double beatSeconds);
+    // any effect On
+    bool active() const;
+    // in place, any frame count (in blocks the effects accept)
+    void process(float* left, float* right, int frames);
+
+private:
+    struct Stage;
+    std::vector<Stage> stages;
+    std::vector<float> dryLeft, dryRight;  // a block's input, for the effects mixed here (phaser, flanger)
+};
+
+// how long the chain rings after its input stops (delay echoes to -60 dB, reverb decay), at most 30 s; 0: all Off
+double fxTailSeconds(const double* fxValues, double beatSeconds);
+
+// the chain over an interleaved stereo buffer (one live note): the same length back
+std::vector<float> processedStereo(const double* fxValues, int sampleRate, double beatSeconds,
+                                   std::vector<float> interleavedStereo);
+
+}  // namespace subsynth::fx

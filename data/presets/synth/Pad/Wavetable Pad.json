@@ -1,0 +1,37 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Wavetable Pad",
+  "category": "Pad",
+  "params": {
+    "osc1_wave": 5,
+    "osc1_frame": 0.2,
+    "osc2_wave": 4,
+    "osc2_frame": 0.6,
+    "osc2_level": 0.5,
+    "osc2_detune": 9,
+    "unison": 4,
+    "spread": 18,
+    "unison_width": 1,
+    "cutoff": 4000,
+    "env1_attack": 0.8,
+    "env1_release": 1.5,
+    "lfo2_rate": 0.15,
+    "fx_chorus_on": 1,
+    "fx_reverb_on": 1,
+    "fx_reverb_size": 75,
+    "fx_reverb_mix": 35
+  },
+  "mods": [
+    {
+      "source": "lfo2",
+      "target": "osc1_frame",
+      "depth": 0.4
+    },
+    {
+      "source": "lfo2",
+      "target": "osc2_frame",
+      "depth": -0.3
+    }
+  ]
+}

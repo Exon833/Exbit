@@ -4,13 +4,16 @@
 // it doesn't block anything; one per track. It uses sampler_dialog's Host (the main window sets it).
 //
 // THE PAGE (SynthPage): every control as a knob (a choice as a box: click it for its list; an on/off: click it),
-// in sections: Osc 1, Osc 2, Noise, Unison, Filter, Env 1, Env 2, LFO, Voice. Drag a knob up or down (Shift:
-// finer), the wheel steps it, double-click puts it back to its default. MODULATION BY DRAGGING: the ⊕ handle on
-// Env 1's, Env 2's and the LFO's title dragged onto a knob that can be modulated routes that source to it (at
-// MOD_START depth); a ring around the knob, one per source in its colour, shows how far it moves it; drag the
-// ring to change the depth (right-click the knob to remove a routing, or Modulate…). The keyboard (and exbit
-// --tui, where the page is a list: section, control, value, its modulation): Up / Down a control, Left / Right
-// a step (Page Up / Down ten), Home / End its ends, Backspace its default, Enter a choice's next, M Modulate….
+// in sections (from the patch's table: a section is the controls sharing its name), on four pages (the window's
+// buttons, or [ and ] on the page): OSCILLATORS (Osc 1–3, Noise, Unison), FILTERS (Filter 1, Filter 2, Voice),
+// MODULATORS (Env 1–3, LFO 1–3, Macro 1–4) and EFFECTS (Distortion … Reverb). Drag a knob up or down (Shift:
+// finer), the wheel steps it, double-click puts it back to its default. MODULATION BY DRAGGING: the strip of
+// sources along every page's top (Env 1 … Macro 4, each a chip with its ⊕) — a chip dragged onto a knob that
+// can be modulated routes that source to it (at MOD_START depth); a ring around the knob, one per routing in its
+// source's colour, shows how far it moves it; drag the ring to change the depth (right-click the knob to remove
+// a routing, or Modulate…). The keyboard (and exbit --tui, where the page is a list: section, control, value,
+// its modulation): Up / Down a control, Left / Right a step (Page Up / Down ten), Home / End its ends,
+// Backspace its default, Enter a choice's next, M Modulate…, [ / ] the page before / after.
 //
 // THE MODULATION VIEW (the window's "Modulation" button; "Synth" goes back): every routing as a row (source →
 // target, depth); Add… and Edit… open MODULATE… (a source, a target and a depth: what the terminal uses
@@ -31,7 +34,9 @@
 // values); ::section (a section's box), ::title (its title: color, font), ::knob (background-color),
 // ::pointer and ::arc (the value: color, stroke-width), ::choice (a choice's box, color), ::current (the
 // control with the keyboard: color), ::handle (a source's ⊕: background-color, color), ::target (a knob that
-// can take the dragged source: color), ::env1, ::env2, ::lfo (each source's ring: color, stroke-width).
+// can take the dragged source: color), ::chip (a source's chip in the strip: background-color, color), ::env1,
+// ::env2, ::lfo, ::env3, ::lfo2, ::lfo3, ::velocity, ::key, ::random, ::macro1 … ::macro4 (each source's ring:
+// color, stroke-width).
 #pragma once
 #include <functional>
 #include <map>
@@ -59,14 +64,20 @@ public:
     // called on every change made here (final: the mouse let go, or not a drag: render now)
     std::function<void(const subsynth::Patch&, bool final)> changed;
     std::function<void(int target)> modulate;  // M on a control: Modulate… for it
+    std::function<void(int page)> pageChanged;  // [ or ] moved to another page
 
     int current = 0;  // the control with the keyboard (an index into order())
-    static const std::vector<int>& order();  // every parameter, as the page shows them
+    const std::vector<int>& order() const;  // the page's controls, as it shows them
+    static const std::vector<const char*>& pageTitles();  // "Oscillators", "Filters", "Modulators", "Effects"
+    int page() const { return page_; }
+    void showPage(int page);  // (the keyboard's control: the page's first)
+    int pageOf(int param) const;  // the page a control is on
     // where things are (the page's coordinates)
     Rect cellOf(int param) const;
     Point knobCentre(int param) const;
     int knobRadius() const { return 15; }
-    int ringRadius(int source) const { return knobRadius() + 3 + 3 * source; }  // (a source's ring around a knob)
+    // the ring of source's routing to param around its knob (one per routing, in the order they were made)
+    int ringRadius(int param, int source) const;
     Rect handleOf(int source) const;
     int paramAt(Point p) const;  // -1: none
     // a ring at p: its source (and the knob's parameter in `param`); -1: none
@@ -96,13 +107,18 @@ private:
     double startValue_ = 0;
     bool moved_ = false;
     struct Section {
-        const char* title;
-        int source;  // its ⊕ (-1: none)
+        std::string title;
         std::vector<int> params;
         Rect box;
     };
-    std::vector<Section> sections_;
-    std::map<int, Rect> cells_;
+    struct Page {
+        std::vector<Section> sections;
+        std::vector<int> order;  // its controls, section by section
+    };
+    std::vector<Page> pages_;
+    int page_ = 0;
+    std::map<int, Rect> cells_;  // the page shown's knobs
+    std::map<int, Rect> chips_;  // the sources' chips (every page)
     void layoutCells();
     void chooseFrom(int param);  // a choice's list
 };
@@ -115,6 +131,7 @@ public:
     SynthPage* page;
     ui::Label *presetName, *classicNote;
     ui::Button *presetsButton, *saveButton, *modulateButton, *synthView, *modView;
+    std::vector<ui::Button*> pageButtons;  // one per page (synthView: the first)
     ui::Widget* modPanel;
     ui::ListWidget* modList;
     ui::Button *addMod, *editMod, *removeMod, *playButton;
@@ -126,6 +143,7 @@ public:
     bool choosePreset(const std::string& path);       // load a preset file onto the track
     void reload();                                    // show the track's patch as it is (after undo or redo)
     void showModulation(bool on);                     // the Modulation view (else the page)
+    void showPage(int page);                          // one of the page's pages (the Modulation view hidden)
     bool modulateFor(int target, int source = -1);    // Modulate… (target -1: any); true if a routing changed
     void savePreset();
     void playNote();

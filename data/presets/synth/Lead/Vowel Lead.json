@@ -1,0 +1,25 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Vowel Lead",
+  "category": "Lead",
+  "params": {
+    "osc1_wave": 8,
+    "lfo_rate": 0.7,
+    "filter_model": 2,
+    "cutoff": 6000,
+    "unison": 3,
+    "spread": 12,
+    "mono": 1,
+    "glide": 0.06,
+    "fx_delay_on": 1,
+    "fx_delay_mix": 18
+  },
+  "mods": [
+    {
+      "source": "lfo",
+      "target": "osc1_frame",
+      "depth": 0.5
+    }
+  ]
+}
