@@ -5,6 +5,8 @@
 #
 #   tools/appimage.sh             build it (make appimage)
 #   tools/appimage.sh --publish   build it, push its tag and publish the release with it (gh, logged in)
+#   NOTES=<file> is required with --publish: what this release added, changed and fixed, very short (Markdown),
+#   put at the top of the release's notes
 #
 # Needs appimagetool installed (it packs the folder; it is AppImage's own tool, not part of Exbit), and
 # podman or docker (the program is built on an older system: see below).
@@ -25,6 +27,7 @@ command -v appimagetool >/dev/null 2>&1 || {
 if [ "$publish" = 1 ]; then
     command -v gh >/dev/null 2>&1 || { echo "gh (GitHub's CLI) isn't installed: it publishes the release" >&2; exit 1; }
     [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "uncommitted changes: commit them first" >&2; exit 1; }
+    [ -s "${NOTES:-}" ] || { echo "NOTES=<file> needed: what this release added, changed and fixed" >&2; exit 1; }
 fi
 
 version=${VERSION:-$(cat VERSION)}
@@ -131,7 +134,9 @@ if [ "$publish" = 1 ]; then
     git tag "$version" HEAD  # (a plain tag: no git identity needed)
     git push origin "refs/tags/$version"
     gh release create "$version" "$image" --verify-tag --title "Exbit $version" --notes \
-"Exbit built from $(git rev-parse --short HEAD), as one file: download it, make it executable (chmod +x), run it.
+"$(cat "$NOTES")
+
+Exbit built from $(git rev-parse --short HEAD), as one file: download it, make it executable (chmod +x), run it.
 \`./Exbit-$version-x86_64.AppImage --tui\` runs it in the terminal. Needs only the system's C library
 ($glibc or newer: most distributions from 2022 on); X11, ALSA, PulseAudio, JACK, Wine and curl are used when
 installed."
