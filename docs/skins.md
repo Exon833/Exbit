@@ -794,12 +794,15 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   `column-gap`), `::wave`, `::midline`, `::position`. **`SamplerWaveform`** (a `SampleWaveform`): `::outside`,
   `::marker`.
 - **`SynthDialog`** (the built-in synth's window): `padding`, `row-gap`. **`SynthPage`** (its knobs): `color`, the
-  font. Parts `::section` (a box), `::title` (`color`, the font), `::knob` (`background-color`), `::pointer` and
-  `::arc` (`color`, `stroke-width`), `::choice` (a box, `color`), `::current` and `::target` (`color`), `::handle`
-  (`background-color`, `color`), `::chip` (a modulation source's chip in the strip along the top: `background-color`,
-  `border`, `border-radius`, `color`), `::env1`, `::env2`, `::env3`, `::lfo`, `::lfo2`, `::lfo3`, `::velocity`, `::key`,
-  `::random`, `::macro1`, `::macro2`, `::macro3`, `::macro4` (each source's modulation rings and ⊕: `color`,
-  `stroke-width`; made darker or lighter where needed to keep 3:1 against the page).
+  font. Parts `::section` (a box), `::title` (`color`, also its actions' ▾; the font), `::knob` (`background-color`),
+  `::pointer` and `::arc` (`color`, `stroke-width`), `::choice` (a box, `color`), `::current` and `::target`
+  (`color`), `::handle` (`background-color`, `color`), `::chip` (a modulation source's chip in the strip along the
+  top: `background-color`, `border`, `border-radius`, `color`), `::env1`, `::env2`, `::env3`, `::lfo`, `::lfo2`,
+  `::lfo3`, `::velocity`, `::key`, `::random`, `::macro1`, `::macro2`, `::macro3`, `::macro4` (each source's
+  modulation rings and ⊕: `color`, `stroke-width`; made darker or lighter where needed to keep 3:1 against the page).
+- **`LineShapeCanvas`** (an LFO's drawn shape, the synth's LFO ▾ Draw its shape…): `background-color`, `color` (the
+  line). Parts `::grid` (`color`), `::point` (a point's handle: `color`), `::selected` (the keyboard's point: `color`),
+  `::curve-handle` (a segment's curve handle: `color`).
 - **`WaveCanvas`** (the Drawn synth's canvas, in its `SynthDialog`): `background-color`, `color` (the wave's line).
   Parts `::grid` (`color`: the centre line and quarters), `::cursor` (`color`: the keyboard's point).
 - **`PadView`**: states `:selected`, `:dropping`; `--choke-1`, `--choke-2`, `--choke-3`, `--choke-4`, `--choke-5`, `--choke-6`, `--choke-7`, `--choke-8` (the choke groups' colours). Parts

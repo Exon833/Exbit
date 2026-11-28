@@ -1,6 +1,7 @@
 // The built-in synth's modulators (audio/synth/envelope.h, lfo.h, random.h): bit for bit today's Env, lfoWave and
 // mix64/unit where their new settings are off, every LFO shape in -1…1, smooth random continuous, the fade-in
-// ramp, one-shot holding, the Lorenz chaos bounded at any rate, and the same seed giving the same values.
+// ramp, one-shot holding, the Lorenz chaos bounded at any rate, and the same seed giving the same values; the drawn
+// shapes (lfo_line_shape.h: values, curves, smooth, sanitizing, JSON) and the sync modes (sustain, loop point, loop hold).
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -8,6 +9,7 @@
 
 #include "audio/synth/envelope.h"
 #include "audio/synth/lfo.h"
+#include "audio/synth/lfo_line_shape.h"
 #include "audio/synth/random.h"
 #include "check.h"
 
@@ -222,7 +224,7 @@ void testLfoShapesBitIdentical() {
     CHECK(lfoShapeValue(LFO_RAMP_DOWN, 0.25, 1, 0) == 0.5);
     CHECK(lfoShapeValue(LFO_RAMP_DOWN, 0.0, 1, 0) == 1.0);
     const char* expectedNames[] = {"Sine",   "Triangle",  "Saw",           "Square",
-                                   "Random", "Ramp down", "Smooth random", "Chaos"};
+                                   "Random", "Ramp down", "Smooth random", "Chaos", "Drawn"};
     for (int shape = 0; shape < LFO_SHAPES; shape++) CHECK(std::string(lfoShapeName(shape)) == expectedNames[shape]);
     CHECK(lfoShapeName(-1) != nullptr && lfoShapeName(LFO_SHAPES) != nullptr);
 }
@@ -342,6 +344,252 @@ void testLfoDeterministic() {
     }
 }
 
+
+// a shape of points (x, y, curve) for the tests
+LineShape shapeOf(std::vector<LinePoint> points, bool smooth = false) {
+    LineShape shape;
+    shape.points = std::move(points);
+    shape.smooth = smooth;
+    return shape;
+}
+
+// the default triangle, straight segments at and between the points, and the curves bowing each way
+void testLineShapeValues() {
+    const LineShape triangle = defaultLineShape();
+    CHECK(triangle.points.size() == 3 && !triangle.smooth);
+    CHECK(lineShapeValue(triangle, 0) == -1);
+    CHECK(lineShapeValue(triangle, 0.5) == 1);
+    CHECK_NEAR(lineShapeValue(triangle, 0.25), 0, 1e-12);
+    CHECK_NEAR(lineShapeValue(triangle, 0.75), 0, 1e-12);
+    CHECK_NEAR(lineShapeValue(triangle, 1.25), 0, 1e-12);  // (wraps)
+    bool sameAsTriangle = true;
+    for (int i = 0; i < 1000; i++)
+        sameAsTriangle &= std::fabs(lineShapeValue(triangle, i / 1000.0) - lfoShapeValue(LFO_TRIANGLE, i / 1000.0, 0, 0)) < 1e-12;
+    CHECK(sameAsTriangle);
+    CHECK(lineShapeValue(triangle, std::nan("")) == -1);  // a non-finite phase: 0
+
+    const LineShape step = shapeOf({{0, -1, 0}, {0.5, -1, 0}, {0.5, 1, 0}, {1, 1, 0}});  // a jump at 0.5
+    CHECK(lineShapeValue(step, 0.49) == -1 && lineShapeValue(step, 0.5) == 1 && lineShapeValue(step, 0.9) == 1);
+
+    for (double curve : {-1.0, -0.5, 0.5, 1.0}) {
+        const LineShape bent = shapeOf({{0, -1, curve}, {1, 1, 0}});
+        double previous = -2;
+        bool rising = true;
+        for (int i = 0; i < 1000; i++) {
+            double value = lineShapeValue(bent, i / 1000.0);
+            rising &= value >= previous;
+            previous = value;
+        }
+        CHECK(rising);
+        CHECK(lineShapeValue(bent, 0) == -1);
+        CHECK(lineShapeValue(bent, 1 - 1e-12) > 0.999);
+        CHECK(curve > 0 ? lineShapeValue(bent, 0.5) > 0.1 : lineShapeValue(bent, 0.5) < -0.1);  // bows up / down
+    }
+    const LineShape morePositive = shapeOf({{0, -1, 1}, {1, 1, 0}}), lessPositive = shapeOf({{0, -1, 0.3}, {1, 1, 0}});
+    CHECK(lineShapeValue(morePositive, 0.3) > lineShapeValue(lessPositive, 0.3));
+    CHECK_NEAR(lineShapeValue(shapeOf({{0, -1, 0}, {1, 1, 0}}), 0.3), -0.4, 1e-12);
+}
+
+// smooth: through every point, no jumps, no kinks (the slope the same either side of a point), the cycle's ends met
+void testLineShapeSmooth() {
+    const LineShape shape = shapeOf({{0, 0, 0}, {0.2, 0.9, 0}, {0.45, -0.3, 0}, {0.7, 0.6, 0}, {1, 0, 0}}, true);
+    for (const LinePoint& point : shape.points)
+        if (point.x < 1) CHECK_NEAR(lineShapeValue(shape, point.x), point.y, 1e-12);
+    double largestJump = 0, previous = lineShapeValue(shape, 0);
+    for (int i = 1; i <= 100000; i++) {
+        double value = lineShapeValue(shape, i / 100000.0);
+        largestJump = std::max(largestJump, std::fabs(value - previous));
+        previous = value;
+    }
+    CHECK(largestJump < 1e-3);
+    const double h = 1e-6;
+    for (double x : {0.2, 0.45, 0.7}) {
+        double slopeBefore = (lineShapeValue(shape, x) - lineShapeValue(shape, x - h)) / h;
+        double slopeAfter = (lineShapeValue(shape, x + h) - lineShapeValue(shape, x)) / h;
+        CHECK(std::fabs(slopeBefore - slopeAfter) < 1e-3 * std::max(1.0, std::fabs(slopeAfter)));
+    }
+    double slopeAtEnd = (lineShapeValue(shape, 1 - h) - lineShapeValue(shape, 1 - 2 * h)) / h;
+    double slopeAtStart = (lineShapeValue(shape, h) - lineShapeValue(shape, 0)) / h;
+    CHECK(std::fabs(slopeAtEnd - slopeAtStart) < 1e-3 * std::max(1.0, std::fabs(slopeAtStart)));
+    // steep, overshooting shapes stay in -1…1
+    uint64_t state = 3;
+    bool sane = true;
+    for (int trial = 0; trial < 200; trial++) {
+        LineShape random;
+        random.smooth = trial % 2 == 0;
+        int count = 2 + (int)(unitRandom(state) * 20);
+        for (int i = 0; i < count; i++)
+            random.points.push_back({unitRandom(state), unitRandom(state) * 2 - 1, unitRandom(state) * 2 - 1});
+        random = sanitizedLineShape(random);
+        for (int i = 0; i < 500; i++) {
+            double value = lineShapeValue(random, unitRandom(state) * 3 - 1);
+            sane &= std::isfinite(value) && value >= -1 && value <= 1;
+        }
+    }
+    CHECK(sane);
+}
+
+// nonsense becomes a usable shape: sorted, clamped, 2…64 points, first x 0 and last x 1, finite
+void testLineShapeSanitized() {
+    auto wellFormed = [](const LineShape& shape) {
+        bool ok = shape.points.size() >= 2 && shape.points.size() <= (size_t)MAX_LINE_POINTS;
+        ok &= !shape.points.empty() && shape.points.front().x == 0 && shape.points.back().x == 1;
+        for (size_t i = 0; i < shape.points.size(); i++) {
+            const LinePoint& p = shape.points[i];
+            ok &= std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.curve);
+            ok &= p.x >= 0 && p.x <= 1 && p.y >= -1 && p.y <= 1 && p.curve >= -1 && p.curve <= 1;
+            if (i > 0) ok &= p.x >= shape.points[i - 1].x;
+        }
+        return ok;
+    };
+    const double nan = std::nan("");
+    LineShape messy = sanitizedLineShape(shapeOf({{0.7, 0.5, nan}, {nan, 1, 0}, {0.2, 5, 3}, {0.4, nan, 0}, {2, -9, -4}}));
+    CHECK(wellFormed(messy));
+    CHECK(messy.points.size() == 3);  // the NaN x and the NaN y dropped
+    CHECK(messy.points[0].y == 1 && messy.points[0].curve == 1);  // (0.2 → the first, at x 0)
+    CHECK(messy.points[1].x == 0.7 && messy.points[1].curve == 0);
+    CHECK(messy.points[2].y == -1 && messy.points[2].curve == -1);
+
+    LineShape single = sanitizedLineShape(shapeOf({{0.3, 0.4, 0}}));
+    CHECK(wellFormed(single) && single.points.size() == 2 && single.points[0].y == 0.4 && single.points[1].y == 0.4);
+    CHECK(wellFormed(sanitizedLineShape(LineShape())));
+    CHECK(sanitizedLineShape(LineShape()).points.size() == defaultLineShape().points.size());
+
+    LineShape many;
+    for (int i = 0; i < 200; i++) many.points.push_back({(199 - i) / 199.0, std::sin(i * 0.1), 0});
+    LineShape fewer = sanitizedLineShape(many);
+    CHECK(wellFormed(fewer) && fewer.points.size() == (size_t)MAX_LINE_POINTS);
+
+    LineShape fine = sanitizedLineShape(defaultLineShape());
+    CHECK(fine.points.size() == 3 && fine.points[1].x == 0.5 && fine.points[1].y == 1);
+}
+
+// to JSON and back: the same shape; a damaged one gives the default
+void testLineShapeJson() {
+    const LineShape shape = shapeOf({{0, -0.25, 0.5}, {0.125, 1, -0.75}, {0.6, 0.3, 0}, {1, -1, 0}}, true);
+    std::string error;
+    LineShape back = lineShapeFromJson(Json::parse(lineShapeToJson(shape).dump(2), &error));
+    CHECK(error.empty());
+    CHECK(back.smooth && back.points.size() == shape.points.size());
+    for (size_t i = 0; i < back.points.size() && i < shape.points.size(); i++) {
+        CHECK_NEAR(back.points[i].x, shape.points[i].x, 1e-9);
+        CHECK_NEAR(back.points[i].y, shape.points[i].y, 1e-9);
+        CHECK_NEAR(back.points[i].curve, shape.points[i].curve, 1e-9);
+    }
+    const size_t defaultSize = defaultLineShape().points.size();
+    for (const char* damaged : {"null", "\"triangle\"", "{\"points\": 3}", "{\"points\": []}",
+                                "{\"points\": [\"a\", \"b\"]}", "[1, 2, 3]"}) {
+        LineShape fallback = lineShapeFromJson(Json::parse(damaged));
+        CHECK(fallback.points.size() == defaultSize && fallback.points[1].y == 1);
+    }
+}
+
+// the Drawn shape plays the shape given (the default triangle without one), phase offset included
+void testLfoPlaysDrawnShape() {
+    const LineShape shape = shapeOf({{0, 0, 0}, {0.25, 1, 0.5}, {0.5, -0.5, 0}, {1, 0, 0}}, true);
+    LfoState drawn, fallback;
+    drawn.start(LFO_DRAWN, 0.1, 0, LFO_MODE_REPEAT, 1, 0, 0, 0.5, &shape);
+    fallback.start(LFO_DRAWN, 0, 0, LFO_MODE_REPEAT, 1, 0, 0);
+    bool same = true, triangle = true;
+    for (int block = 0; block < 1000; block++) {
+        double phase = std::fmod(block * 0.013, 1.0);
+        same &= std::fabs(drawn.advance(0.013, 0.001) - lineShapeValue(shape, phase + 0.1)) < 1e-9;
+        triangle &= std::fabs(fallback.advance(0.013, 0.001) - lfoShapeValue(LFO_TRIANGLE, phase, 0, 0)) < 1e-9;
+    }
+    CHECK(same);
+    CHECK(triangle);
+}
+
+// the modes' names; repeat ignores release() and the loop point (bit for bit today's); one shot as an int
+void testLfoModesRepeatAndOneShot() {
+    const char* expected[] = {"Repeat", "One shot", "Sustain", "Loop point", "Loop hold"};
+    for (int mode = 0; mode < LFO_MODES; mode++) CHECK(std::string(lfoModeName(mode)) == expected[mode]);
+    CHECK(std::string(lfoModeName(-1)) == "Repeat" && std::string(lfoModeName(LFO_MODES)) == "Repeat");
+    for (int shape = 0; shape < LFO_DRAWN; shape++) {
+        LfoState today, released;
+        today.start(shape, 0.2, 0.01, false, 9, 0.4, 3);
+        released.start(shape, 0.2, 0.01, LFO_MODE_REPEAT, 9, 0.4, 3, 0.8);
+        bool allSame = true;
+        for (int block = 0; block < 20000; block++) {
+            if (block == 500) released.release();
+            allSame &= today.advance(0.0123, 0.0003) == released.advance(0.0123, 0.0003);
+        }
+        CHECK(allSame);
+    }
+    LfoState asBool, asMode;
+    asBool.start(LFO_SINE, 0.1, 0, true, 1, 0.2, 0);
+    asMode.start(LFO_SINE, 0.1, 0, LFO_MODE_ONE_SHOT, 1, 0.2, 0, 0.3);
+    bool allSame = true;
+    for (int block = 0; block < 500; block++) allSame &= asBool.advance(0.01, 0.001) == asMode.advance(0.01, 0.001);
+    CHECK(allSame);
+    LfoState unknown;  // a mode out of range: repeat
+    unknown.start(LFO_SAW, 0, 0, 99, 1, 0, 0, std::nan(""));
+    double last = 0;
+    for (int block = 0; block < 12; block++) last = unknown.advance(0.125, 0.01);
+    CHECK(last == -0.25);  // saw at phase 0.375 of the second cycle: still running
+}
+
+// the values of n blocks of 1/8 cycle each
+std::vector<double> eighths(LfoState& lfo, int blocks) {
+    std::vector<double> values;
+    for (int block = 0; block < blocks; block++) values.push_back(lfo.advance(0.125, 0.01));
+    return values;
+}
+
+// sustain: to the point, held there while the key is; after release() on to the cycle's end, then held
+void testLfoSustain() {
+    LfoState lfo;
+    lfo.start(LFO_SAW, 0, 0, LFO_MODE_SUSTAIN, 1, 0, 0, 0.5);
+    CHECK(eighths(lfo, 5) == std::vector<double>({-1, -0.75, -0.5, -0.25, 0}));
+    bool held = true;
+    for (double value : eighths(lfo, 1000)) held &= value == 0;
+    CHECK(held);
+    lfo.release();
+    CHECK(eighths(lfo, 4) == std::vector<double>({0, 0.25, 0.5, 0.75}));
+    held = true;
+    for (double value : eighths(lfo, 1000)) held &= value == 0.75;
+    CHECK(held);
+    // let go before the point: it runs on through it to the end
+    LfoState early;
+    early.start(LFO_SAW, 0, 0, LFO_MODE_SUSTAIN, 1, 0, 0, 0.5);
+    eighths(early, 2);
+    early.release();
+    CHECK(eighths(early, 8) == std::vector<double>({-0.5, -0.25, 0, 0.25, 0.5, 0.75, 0.75, 0.75}));
+}
+
+// loop point: the first cycle whole, then loopPoint…1 again and again
+void testLfoLoopPoint() {
+    LfoState lfo;
+    lfo.start(LFO_SAW, 0, 0, LFO_MODE_LOOP_POINT, 1, 0, 0, 0.5);
+    CHECK(eighths(lfo, 8) == std::vector<double>({-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75}));
+    CHECK(eighths(lfo, 8) == std::vector<double>({0, 0.25, 0.5, 0.75, 0, 0.25, 0.5, 0.75}));
+    lfo.release();  // (release changes nothing)
+    CHECK(eighths(lfo, 4) == std::vector<double>({0, 0.25, 0.5, 0.75}));
+    LfoState atEnd;  // a loop point at the very end: holds near the end, finite
+    atEnd.start(LFO_SAW, 0, 0, LFO_MODE_LOOP_POINT, 1, 0, 0, 1.0);
+    bool sane = true;
+    for (double value : eighths(atEnd, 1000)) sane &= std::isfinite(value) && value >= -1 && value <= 1;
+    CHECK(sane);
+}
+
+// loop hold: 0…loopPoint again and again while the key is held; after release() on to the end, then held
+void testLfoLoopHold() {
+    LfoState lfo;
+    lfo.start(LFO_SAW, 0, 0, LFO_MODE_LOOP_HOLD, 1, 0, 0, 0.5);
+    CHECK(eighths(lfo, 8) == std::vector<double>({-1, -0.75, -0.5, -0.25, -1, -0.75, -0.5, -0.25}));
+    eighths(lfo, 1);  // (-1: phase 0.125 next)
+    lfo.release();
+    CHECK(eighths(lfo, 7) == std::vector<double>({-0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75}));
+    bool held = true;
+    for (double value : eighths(lfo, 1000)) held &= value == 0.75;
+    CHECK(held);
+    LfoState none;  // a loop point at 0: holds the start while held
+    none.start(LFO_SAW, 0, 0, LFO_MODE_LOOP_HOLD, 1, 0, 0, 0);
+    held = true;
+    for (double value : eighths(none, 100)) held &= value == -1;
+    CHECK(held);
+}
+
 }  // namespace
 
 int main() {
@@ -358,5 +606,14 @@ int main() {
     testLfoOneShotHolds();
     testChaosBounded();
     testLfoDeterministic();
+    testLineShapeValues();
+    testLineShapeSmooth();
+    testLineShapeSanitized();
+    testLineShapeJson();
+    testLfoPlaysDrawnShape();
+    testLfoModesRepeatAndOneShot();
+    testLfoSustain();
+    testLfoLoopPoint();
+    testLfoLoopHold();
     TEST_MAIN_END();
 }

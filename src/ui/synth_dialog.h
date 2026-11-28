@@ -56,6 +56,7 @@ namespace synth_dialog {
 constexpr int RENDER_DELAY_MS = 150;  // while a knob is dragged: the clips rendered again this long after a move
 constexpr double MOD_START = 0.25;    // a routing made by dragging starts at this depth
 constexpr int DRAG_PIXELS = 200;      // of dragging: a knob's whole range (Shift: five times finer)
+constexpr int CUSTOM_TABLE_FRAMES = 32;  // a wavetable made from a sound (or drawn): so many frames to start with
 
 class SynthPage : public ui::Widget {
 public:
@@ -65,6 +66,10 @@ public:
     std::function<void(const subsynth::Patch&, bool final)> changed;
     std::function<void(int target)> modulate;  // M on a control: Modulate… for it
     std::function<void(int page)> pageChanged;  // [ or ] moved to another page
+    // a section's own actions (its title's ▾ clicked, or E on one of its controls): Osc n, Sample, LFO n
+    std::function<void(const std::string& section, Point globalAt)> sectionAction;
+    static bool hasActions(const std::string& section);
+    Rect actionsOf(const std::string& section) const;  // its title's ▾ (empty: none, or not on this page)
 
     int current = 0;  // the control with the keyboard (an index into order())
     const std::vector<int>& order() const;  // the page's controls, as it shows them
@@ -144,6 +149,11 @@ public:
     void reload();                                    // show the track's patch as it is (after undo or redo)
     void showModulation(bool on);                     // the Modulation view (else the page)
     void showPage(int page);                          // one of the page's pages (the Modulation view hidden)
+    void sectionMenu(const std::string& section, Point at);  // a section's actions (SynthPage::sectionAction)
+    void tableFromSound(int osc);   // Osc n ▸ Wavetable from a sound…: its own table, from a sound file's cycles
+    void drawTable(int osc);        // Osc n ▸ Draw a wavetable…: its first and last frame drawn, morphing between
+    void loadSample();              // Sample ▸ Load a sound…
+    void drawLfoShape(int lfo);     // LFO n ▸ Draw its shape…: points and curves on a canvas (its shape "Drawn")
     bool modulateFor(int target, int source = -1);    // Modulate… (target -1: any); true if a routing changed
     void savePreset();
     void playNote();

@@ -1019,11 +1019,12 @@ SliceDialog::count { min-width: 90px; }
 /* The sampler's window (SamplerDialog: padding around, row-gap between its rows). */
 SamplerDialog { padding: 9px; row-gap: 6px; }
 
-/* The built-in synth's window (SynthDialog: padding, row-gap) and its page of knobs (SynthPage: its text's colour and
-   font): ::section a section's box, ::title its title, ::knob, ::pointer and ::arc a knob and its value, ::choice a
-   choice's box, ::current the control with the keyboard, ::handle a source's ⊕ (its background-color: else the
-   source's colour), ::target a knob the dragged source can modulate, ::chip a source's chip in the strip along the
-   top, ::env1 ::env2 ::lfo ::env3 ::lfo2 ::lfo3 ::velocity ::key ::random ::macro1 … ::macro4 each source's ring. */
+/* The built-in synth's window (SynthDialog: padding, row-gap) and its page of knobs (SynthPage: its text's colour
+   and font): ::section a section's box, ::title its title (and its actions' ▾), ::knob, ::pointer and ::arc a knob
+   and its value, ::choice a choice's box, ::current the control with the keyboard, ::handle a source's ⊕ (its
+   background-color: else the source's colour), ::target a knob the dragged source can modulate, ::chip a source's
+   chip in the strip along the top, ::env1 ::env2 ::lfo ::env3 ::lfo2 ::lfo3 ::velocity ::key ::random ::macro1 …
+   ::macro4 each source's ring. */
 SynthDialog { padding: 9px; row-gap: 6px; }
 SynthPage { color: var(--window-text); }
 SynthPage::section { background-color: var(--panel); border: 1px solid var(--frame-edge); border-radius: 4px; }
@@ -1037,6 +1038,11 @@ SynthPage::handle { color: var(--window); }
 SynthPage::env1 { color: #f0b43c; stroke-width: 2.5px; }
 SynthPage::env2 { color: #5ac878; stroke-width: 2.5px; }
 SynthPage::lfo { color: color-mix(in srgb, #5aa0f0 70%, var(--window-text)); stroke-width: 2.5px; }  /* (3:1 on light skins too) */
+LineShapeCanvas { background-color: var(--base); color: var(--accent); }
+LineShapeCanvas::grid { color: var(--grid-bar); }
+LineShapeCanvas::point { color: var(--text); }
+LineShapeCanvas::selected { color: var(--selected-note); }
+LineShapeCanvas::curve-handle { color: var(--text); }
 SynthPage::chip { background-color: var(--panel); border: 1px solid var(--frame-edge); border-radius: 11px; color: var(--window-text); }
 SynthPage::env3 { color: color-mix(in srgb, #e6784a 80%, var(--window-text)); stroke-width: 2.5px; }
 SynthPage::lfo2 { color: color-mix(in srgb, #9678f0 75%, var(--window-text)); stroke-width: 2.5px; }

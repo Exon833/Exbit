@@ -22,6 +22,7 @@
 
 #include "core/format_marker.h"
 #include "audio/file_io.h"
+#include "audio/synth/sample_oscillator.h"
 #include "audio/md5.h"
 #include "audio/midi_effects.h"
 #include "audio/sound_file.h"
@@ -490,7 +491,7 @@ Json describeTrack(const Track& track, const std::vector<GroupPtr>& groups, int 
     if (track.bendRange != 2) entry.set("bend_range", Json(track.bendRange));  // (only then: older files unchanged)
     if (track.swing >= 0) entry.set("swing", Json(track.swing));  // (likewise: none = the song's)
     if (track.padKit) entry.set("pad_kit", describePadKit(*track.padKit, audioFile));  // (likewise)
-    if (track.synth) entry.set("synth", subsynth::toJson(*track.synth));  // (the built-in synth's patch: likewise)
+    if (track.synth) entry.set("synth", subsynth::toJson(*track.synth, audioFile));  // (the built-in synth's patch: likewise)
     if (track.soloSafe) entry.set("solo_safe", Json(true));  // (likewise)
     if (!track.midiIn.empty()) entry.set("midi_in", Json(track.midiIn));  // (its MIDI input: likewise)
     if (track.midiInChannel) entry.set("midi_in_channel", Json(track.midiInChannel));
@@ -1055,6 +1056,9 @@ std::vector<ClipPtr> allAudioHolders(const Project& project) {
         if (t->frozen && t->frozen->source) out.push_back(t->frozen);
     for (auto& t : project.tracks)
         if (t->sampler && t->sampler->sample && t->sampler->sample->source) out.push_back(t->sampler->sample);
+    for (auto& t : project.tracks)  // (the built-in synth's sample oscillator's sound)
+        if (t->synth && t->synth->sample && t->synth->sample->clip && t->synth->sample->clip->source)
+            out.push_back(t->synth->sample->clip);
     for (auto& t : project.tracks)
         if (t->padKit)
             for (auto& pad : t->padKit->pads)
@@ -1308,6 +1312,7 @@ std::vector<std::string> namedFiles(const Json& data, const std::function<std::s
     auto track = [&](const Json& t) {
         if (!t.isObject()) return;
         add(t["sampler"]);
+        add(t["synth"]["sample"]);
         for (const Json& p : t["pad_kit"]["pads"].items()) add(p);
         for (const Json& e : t["takes"].items())
             if (e.str("kind") == "audio") add(e);
@@ -1527,7 +1532,11 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
                 }
             }
             if (const Json& patch = entry["synth"]; patch.isObject())  // (none: the classic voice, as ever)
-                track.synth = std::make_shared<const subsynth::Patch>(subsynth::fromJson(patch));
+                track.synth = std::make_shared<const subsynth::Patch>(subsynth::fromJson(patch, [&](const std::string& name,
+                                                                                                    const std::string& clipName) {
+                    std::string file = fileIn(name);  // (its sound in the project's audio folder; missing: a silent stand-in)
+                    return util::fileExists(file) ? audioClip(file, clipName) : missingClip(name, clipName, 0.1);
+                }));
             const Json& kitEntry = entry["pad_kit"];
             if (kitEntry.isObject()) {
                 auto kit = std::make_shared<PadKit>();

@@ -7,8 +7,12 @@
 
 #include "audio/live.h"
 #include "audio/sampler.h"
+#include "audio/file_io.h"
+#include "audio/synth/custom_wavetable.h"
 #include "audio/synth/filter_unit.h"
+#include "audio/synth/sample_oscillator.h"
 #include "audio/synth/lfo.h"
+#include "audio/synth/lfo_line_shape.h"
 #include "audio/synth/wavetable.h"
 #include "core/format_marker.h"
 #include "core/util.h"
@@ -38,6 +42,7 @@ const char* kept(const std::string& text) {
 std::vector<const char*> waveChoices() {
     std::vector<const char*> out = {"Sine", "Triangle", "Saw", "Pulse"};
     for (int t = 0; t < wavetable::TABLES; t++) out.push_back(wavetable::tableName(t));
+    out.push_back("Custom");  // (its own: Patch::customTables)
     return out;
 }
 // an oscillator's warps: the phase warps, then FM and RM from each of the other two oscillators
@@ -62,6 +67,7 @@ std::vector<ParamInfo> makeTable() {
     const std::vector<const char*> morphs = namesOf(wavetable::MORPHS, wavetable::morphName);
     const std::vector<const char*> models = namesOf(FILTER_MODELS, filterModelName);
     const std::vector<const char*> shapes = namesOf(LFO_SHAPES, lfoShapeName);
+    const std::vector<const char*> modes = namesOf(LFO_MODES, lfoModeName);
     for (int o = 0; o < OSCILLATORS; o++) {
         std::string k = "osc" + std::to_string(o + 1) + "_";
         const char* sec = kept("Osc " + std::to_string(o + 1));
@@ -84,6 +90,16 @@ std::vector<ParamInfo> makeTable() {
     t.push_back({"noise", "Noise", "Noise", K::Number, 0, 1, 0, "%", {}, true});
     t.push_back({"noise_color", "Color", "Noise", K::Choice, 0, 2, 0, "", {"White", "Pink", "Brown"}, false});
     t.push_back({"noise_dest", "To", "Noise", K::Choice, 0, 3, TO_FILTER1, "", DESTINATIONS, false});
+    t.push_back({"sample_level", "Level", "Sample", K::Number, 0, 1, 0, "%", {}, true});
+    t.push_back({"sample_transpose", "Transpose", "Sample", K::Int, -48, 48, 0, "st", {}, true});
+    t.push_back({"sample_tune", "Tune", "Sample", K::Number, -100, 100, 0, "ct", {}, true});
+    t.push_back({"sample_pan", "Pan", "Sample", K::Number, -1, 1, 0, "%", {}, true});
+    t.push_back({"sample_loop", "Loop", "Sample", K::Toggle, 0, 1, 1, "", {}, false});
+    t.push_back({"sample_bounce", "Bounce", "Sample", K::Toggle, 0, 1, 0, "", {}, false});
+    t.push_back({"sample_keytrack", "Key track", "Sample", K::Toggle, 0, 1, 1, "", {}, false});
+    t.push_back({"sample_start", "Start", "Sample", K::Number, 0, 1, 0, "%", {}, false});
+    t.push_back({"sample_random_start", "Random start", "Sample", K::Toggle, 0, 1, 0, "", {}, false});
+    t.push_back({"sample_dest", "To", "Sample", K::Choice, 0, 3, TO_FILTER1, "", DESTINATIONS, false});
     t.push_back({"unison", "Voices", "Unison", K::Int, 1, MAX_UNISON, 1, "", {}, false});
     t.push_back({"spread", "Spread", "Unison", K::Number, 0, 100, 15, "ct", {}, true});
     t.push_back({"unison_shape", "Curve", "Unison", K::Number, -1, 1, 0, "%", {}, false});
@@ -134,7 +150,8 @@ std::vector<ParamInfo> makeTable() {
         t.push_back({key("retrigger"), "Retrigger", sec, K::Toggle, 0, 1, 1, "", {}, false});
         t.push_back({key("phase"), "Phase", sec, K::Number, 0, 1, 0, "%", {}, false});
         t.push_back({key("fade"), "Fade in", sec, K::Number, 0, 10, 0, "s", {}, false});
-        t.push_back({key("oneshot"), "One shot", sec, K::Toggle, 0, 1, 0, "", {}, false});
+        t.push_back({key("mode"), "Mode", sec, K::Choice, 0, LFO_MODES - 1, LFO_MODE_REPEAT, "", modes, false});
+        t.push_back({key("loop_point"), "Loop point", sec, K::Number, 0, 1, 0.5, "%", {}, false});
     }
     for (int m = 0; m < MACROS; m++)
         t.push_back({kept("macro" + std::to_string(m + 1)), "Value", kept("Macro " + std::to_string(m + 1)), K::Number,
@@ -144,6 +161,13 @@ std::vector<ParamInfo> makeTable() {
     t.push_back({"drift", "Drift", "Voice", K::Number, 0, 1, 0, "%", {}, true});
     t.push_back({"output", "Output", "Voice", K::Number, -24, 12, 0, "dB", {}, true});
     t.push_back({"velocity_track", "Velocity", "Voice", K::Number, 0, 1, 1, "%", {}, false});
+    t.push_back({"polyphony", "Voices", "Voice", K::Choice, 0, 10, 0, "",
+                 {"Unlimited", "1", "2", "3", "4", "6", "8", "12", "16", "24", "32"}, false});
+    t.push_back({"steal", "Steal", "Voice", K::Choice, 0, 2, STEAL_OLDEST, "", {"Oldest", "Lowest", "Highest"}, false});
+    t.push_back({"glide_curve", "Glide curve", "Voice", K::Number, -1, 1, 0, "%", {}, false});
+    t.push_back({"glide_per_octave", "Per octave", "Voice", K::Toggle, 0, 1, 0, "", {}, false});
+    t.push_back({"glide_legato", "Legato glide", "Voice", K::Toggle, 0, 1, 0, "", {}, false});
+    t.push_back({"quality", "Quality", "Voice", K::Choice, 0, 1, 0, "", {"Normal", "2x oversampled"}, false});
     for (int i = 0; i < fx::FX_PARAMS; i++) t.push_back(fx::fxInfo(i));
     if ((int)t.size() != PARAMS)  // (fail-safe: the enum and the table out of step would mislabel every control)
         util::debugf("synth: the parameter table has %zu controls, the enum %d: fix synth_patch.h\n", t.size(), PARAMS);
@@ -155,6 +179,7 @@ const std::vector<ParamInfo>& table() {
 }
 }  // namespace
 
+const int POLYPHONY_VOICES[] = {0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32};
 const double SYNC_BEATS[] = {0, 16, 8, 4, 2, 1, 0.5, 0.25, 0.125, 2.0 / 3, 1.0 / 3, 1.5};
 const std::vector<const char*> CATEGORIES = {"Bass", "Lead", "Pad", "Keys", "Pluck", "FX"};
 
@@ -229,6 +254,15 @@ bool Patch::operator==(const Patch& o) const {
     for (int p = 0; p < PARAMS; p++)
         if (v[p] != o.v[p]) return false;
     bool sameWave = drawn == o.drawn || (drawn && o.drawn && *drawn == *o.drawn);
+    for (int k = 0; k < LFOS; k++) {
+        const auto &a = lfoShapes[k], &b = o.lfoShapes[k];
+        if (a != b && (!a || !b || lineShapeToJson(*a).dump() != lineShapeToJson(*b).dump())) return false;
+    }
+    for (int k = 0; k < OSCILLATORS; k++) {
+        const auto &a = customTables[k], &b = o.customTables[k];
+        if (a != b && (!a || !b || a->frames != b->frames)) return false;
+    }
+    if ((sample ? sample->clip : nullptr) != (o.sample ? o.sample->clip : nullptr)) return false;
     return sameWave && mods == o.mods && name == o.name && category == o.category;
 }
 
@@ -255,6 +289,39 @@ Patch drawnPatch() {
     return p;
 }
 
+int customWave() { return TABLE_WAVES + wavetable::TABLES; }
+
+std::shared_ptr<Clip> soundClip(const std::string& path, std::string& error) {
+    AudioPtr data;
+    int sr = 0;
+    if (!file_io::loadAudio(path, data, sr, error)) return nullptr;
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Kind::Audio;
+    clip->name = util::baseName(path);
+    clip->source = data;
+    clip->sourceSr = sr;
+    clip->sourcePath = path;
+    return clip;
+}
+
+std::shared_ptr<const SampleSource> sampleSourceOf(const std::shared_ptr<Clip>& clip) {
+    if (!clip) return nullptr;
+    if (SampleSourcePtr made = makeSampleSource(clip)) return made;
+    auto silent = std::make_shared<SampleSource>();  // (its sound missing: silent, the clip kept to be saved and found)
+    silent->clip = clip, silent->sampleRate = 48000;
+    return silent;
+}
+
+bool isBipolarSource(int source) { return source == LFO || source == LFO2 || source == LFO3; }
+
+double routedValue(const Mod& mod, double v) {
+    if (mod.flipped) v = isBipolarSource(mod.source) ? 0.5 + 0.5 * v : 2 * v - 1;
+    if (mod.curve == 0) return v;
+    double magnitude = std::min(1.0, std::fabs(v)), p = std::clamp(mod.curve, -10.0, 10.0);
+    double bent = (std::exp(p * magnitude) - 1) / (std::exp(p) - 1);  // (Vital's power scale: 0 and 1 kept)
+    return v < 0 ? -bent : bent;
+}
+
 const Mod* Patch::modOf(int source, int target) const {
     for (const Mod& m : mods)
         if (m.source == source && m.target == target) return &m;
@@ -273,15 +340,29 @@ void Patch::setMod(int source, int target, double depth) {
         mods.push_back({source, target, depth});
 }
 
-Json toJson(const Patch& p) {
+Json toJson(const Patch& p, const std::function<std::string(const Clip&)>& sampleFile) {
     Json params = Json::object();
     for (int i = 0; i < PARAMS; i++) params.set(info(i).key, Json(p.v[i]));
     Json mods = Json::array();
     for (const Mod& m : p.mods)
-        mods.push(Json::object({{"source", Json(sourceKey(m.source))}, {"target", Json(info(m.target).key)},
-                                {"depth", Json(m.depth)}}));
+    {
+        Json mod = Json::object({{"source", Json(sourceKey(m.source))}, {"target", Json(info(m.target).key)},
+                                 {"depth", Json(m.depth)}});
+        if (m.flipped) mod.set("flipped", Json(true));  // (the options only when used: older files read the same)
+        if (m.curve != 0) mod.set("curve", Json(m.curve));
+        if (m.bypass) mod.set("bypass", Json(true));
+        mods.push(mod);
+    }
     Json out = Json::object({{"format", Json(FORMAT)}, {"version", Json(1)}, {"name", Json(p.name)},
                              {"category", Json(p.category)}, {"params", params}, {"mods", mods}});
+    for (int k = 0; k < OSCILLATORS; k++)  // (each oscillator's own wavetable, only when it has one)
+        if (p.customTables[k]) out.set("osc" + std::to_string(k + 1) + "_table", customTableToJson(*p.customTables[k]));
+    for (int k = 0; k < LFOS; k++)  // (each LFO's drawn shape, only when it has one)
+        if (p.lfoShapes[k]) out.set("lfo" + std::to_string(k + 1) + "_drawn", lineShapeToJson(*p.lfoShapes[k]));
+    if (p.sample && p.sample->clip) {
+        const Clip& clip = *p.sample->clip;
+        out.set("sample", Json::object({{"file", Json(sampleFile ? sampleFile(clip) : clip.sourcePath)}, {"name", Json(clip.name)}}));
+    }
     if (p.drawn) {
         Json wave = Json::array();
         for (float v : *p.drawn) wave.push(Json(std::round(v * 1e5) / 1e5));  // (5 decimals: far finer than drawn)
@@ -290,7 +371,8 @@ Json toJson(const Patch& p) {
     return out;
 }
 
-Patch fromJson(const Json& j) {
+Patch fromJson(const Json& j,
+               const std::function<std::shared_ptr<Clip>(const std::string& file, const std::string& name)>& sampleClip) {
     Patch p;
     p.name = j.str("name", "Init");
     p.category = j.str("category");
@@ -300,7 +382,36 @@ Patch fromJson(const Json& j) {
     }
     for (const Json& m : j["mods"].items()) {
         int s = sourceOf(m.str("source")), t = paramOf(m.str("target"));
-        if (s >= 0 && t >= 0) p.setMod(s, t, m.num("depth", 0));
+        if (s < 0 || t < 0) continue;
+        p.setMod(s, t, m.num("depth", 0));
+        for (Mod& made : p.mods)
+            if (made.source == s && made.target == t) {
+                made.flipped = m.flag("flipped", false);
+                double curve = m.num("curve", 0);
+                made.curve = std::isfinite(curve) ? std::clamp(curve, -10.0, 10.0) : 0.0;
+                made.bypass = m.flag("bypass", false);
+            }
+    }
+    for (int k = 0; k < OSCILLATORS; k++) {
+        std::string key = "osc" + std::to_string(k + 1) + "_table";
+        if (j.has(key)) p.customTables[k] = customTableFromJson(j[key]);  // (damaged: none, the oscillator a saw)
+    }
+    for (int k = 0; k < LFOS; k++) {
+        std::string key = "lfo" + std::to_string(k + 1) + "_drawn";
+        if (j.has(key)) p.lfoShapes[k] = std::make_shared<const LineShape>(lineShapeFromJson(j[key]));
+        // (1.1.0's "One shot" switch: the mode One shot now)
+        std::string old = k == 0 ? "lfo_oneshot" : "lfo" + std::to_string(k + 1) + "_oneshot";
+        const Json& params = j["params"];
+        if (params[old].isNumber() && params[old].toDouble() >= 0.5 && !params.has(info(LFO_PARAMS[k].mode).key))
+            p.v[LFO_PARAMS[k].mode] = LFO_MODE_ONE_SHOT;
+    }
+    if (const Json& s = j["sample"]; s.isObject() && !s.str("file").empty()) {
+        std::string file = s.str("file"), name = s.str("name", util::baseName(file)), error;
+        std::shared_ptr<Clip> clip = sampleClip ? sampleClip(file, name) : nullptr;
+        if (!sampleClip && util::fileExists(file)) clip = soundClip(file, error);
+        if (!clip) util::debugf("synth: the sample oscillator's sound %s can't be read%s%s\n", file.c_str(),
+                                error.empty() ? "" : ": ", error.c_str());
+        p.sample = sampleSourceOf(clip);
     }
     if (j.has("drawn")) {  // a Drawn synth's: its wave as one cycle
         const Json& wave = j["drawn"];

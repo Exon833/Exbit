@@ -4,25 +4,29 @@
 // TWO VOICES. A track without a patch (Track::synth null, every project made before it existed) plays the CLASSIC
 // voice (synth.h: three sine harmonics, untouched, bit for bit). A track with a patch plays this synth:
 //   OSCILLATORS (3): a classic wave (sine, triangle, saw, pulse with width) or a WAVETABLE (synth/wavetable.h:
-//     basic shapes, harmonic series, pulse width, saw sync, vowels, organ drawbars, FM bell, stepped sine) read at
-//     its FRAME; octave, semitones, cents, level, pan; a WARP (sync, formant, bend, squeeze, quantize, mirror,
+//     basic shapes, harmonic series, pulse width, saw sync, vowels, organ drawbars, FM bell, stepped sine — or its
+//     own: made from a sound's cycles, or drawn as a first and last frame) read at its FRAME; octave, semitones, cents, level, pan; a WARP (sync, formant, bend, squeeze, quantize, mirror,
 //     pulse, phase distortion, or FM / RM from another oscillator — a modulator runs even at level 0) and a
 //     SPECTRAL MORPH (low- / high-pass, harmonic and inharmonic stretch, smear, random amplitudes, phase disperse,
 //     formant shift), each with an amount; where it goes: filter 1, filter 2, both, or past the filters.
-//   NOISE (white, pink, brown), going where it is sent. UNISON: 1…16 voices, detuned by `spread` along a curve,
+//   NOISE (white, pink, brown), going where it is sent. A SAMPLE oscillator: a sound file (saved with the project)
+//     played at the note (or not), transposed, tuned, panned, looped or bounced, from a start or a random point. UNISON: 1…16 voices, detuned by `spread` along a curve,
 //     stacked (octaves, fifth, chords, harmonics), blended (the middle against the sides), spread across the
 //     stereo field (width), each starting at a random phase (phase).
 //   FILTERS (2): a model (digital SVF, analog, ladder, diode, comb, formant, phaser: synth/filter_unit.h), low- /
 //     high- / band-pass or notch, 12 or 24 dB, cutoff, resonance, drive, key tracking, Env 2's amount, morph, mix;
 //     filter 2 switched on, in parallel or in series after filter 1.
 //   ENVELOPES (3; Env 1 the level): delay, attack (its curve), hold, decay, sustain, release (their curve).
-//   LFOS (3): eight shapes (smooth random and Lorenz chaos among them), free in Hz or synced to the song's beats,
-//     retriggered or free-running, phase, fade-in, one shot. MACROS (4): knobs that are only sources.
-//   VOICE: glide, mono or poly, drift, output, velocity tracking. EFFECTS after the voices (synth/synth_effects.h,
-//     Exbit's own built-in effects): distortion, compressor, EQ, chorus, phaser, flanger, delay, reverb.
+//   LFOS (3): nine shapes (smooth random, Lorenz chaos, and one drawn as points and curves), free in Hz or synced to
+//     the song's beats, retriggered or free-running, phase, fade-in, and a mode: repeat, one shot, sustain (held at
+//     the loop point while the key is), loop point, loop hold. MACROS (4): knobs that are only sources.
+//   VOICE: glide (its curve; per octave; legato only), mono or poly, a polyphony limit (a new note takes over the
+//     oldest, lowest or highest), drift, output, velocity tracking, 2x oversampling. EFFECTS after the voices
+//     (synth/synth_effects.h, Exbit's own built-in effects): distortion, compressor, EQ, chorus, phaser, flanger,
+//     delay, reverb and a filter, each with its place in the chain (Order).
 // MODULATION: any source — the envelopes, the LFOs, the note's velocity, key and a random value, the macros —
 // moves any modulatable knob (ParamInfo::mod) by `depth` (-1…1 of the knob's whole range), as many routings as
-// wanted. An old patch (none of the new controls in its file) takes the new controls' defaults, which leave its
+// wanted; a routing can turn its source's polarity, bend it by a curve, or be bypassed. An old patch (none of the new controls in its file) takes the new controls' defaults, which leave its
 // sound bit for bit as it was (tests/test_synth_compat.cpp).
 //
 // SOUND (synth_voice.cpp). Band-limited oscillators (PolyBLEP for the saw's and pulse's steps,
@@ -43,6 +47,7 @@
 // (data/presets/synth/<category>/), the user's own in <data>/presets/synth/<category>/ (paths.h).
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -54,6 +59,12 @@
 #include "core/json.h"
 
 struct Track;
+struct Clip;
+namespace subsynth {
+struct CustomTable;
+struct SampleSource;
+struct LineShape;
+}
 namespace live { struct NoteRender; }
 
 namespace subsynth {
@@ -67,28 +78,33 @@ enum Param : int {
     O3_WAVE, O3_OCT, O3_SEMI, O3_FINE, O3_LEVEL, O3_WIDTH, O3_FRAME, O3_WARP, O3_WARP_AMOUNT, O3_MORPH,
     O3_MORPH_AMOUNT, O3_PAN, O3_DEST,
     NOISE, NOISE_COLOR, NOISE_DEST,
+    SMP_LEVEL, SMP_TRANSPOSE, SMP_TUNE, SMP_PAN, SMP_LOOP, SMP_BOUNCE, SMP_KEYTRACK, SMP_START, SMP_RANDOM_START, SMP_DEST,
     UNISON, SPREAD, UNISON_SHAPE, UNISON_STACK, UNISON_BLEND, UNISON_WIDTH, UNISON_PHASE,
     F_TYPE, CUTOFF, RESO, DRIVE, KEYTRACK, F_ENV, F_MODEL, F_SLOPE, F_MORPH, F_MIX,
     F2_ON, F2_TYPE, F2_CUTOFF, F2_RESO, F2_DRIVE, F2_KEYTRACK, F2_ENV, F2_MODEL, F2_SLOPE, F2_MORPH, F2_MIX, F_ROUTING,
     E1_A, E1_D, E1_S, E1_R, E1_DELAY, E1_HOLD, E1_ATTACK_CURVE, E1_CURVE,
     E2_A, E2_D, E2_S, E2_R, E2_DELAY, E2_HOLD, E2_ATTACK_CURVE, E2_CURVE,
     E3_A, E3_D, E3_S, E3_R, E3_DELAY, E3_HOLD, E3_ATTACK_CURVE, E3_CURVE,
-    LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_ONESHOT,
-    LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_ONESHOT,
-    LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_ONESHOT,
+    LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_MODE, LFO_LOOP_POINT,
+    LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_MODE, LFO2_LOOP_POINT,
+    LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_MODE, LFO3_LOOP_POINT,
     MACRO1, MACRO2, MACRO3, MACRO4,
-    GLIDE, MONO, DRIFT, OUTPUT, VELOCITY_TRACK,
+    GLIDE, MONO, DRIFT, OUTPUT, VELOCITY_TRACK, POLYPHONY, STEAL, GLIDE_CURVE, GLIDE_SCALE, GLIDE_LEGATO, QUALITY,
     FX_FIRST,  // the effects' controls (synth/synth_effects.h's FxParam, in its order)
     PARAMS = FX_FIRST + fx::FX_PARAMS
 };
 // the classic waves (PolyBLEP), then the wavetables (synth/wavetable.h's Table, from TABLE_WAVES on)
 enum Wave : int { SINE, TRIANGLE, SAW, PULSE, TABLE_WAVES };
+// the oscillator's own wavetable (Patch::customTables: drawn, or made from a sound), after the built-in ones
+int customWave();
 enum FilterType : int { LOWPASS, HIGHPASS, BANDPASS, NOTCH };
 enum Destination : int { TO_FILTER1, TO_FILTER2, TO_BOTH, TO_DIRECT };  // where an oscillator (or the noise) goes
 enum Source : int {
     ENV1, ENV2, LFO, ENV3, LFO2, LFO3, VELOCITY, KEY, RANDOM, MACRO1_SOURCE, MACRO2_SOURCE, MACRO3_SOURCE,
     MACRO4_SOURCE, SOURCES
 };
+enum Steal : int { STEAL_OLDEST, STEAL_LOWEST, STEAL_HIGHEST };  // which held voice a new note takes over
+extern const int POLYPHONY_VOICES[];  // POLYPHONY's choices as counts (0: unlimited)
 constexpr int OSCILLATORS = 3, FILTERS = 2, ENVELOPES = 3, LFOS = 3, MACROS = 4;
 constexpr int MAX_UNISON = 16;
 constexpr int CONTROL = 16;            // frames between modulation updates
@@ -111,11 +127,11 @@ struct EnvParams { int attack, decay, sustain, release, delay, hold, attackCurve
 constexpr EnvParams ENV[ENVELOPES] = {{E1_A, E1_D, E1_S, E1_R, E1_DELAY, E1_HOLD, E1_ATTACK_CURVE, E1_CURVE},
                                       {E2_A, E2_D, E2_S, E2_R, E2_DELAY, E2_HOLD, E2_ATTACK_CURVE, E2_CURVE},
                                       {E3_A, E3_D, E3_S, E3_R, E3_DELAY, E3_HOLD, E3_ATTACK_CURVE, E3_CURVE}};
-struct LfoParams { int shape, rate, sync, retrigger, phase, fade, oneShot; };
+struct LfoParams { int shape, rate, sync, retrigger, phase, fade, mode, loopPoint; };
 constexpr LfoParams LFO_PARAMS[LFOS] = {
-    {LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_ONESHOT},
-    {LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_ONESHOT},
-    {LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_ONESHOT}};
+    {LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_MODE, LFO_LOOP_POINT},
+    {LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_MODE, LFO2_LOOP_POINT},
+    {LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_MODE, LFO3_LOOP_POINT}};
 constexpr int ENV_SOURCE[ENVELOPES] = {ENV1, ENV2, ENV3};  // each envelope's and LFO's place among the sources
 constexpr int LFO_SOURCE[LFOS] = {LFO, LFO2, LFO3};
 
@@ -133,9 +149,18 @@ extern const double SYNC_BEATS[];          // LFO_SYNC's choices in beats (0: fr
 
 struct Mod {
     int source = ENV2, target = CUTOFF;
-    double depth = 0;  // -1…1 of the target's range
-    bool operator==(const Mod& o) const { return source == o.source && target == o.target && depth == o.depth; }
+    double depth = 0;      // -1…1 of the target's range
+    bool flipped = false;  // its polarity turned: an envelope, the note or a macro centred (-1…1), an LFO 0…1
+    double curve = 0;      // -10…10: the source bent by a power curve before the depth (0 straight)
+    bool bypass = false;   // kept but not applied
+    bool operator==(const Mod& o) const {
+        return source == o.source && target == o.target && depth == o.depth && flipped == o.flipped && curve == o.curve &&
+               bypass == o.bypass;
+    }
 };
+// a source's value (as the voice has it: the LFOs -1…1, the others 0…1) as a routing reads it: flipped, then curved
+double routedValue(const Mod& mod, double sourceValue);
+bool isBipolarSource(int source);  // the LFOs: -1…1 (the others 0…1)
 
 struct Patch {
     double v[PARAMS];
@@ -147,6 +172,12 @@ struct Patch {
     // scale (0 dBFS at velocity 127), with no filter (synth_voice.cpp); Env 1 (Init's) shapes each note. Replaced
     // whole, as the patch is. Null: an ordinary patch.
     std::shared_ptr<const std::vector<float>> drawn;
+    // each oscillator's own wavetable (its wave "Custom": synth/custom_wavetable.h), null: none
+    std::shared_ptr<const CustomTable> customTables[OSCILLATORS];
+    // the sample oscillator's sound (synth/sample_oscillator.h: the clip and its mipmaps), null: none
+    std::shared_ptr<const SampleSource> sample;
+    // each LFO's drawn shape (its shape "Drawn": synth/lfo_line_shape.h), null: the default triangle
+    std::shared_ptr<const LineShape> lfoShapes[LFOS];
     Patch();  // every parameter at its default ("Init": one saw through an open low-pass filter)
     double operator[](int p) const { return v[p]; }
     bool operator==(const Patch& o) const;
@@ -163,9 +194,16 @@ Patch drawnPatch();
 std::vector<float> fitWave(const std::vector<float>& wave);
 
 // --- files ---
-Json toJson(const Patch& p);
-// keys missing (or unknown) keep their defaults; values are clamped to their ranges
-Patch fromJson(const Json& j);
+// (sampleFile: the name a project gives the sample's clip; none: its own path, as a preset keeps it)
+Json toJson(const Patch& p, const std::function<std::string(const Clip&)>& sampleFile = nullptr);
+// keys missing (or unknown) keep their defaults; values are clamped to their ranges. sampleClip: the sample's clip
+// from its file and name (a project's audio folder); none: the file loaded as it is named (a preset)
+Patch fromJson(const Json& j,
+               const std::function<std::shared_ptr<Clip>(const std::string& file, const std::string& name)>& sampleClip = nullptr);
+// a sound file as a clip for the sample oscillator (null, and error, when it can't be read)
+std::shared_ptr<Clip> soundClip(const std::string& path, std::string& error);
+// the sample oscillator's source for a clip (its mipmaps; a clip without audio: silent, but kept for saving)
+std::shared_ptr<const SampleSource> sampleSourceOf(const std::shared_ptr<Clip>& clip);
 
 // --- sound (synth_voice.cpp) ---
 // Stereo audio of all notes as synth::render gives (lengthS plus the longest release, at most MAX_TAIL_S).

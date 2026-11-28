@@ -1,11 +1,13 @@
 // The synth effects chain (synth_effects.h): Exbit's built-in effects made, set from the patch's controls and
-// run one after another over the voices' sound.
+// run one after another over the voices' sound, in their Order.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <string>
 
 #include "audio/synth/synth_effects.h"
+#include "audio/synth/synth_effects_filter.h"
 #include "core/util.h"
 #include "effects/builtin.h"
 
@@ -16,11 +18,13 @@ constexpr int BLOCK = 4096;  // frames the effects are given at once
 constexpr double LONGEST_DRIVE_DB = 36;
 }  // namespace
 
-// one effect of the chain; wetMix 0…1 when the chain mixes it with its input (the phaser and flanger have no
-// mix of their own), else -1
+// one effect of the chain (a built-in effect, or the Filter FX); wetMix 0…1 when the chain mixes it with its input
+// (the phaser and flanger have no mix of their own), else -1; order: its Order control
 struct Chain::Stage {
     std::unique_ptr<effects::Effect> effect;
     double wetMix = -1;
+    int order = 0;
+    std::unique_ptr<FilterStage> filter;
 };
 
 Chain::Chain() = default;
@@ -32,6 +36,13 @@ Chain& Chain::operator=(Chain&&) noexcept = default;
 static void setInUnits(effects::Effect& effect, const char* key, double valueInUnits) {
     int index = effect.key(key);
     effect.setParam((uint32_t)index, effect.params()[index].toNormal(valueInUnits));
+}
+
+// an effect's Order control: the first control named "Order" after its On (none: the last control, the filter's)
+static int orderParamOf(int onParam) {
+    int param = onParam + 1;
+    while (param < FX_PARAMS - 1 && std::strcmp(fxInfo(param).name, "Order") != 0) param++;
+    return param;
 }
 
 // every value not finite made silence (one effect's fault must not poison the rest of the chain)
@@ -54,7 +65,7 @@ void Chain::prepare(const double* fxValues, int sampleRate, double beatSeconds) 
     auto add = [&](int onParam, std::unique_ptr<effects::Effect> (*make)(), double wetMix, auto setControls) {
         if (value(onParam) < 0.5) return;
         try {
-            Stage stage{make(), wetMix};
+            Stage stage{make(), wetMix, (int)value(orderParamOf(onParam))};
             setControls(*stage.effect);
             stage.effect->setTransport(60.0 / beat, 4, 4, false, 0);
             stage.effect->prepare(sampleRate, BLOCK);
@@ -128,6 +139,14 @@ void Chain::prepare(const double* fxValues, int sampleRate, double beatSeconds) 
         setInUnits(effect, "predelay", value(FX_REVERB_PREDELAY));
         setInUnits(effect, "mix", value(FX_REVERB_MIX));
     });
+    if (value(FX_FILTER_ON) >= 0.5) {
+        Stage stage;
+        stage.order = (int)value(FX_FILTER_ORDER);
+        stage.filter = std::make_unique<FilterStage>(fxValues, sampleRate);
+        stages.push_back(std::move(stage));
+    }
+    // (added in the default order above, so a stable sort breaks ties by it: default orders change nothing)
+    std::stable_sort(stages.begin(), stages.end(), [](const Stage& a, const Stage& b) { return a.order < b.order; });
     dryLeft.assign(BLOCK, 0.0f);
     dryRight.assign(BLOCK, 0.0f);
 }
@@ -143,6 +162,11 @@ void Chain::process(float* left, float* right, int frames) {
         float* rows[2] = {left + done, right + done};
         keepFinite(rows, count);
         for (Stage& stage : stages) {
+            if (stage.filter) {
+                stage.filter->process(rows, count);
+                keepFinite(rows, count);
+                continue;
+            }
             if (stage.wetMix >= 0) {
                 std::copy(rows[0], rows[0] + count, dryLeft.begin());
                 std::copy(rows[1], rows[1] + count, dryRight.begin());

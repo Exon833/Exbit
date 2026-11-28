@@ -1,7 +1,8 @@
 // The built-in synth's window, headless: "Synth…" in a MIDI track's instrument menu, drag-to-modulate (a ⊕ dropped
 // on a knob, its ring dragged to change the depth), knobs dragged, presets chosen (and the classic voice back),
-// the Modulation view, undo shown again; then in the terminal (exbit --tui): the page as a list, Left/Right on
-// a control, M and the Modulate… dialog, the hints and the F1 list. Pictures go to build/ui-samples/synth/.
+// the Modulation view, undo shown again, the section actions' dialogs and Modulate… pictured; then in the terminal
+// (exbit --tui): the page as a list, Left/Right on a control, M and the Modulate… dialog, the hints and the F1
+// list. Pictures go to build/ui-samples/synth/.
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -40,6 +41,24 @@ void savePicture(ui::Window& w, const std::string& name) {
     w.update();
     ui::App::get().tick();
     savePng(OUT + "/" + name + ".png", w.framebuffer());
+}
+
+// open() shows a dialog modally: its picture taken, then it is closed (Cancel); true if one was shown
+bool pictureOfDialog(const std::string& name, const std::function<void()>& open) {
+    auto keep = ui::App::get().nestedLoop;
+    bool shown = false;
+    ui::App::get().nestedLoop = [&](const std::function<bool()>&) {
+        const auto& windows = ui::App::get().windows();
+        for (auto it = windows.rbegin(); it != windows.rend() && !shown; ++it)
+            if (auto* dialog = dynamic_cast<ui::Dialog*>(*it); dialog && dialog->isWindowShown()) {
+                savePicture(*dialog, name);
+                dialog->reject();
+                shown = true;
+            }
+    };
+    open();
+    ui::App::get().nestedLoop = keep;
+    return shown;
 }
 
 ui::Action* actionStarting(const ui::Menu& m, const std::string& prefix) {
@@ -149,6 +168,33 @@ static void testWindow() {
     drag(page, page->knobCentre(RESO), Point(page->knobCentre(RESO).x, page->knobCentre(RESO).y - 40));
     CHECK(hist.check(SR));
     savePicture(*d, "modulated");
+    // the section actions' dialogs and Modulate… with its options' rows, pictured (each cancelled: nothing changes)
+    PatchPtr unchanged = track->synth;
+    CHECK(pictureOfDialog("draw-wavetable", [&] { d->drawTable(0); }));
+    CHECK(pictureOfDialog("draw-lfo-shape", [&] { d->drawLfoShape(0); }));
+    CHECK(pictureOfDialog("modulate-dialog", [&] { d->modulateFor(CUTOFF, LFO); }));
+    CHECK(pictureOfDialog("modulate-dialog-env", [&] { d->modulateFor(CUTOFF, ENV2); }));
+    CHECK(track->synth == unchanged);
+    // a section's own actions: its ▾ on its page (Osc n, Sample, LFO n), and E on one of its controls opens them
+    {
+        std::string asked;
+        auto keep = page->sectionAction;
+        page->sectionAction = [&](const std::string& section, Point) { asked = section; };
+        d->showPage(0);
+        CHECK(!page->actionsOf("Osc 2").empty() && !page->actionsOf("Sample").empty() && page->actionsOf("Unison").empty());
+        page->setFocus();
+        page->current = 0;  // (Osc 1's wave)
+        ui::KeyEvent e;
+        e.key = 'E';
+        page->keyPress(e);
+        CHECK(asked == "Osc 1");
+        ui::MouseEvent click = mouse(page->actionsOf("Sample").center());
+        page->mousePress(click);
+        CHECK(asked == "Sample");
+        d->showPage(2);
+        CHECK(!page->actionsOf("LFO 3").empty() && page->actionsOf("Osc 1").empty());
+        page->sectionAction = keep;
+    }
     // every page, drawn (its sections all there, none past the window)
     for (size_t i = 0; i < synth_dialog::SynthPage::pageTitles().size(); i++) {
         d->showPage((int)i);
@@ -220,6 +266,8 @@ static void testWindow() {
             d->showPage((int)i);
             savePicture(*d, std::string(name) + "-page-" + synth_dialog::SynthPage::pageTitles()[i]);
         }
+        CHECK(pictureOfDialog(std::string(name) + "-draw-lfo-shape", [&] { d->drawLfoShape(0); }));
+        CHECK(pictureOfDialog(std::string(name) + "-modulate-dialog", [&] { d->modulateFor(RESO, LFO); }));
     }
     skin::apply(skin::find("Dark"));
     // another instrument chosen: the window closes (the patch kept)
@@ -286,7 +334,7 @@ static void testTerminal() {
     CHECK(dlg != nullptr);
     if (!dlg) return;
     CHECK(d.shows("Synth") && d.shows("Osc 1  Wave") && d.shows("Saw") && d.shows("Presets"));
-    CHECK(d.shows("M: Modulate"));
+    CHECK(d.shows("M: Modulate") && d.shows("E: its actions"));
     d.picture("page");
     // Down to Cutoff, Right: a step brighter (the track now plays the patch)
     dlg->page->setFocus();
@@ -328,7 +376,8 @@ static void testTerminal() {
         seen += d.screen.lines();
         d.keys({key(plat::Key_PageDown)});
     }
-    CHECK(seen.find("The built-in synth") != std::string::npos && seen.find("Modulate") != std::string::npos);
+    CHECK(seen.find("The built-in synth") != std::string::npos && seen.find("Modulate") != std::string::npos &&
+          seen.find("its section's actions") != std::string::npos);
     d.keys({key(plat::Key_Escape), key(plat::Key_F12), key('W', plat::ModCtrl)});
     w->close();
     app.collectGarbage();

@@ -1,4 +1,4 @@
-// The LFO's shapes and their names.
+// The LFO's shapes and their names, and its modes' names.
 #include <cmath>
 
 #include "audio/synth/lfo.h"
@@ -19,8 +19,14 @@ double randomValueOfCycle(uint64_t seed, int64_t cycle) {
 // the shape's name as shown
 const char* lfoShapeName(int shape) {
     static const char* const names[LFO_SHAPES] = {"Sine",      "Triangle",      "Saw",  "Square",
-                                                  "Random",    "Ramp down",     "Smooth random", "Chaos"};
+                                                  "Random",    "Ramp down",     "Smooth random", "Chaos", "Drawn"};
     return shape >= 0 && shape < LFO_SHAPES ? names[shape] : names[LFO_SINE];
+}
+
+// the mode's name as shown
+const char* lfoModeName(int mode) {
+    static const char* const names[LFO_MODES] = {"Repeat", "One shot", "Sustain", "Loop point", "Loop hold"};
+    return mode >= 0 && mode < LFO_MODES ? names[mode] : names[LFO_MODE_REPEAT];
 }
 
 // the shape's value at a phase of a cycle
@@ -28,7 +34,8 @@ double lfoShapeValue(int shape, double phase, uint64_t seed, int64_t cycle) {
     if (!std::isfinite(phase)) phase = 0;
     phase -= std::floor(phase);  // into 0…1; a phase already there is left exactly as it is
     switch (shape) {
-    case LFO_TRIANGLE: return phase < 0.5 ? 4 * phase - 1 : 3 - 4 * phase;
+    case LFO_TRIANGLE:
+    case LFO_DRAWN: return phase < 0.5 ? 4 * phase - 1 : 3 - 4 * phase;
     case LFO_SAW: return 2 * phase - 1;
     case LFO_SQUARE: return phase < 0.5 ? 1 : -1;
     case LFO_RANDOM: return randomValueOfCycle(seed, cycle);

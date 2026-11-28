@@ -16,9 +16,13 @@
 #include "audio/fft.h"
 #include "audio/synth_patch.h"
 #include "audio/synth/colored_noise.h"
+#include "audio/synth/custom_wavetable.h"
+#include "audio/synth/sample_oscillator.h"
 #include "audio/synth/envelope.h"
 #include "audio/synth/filter_unit.h"
 #include "audio/synth/lfo.h"
+#include "audio/synth/lfo_line_shape.h"
+#include "audio/synth/oversampling.h"
 #include "audio/synth/random.h"
 #include "audio/synth/unison_stack.h"
 #include "audio/synth/wavetable.h"
@@ -169,6 +173,13 @@ double unisonCents(const double* val, int u, int n) {
     return val[SPREAD] * place;
 }
 
+// how far along a glide is at `along` 0…1 of its time, bent by the patch's glide curve (-1…1: 0 straight; > 0 slow
+// then fast, < 0 fast then slow)
+double glideShape(double along, double curve) {
+    double p = 6 * curve;
+    return (std::exp(p * along) - 1) / (std::exp(p) - 1);
+}
+
 // the voice as stereo frames into l / r (resized)
 void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::vector<float>& outL,
                  std::vector<float>& outR) {
@@ -180,7 +191,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     const int unison = std::clamp((int)P[UNISON], 1, MAX_UNISON);  // (a patch made in code may hold anything)
     int waves[OSCILLATORS];
     for (int o = 0; o < OSCILLATORS; o++)
-        waves[o] = std::clamp((int)P[OSC[o].wave], 0, TABLE_WAVES + wavetable::TABLES - 1);
+        waves[o] = std::clamp((int)P[OSC[o].wave], 0, customWave());
     if (P.drawn) waves[0] = DRAWN;
     std::vector<float> table;  // (a Drawn synth's Osc 1: band-limited for the voice's highest pitch, as tuned)
     if (P.drawn && P.drawn->size() >= 2) {
@@ -195,13 +206,13 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     // what modulates what
     double base[PARAMS];
     for (int p = 0; p < PARAMS; p++) base[p] = toNorm(p, P[p]);
-    struct Route { int source, target; double depth; };
+    struct Route { int source, target; double depth; const Mod* mod; };
     Route routes[64];
     int nRoutes = 0;
     bool modded[PARAMS] = {};
     for (const Mod& m : P.mods)
-        if (nRoutes < 64 && m.target >= 0 && m.target < PARAMS && m.source >= 0 && m.source < SOURCES) {
-            routes[nRoutes++] = {m.source, m.target, m.depth};
+        if (nRoutes < 64 && !m.bypass && m.target >= 0 && m.target < PARAMS && m.source >= 0 && m.source < SOURCES) {
+            routes[nRoutes++] = {m.source, m.target, m.depth, &m};
             modded[m.target] = true;
         }
     double val[PARAMS];
@@ -210,6 +221,9 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     bool oscOn[OSCILLATORS];
     for (int o = 0; o < OSCILLATORS; o++) oscOn[o] = P[OSC[o].level] > 0 || modded[OSC[o].level];
     bool noiseOn = P[NOISE] > 0 || modded[NOISE];
+    // the sample oscillator: a sound loaded, and its level up (or raised by something)
+    const bool sampleOn = P.sample && !P.sample->left.empty() && (P[SMP_LEVEL] > 0 || modded[SMP_LEVEL]);
+    const int sampleDest = std::clamp((int)P[SMP_DEST], 0, 3);
     const int noiseColor = std::clamp((int)P[NOISE_COLOR], 0, 2);
 
     // where each sound goes: filter 1, filter 2, both, or past the filters (only what is used is summed: an old
@@ -223,6 +237,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
             toFilter2 |= dest[o] == TO_FILTER2 || dest[o] == TO_BOTH;
             toDirect |= dest[o] == TO_DIRECT;
         }
+    if (sampleOn) toFilter2 |= sampleDest == TO_FILTER2 || sampleDest == TO_BOTH, toDirect |= sampleDest == TO_DIRECT;
 
     // each oscillator's warp (a phase warp, or FM / RM from another oscillator) and whether it plays from cycles
     OscState osc[OSCILLATORS];
@@ -271,13 +286,19 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     bool oscPanned = false;
     for (int o = 0; o < OSCILLATORS; o++) oscPanned |= oscOn[o] && (P[OSC[o].pan] != 0 || modded[OSC[o].pan]);
     // (a voice of one unison voice, unpanned, through filter 1 alone: one channel worked out, the other a copy)
-    bool stereo = unison > 1 || oscPanned || toFilter2 || toDirect;
+    bool stereo = unison > 1 || oscPanned || toFilter2 || toDirect || sampleOn;
     double driftRate[4], driftPhase[4];
     for (int k = 0; k < 4; k++) driftRate[k] = 0.08 + 0.35 * unit(rng), driftPhase[k] = unit(rng);
     ColoredNoise noise;
     noise.state = (uint32_t)(rng >> 32) | 1u;
     uint64_t lfoSeed = mix64(rng);
     const double randomSource = unit(moreRng);
+    SamplePlayer samplePlayer;
+    if (sampleOn) {  // (where it starts: Start of its length, or anywhere after it with Random start)
+        double length = (double)P.sample->left[0].size(), from = std::clamp(P[SMP_START], 0.0, 1.0);
+        if (P[SMP_RANDOM_START] >= 0.5) from += (1 - from) * unit(moreRng);
+        samplePlayer.start(from * length);
+    }
 
     Envelope env[ENVELOPES];
     for (int e = 0; e < ENVELOPES; e++) {
@@ -303,7 +324,8 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         double startPhase = retrig ? 0.0 : wrap(voice.startS * lfoRate[l]);
         int64_t startCycle = retrig ? 0 : (int64_t)std::floor(voice.startS * lfoRate[l]);
         uint64_t seed = l == 0 ? lfoSeed : mix64(moreRng + (uint64_t)l);
-        lfo[l].start((int)P[lp.shape], P[lp.phase], P[lp.fade], P[lp.oneShot] >= 0.5, seed, startPhase, startCycle);
+        lfo[l].start((int)P[lp.shape], P[lp.phase], P[lp.fade], (int)P[lp.mode], seed, startPhase, startCycle,
+                     P[lp.loopPoint], P.lfoShapes[l].get());
     }
     double src[SOURCES] = {};
     for (int m = 0; m < MACROS; m++) src[MACRO1_SOURCE + m] = P[MACRO1 + m];
@@ -331,6 +353,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         const Part& pt = voice.parts[part];
         double glideF = pt.glideS * sr;
         double along = glideF >= 1 ? std::min(1.0, (double)(i0 - pt.at) / glideF) : 1.0;
+        if (P[GLIDE_CURVE] != 0) along = glideShape(along, P[GLIDE_CURVE]);
         pitch = pitchFrom + (pt.pitch - pitchFrom) * along;
         gain = gainFrom + (pt.gain - gainFrom) * along;
         pan = panFrom + (pt.pan - panFrom) * along;
@@ -354,15 +377,17 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
             if (lfoSync[l] == 0 && modded[rateParam]) {
                 double nr = base[rateParam];
                 for (int r = 0; r < nRoutes; r++)
-                    if (routes[r].target == rateParam) nr += routes[r].depth * src[routes[r].source];
+                    if (routes[r].target == rateParam) nr += routes[r].depth * routedValue(*routes[r].mod, src[routes[r].source]);
                 rate = fromNorm(rateParam, nr);
             }
+            if (voice.gate >= i0 && voice.gate < i0 + m) lfo[l].release();  // (let go: Sustain and Loop hold play on)
             src[LFO_SOURCE[l]] = lfo[l].advance(rate * m / sr, (double)m / sr);
         }
         if (nRoutes) {
             double norm[PARAMS];
             for (int r = 0; r < nRoutes; r++) norm[routes[r].target] = base[routes[r].target];
-            for (int r = 0; r < nRoutes; r++) norm[routes[r].target] += routes[r].depth * src[routes[r].source];
+            for (int r = 0; r < nRoutes; r++)
+                norm[routes[r].target] += routes[r].depth * routedValue(*routes[r].mod, src[routes[r].source]);
             for (int r = 0; r < nRoutes; r++) {
                 int t = routes[r].target;
                 const ParamInfo& in = info(t);
@@ -401,7 +426,10 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
                 // a new band-limited cycle for this stretch: the frame (or classic wave) as modulated now, morphed,
                 // with no harmonic past Nyquist at the highest unison voice's pitch and the warp's speed-up
                 int wave = waves[o];
-                if (wave >= TABLE_WAVES) wavetable::tableSpectrum(wave - TABLE_WAVES, std::clamp(val[op.frame], 0.0, 1.0), os.spectrum);
+                const double frame = std::clamp(val[op.frame], 0.0, 1.0);
+                if (wave == customWave() && P.customTables[o]) customSpectrum(*P.customTables[o], frame, os.spectrum);
+                else if (wave == customWave()) wavetable::classicSpectrum(SAW, width, os.spectrum);  // (no table: a saw)
+                else if (wave >= TABLE_WAVES) wavetable::tableSpectrum(wave - TABLE_WAVES, frame, os.spectrum);
                 else wavetable::classicSpectrum(wave, width, os.spectrum);
                 wavetable::morphSpectrum(std::clamp((int)P[op.morph], 0, wavetable::MORPHS - 1),
                                          std::clamp(val[op.morphAmount], 0.0, 1.0), os.spectrum);
@@ -467,6 +495,22 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
             }
         }
 
+        if (sampleOn) {
+            float level = (float)std::clamp(val[SMP_LEVEL], 0.0, 1.0);
+            double semis = (P[SMP_KEYTRACK] >= 0.5 ? pitch - 60 : 0.0) + val[SMP_TRANSPOSE] + val[SMP_TUNE] / 100;
+            double rate = std::pow(2.0, semis / 12) * P.sample->sampleRate / sr;
+            double l, r;
+            note_props::panGains(std::clamp(val[SMP_PAN], -1.0, 1.0), l, r);
+            float sl[CONTROL] = {}, sr2[CONTROL] = {};
+            samplePlayer.render(*P.sample, rate, P[SMP_LOOP] >= 0.5, P[SMP_BOUNCE] >= 0.5, level * (float)(l * std::sqrt(2.0)),
+                                level * (float)(r * std::sqrt(2.0)), sl, sr2, m);
+            for (int k = 0; k < m; k++) {
+                if (sampleDest == TO_FILTER2 || sampleDest == TO_BOTH) b2l[k] += sl[k], b2r[k] += sr2[k];
+                if (sampleDest == TO_FILTER1 || sampleDest == TO_BOTH) bl[k] += sl[k], br[k] += sr2[k];
+                if (sampleDest == TO_DIRECT) bdl[k] += sl[k], bdr[k] += sr2[k];
+            }
+        }
+
         // --- the filters ---
         FilterSettings fs[FILTERS];
         double mix[FILTERS];
@@ -519,12 +563,63 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     }
 }
 
+// glides per octave (Voice ▸ Per octave): each part's glide time scaled by the octaves it travels
+void scaleGlides(const Patch& P, std::vector<Voice>& voices) {
+    if (P[GLIDE_SCALE] < 0.5) return;
+    for (Voice& v : voices) {
+        double before = v.fromPitch;
+        for (Part& part : v.parts) {
+            part.glideS *= std::fabs(part.pitch - before) / 12;
+            before = part.pitch;
+        }
+    }
+}
+
+// over the patch's polyphony (Voice ▸ Voices), a new voice takes a sounding one's place: one already let go (the
+// earliest) first, else the oldest, lowest or highest held one (Steal); it is cut where the new one starts (CUT_FADE)
+void limitVoices(const Patch& P, std::vector<Voice>& voices, int sr) {
+    const int limit = POLYPHONY_VOICES[std::clamp((int)P[POLYPHONY], 0, 10)];
+    if (limit <= 0) return;
+    const int64_t tail = (int64_t)(tailS(P) * sr) + 1;
+    const int steal = std::clamp((int)P[STEAL], 0, 2);
+    auto endOf = [&](const Voice& w) { return w.cut >= 0 ? w.start + w.cut + CUT_FADE : w.start + w.gate + tail; };
+    std::vector<size_t> sounding;
+    int stolen = 0;
+    for (size_t i = 0; i < voices.size(); i++) {
+        const int64_t at = voices[i].start;
+        sounding.erase(std::remove_if(sounding.begin(), sounding.end(), [&](size_t k) { return endOf(voices[k]) <= at; }),
+                       sounding.end());
+        while ((int)sounding.size() >= limit) {
+            size_t pick = 0;
+            for (size_t j = 1; j < sounding.size(); j++) {
+                const Voice &a = voices[sounding[j]], &b = voices[sounding[pick]];
+                bool aLetGo = a.start + a.gate <= at, bLetGo = b.start + b.gate <= at;
+                if (aLetGo != bLetGo) {
+                    if (aLetGo) pick = j;
+                    continue;
+                }
+                bool better = aLetGo ? a.start + a.gate < b.start + b.gate
+                              : steal == STEAL_LOWEST ? a.parts[0].pitch < b.parts[0].pitch
+                              : steal == STEAL_HIGHEST ? a.parts[0].pitch > b.parts[0].pitch
+                                                       : a.start < b.start;
+                if (better) pick = j;
+            }
+            Voice& victim = voices[sounding[pick]];
+            victim.cut = std::max<int64_t>(1, at - victim.start);
+            sounding.erase(sounding.begin() + (long)pick);
+            stolen++;
+        }
+        sounding.push_back(i);
+    }
+    if (stolen) util::debugf("synth: %d voices at most: %d taken over\n", limit, stolen);
+}
+
 // the notes as voices, in note order (see the top)
 std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int sr) {
     std::vector<Voice> out;
     if (notes.empty()) return out;
     double glide = P[GLIDE];
-    bool mono = P[MONO] >= 0.5;
+    bool mono = P[MONO] >= 0.5, glideLegato = P[GLIDE_LEGATO] >= 0.5;
     std::vector<int> order(notes.size());
     std::iota(order.begin(), order.end(), 0);
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
@@ -554,7 +649,9 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
             v.start = (int64_t)(note.start * sr);
             v.startS = note.start;
             v.seed = seedOf(note);
-            int from = slid[(size_t)k].from >= 0 ? slid[(size_t)k].from : glide > 0 ? before : -1;
+            // (gliding from the note before: always, or only from one still held when glides are legato only)
+            bool legatoFrom = before >= 0 && (!glideLegato || notes[(size_t)before].end > note.start);
+            int from = slid[(size_t)k].from >= 0 ? slid[(size_t)k].from : glide > 0 && legatoFrom ? before : -1;
             double firstGlide = slid[(size_t)k].from >= 0 ? std::max(glide, note_props::GLIDE_S) : glide;
             v.fromPitch = from >= 0 ? heardPitch(notes[(size_t)from]) : heardPitch(note);
             v.parts.push_back(partOf(note, v.start, from >= 0 ? firstGlide : 0.0));
@@ -566,6 +663,8 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
             v.gate = std::max<int64_t>(1, (int64_t)((notes[(size_t)last].end - note.start) * sr));
             out.push_back(std::move(v));
         }
+        scaleGlides(P, out);
+        limitVoices(P, out, sr);
         return out;
     }
     // mono: a voice for each run of overlapping notes, cut off where the next begins
@@ -576,7 +675,7 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
         v.start = (int64_t)(first.start * sr);
         v.startS = first.start;
         v.seed = seedOf(first);
-        bool glides = lastPitch >= 0 && (glide > 0 || first.slide);
+        bool glides = lastPitch >= 0 && ((glide > 0 && !glideLegato) || first.slide);
         v.fromPitch = glides ? lastPitch : heardPitch(first);
         v.parts.push_back(partOf(first, v.start, glides ? std::max(glide, first.slide ? note_props::GLIDE_S : 0.0) : 0.0));
         double end = first.end;
@@ -592,6 +691,7 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
         out.push_back(std::move(v));
         j = k;
     }
+    scaleGlides(P, out);
     return out;
 }
 
@@ -601,11 +701,14 @@ AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, doub
     double t0 = util::wallClock();
     const double fxTail = fx::fxTailSeconds(&patch.v[FX_FIRST], beatS);
     int64_t len = (int64_t)((lengthS + std::max(synth::RELEASE_S, tailS(patch)) + fxTail) * sr) + 1;
+    // (Quality 2x oversampled: the voices at twice the rate, brought down before the effects)
+    const int factor = patch[QUALITY] >= 0.5 ? 2 : 1, workSr = sr * factor;
+    const int64_t workLen = len * factor;
     auto out = std::make_shared<AudioBuffer>();
-    out->samples.assign((size_t)len * 2, 0.0f);
-    std::vector<Voice> voices = voicesOf(patch, notes, sr);
+    out->samples.assign((size_t)workLen * 2, 0.0f);
+    std::vector<Voice> voices = voicesOf(patch, notes, workSr);
     // (voices starting outside the clip's audio: left out, as the classic voice does)
-    voices.erase(std::remove_if(voices.begin(), voices.end(), [&](const Voice& v) { return v.start < 0 || v.start >= len; }),
+    voices.erase(std::remove_if(voices.begin(), voices.end(), [&](const Voice& v) { return v.start < 0 || v.start >= workLen; }),
                  voices.end());
     // Each voice rendered on its own, on every core when there are several (a batch at a time), then summed in
     // note order: the same, bit for bit, however many threads
@@ -618,7 +721,7 @@ AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, doub
         double beatS;
         size_t from;
         std::vector<std::vector<float>> l, r;
-    } work{&patch, &voices, sr, beatS, 0, {}, {}};
+    } work{&patch, &voices, workSr, beatS, 0, {}, {}};
     std::unique_ptr<workers::Pool> pool;
     if (threads > 0) pool = std::make_unique<workers::Pool>(threads, false);  // (as a render's: never outranking playback)
     size_t batch = 2 * ((size_t)threads + 1);
@@ -635,12 +738,16 @@ AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, doub
             for (size_t i = 0; i < count; i++) job(&work, (int)i);
         for (size_t i = 0; i < count; i++) {
             const Voice& v = voices[from + i];
-            int64_t m = std::min<int64_t>((int64_t)work.l[i].size(), len - v.start);
+            int64_t m = std::min<int64_t>((int64_t)work.l[i].size(), workLen - v.start);
             float* o = out->samples.data() + v.start * 2;
             const float* l = work.l[i].data();
             const float* r = work.r[i].data();
             for (int64_t k = 0; k < m; k++) o[2 * k] += l[k], o[2 * k + 1] += r[k];
         }
+    }
+    if (factor == 2) {
+        out->samples = halvedRate(out->samples);
+        out->samples.resize((size_t)len * 2, 0.0f);
     }
     // the effects, over the voices summed (their tails rung out within the length)
     fx::Chain chain;
@@ -661,9 +768,17 @@ AudioPtr render(const Patch& patch, const std::vector<Note>& notes, int sr, doub
 std::vector<float> renderNote(const Patch& patch, int pitch, int velocity, double durationS, int sr, double beatS) {
     Note n;
     n.start = 0, n.end = std::max(1.0 / sr, durationS), n.pitch = pitch, n.velocity = velocity;
-    std::vector<Voice> voices = voicesOf(patch, {n}, sr);
+    const int factor = patch[QUALITY] >= 0.5 ? 2 : 1;
+    std::vector<Voice> voices = voicesOf(patch, {n}, sr * factor);
     std::vector<float> l, r;
-    renderVoice(patch, voices[0], sr, beatS, l, r);
+    renderVoice(patch, voices[0], sr * factor, beatS, l, r);
+    if (factor == 2) {  // (oversampled: brought down to the rate)
+        std::vector<float> both(l.size() * 2);
+        for (size_t i = 0; i < l.size(); i++) both[2 * i] = l[i], both[2 * i + 1] = r[i];
+        both = halvedRate(both);
+        l.resize(both.size() / 2), r.resize(both.size() / 2);
+        for (size_t i = 0; i < l.size(); i++) l[i] = both[2 * i], r[i] = both[2 * i + 1];
+    }
     const double fxTail = fx::fxTailSeconds(&patch.v[FX_FIRST], beatS);
     size_t frames = l.size() + (size_t)(fxTail * sr);  // (room for the effects' tail: a live note's own echoes)
     std::vector<float> out(frames * 2, 0.0f);

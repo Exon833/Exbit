@@ -8,12 +8,17 @@
 #include <functional>
 
 #include "audio/fft.h"
+#include "audio/sound_file.h"
+#include "audio/synth/custom_wavetable.h"
 #include "audio/synth/filter_unit.h"
+#include "audio/synth/lfo_line_shape.h"
+#include "audio/synth/sample_oscillator.h"
 #include "audio/synth/lfo.h"
 #include "audio/synth/wavetable.h"
 #include "audio/synth_patch.h"
 #include "check.h"
 #include "core/util.h"
+#include "model/project_io.h"
 
 using namespace subsynth;
 
@@ -200,7 +205,7 @@ void testModulators() {
     // every LFO shape, phase, fade and one shot: finite
     for (int shape = 0; shape < LFO_SHAPES; shape++) {
         Patch p = base;
-        p.v[LFO_SHAPE] = shape, p.v[LFO_PHASE] = 0.3, p.v[LFO_FADE] = 0.2, p.v[LFO_ONESHOT] = shape % 2, p.v[LFO_RATE] = 12;
+        p.v[LFO_SHAPE] = shape, p.v[LFO_PHASE] = 0.3, p.v[LFO_FADE] = 0.2, p.v[LFO_MODE] = shape % LFO_MODES, p.v[LFO_RATE] = 12;
         p.setMod(LFO, CUTOFF, 1);
         CHECK(stats(play(p)).finite);
     }
@@ -264,6 +269,156 @@ void testFiles() {
     CHECK(paramOf("fx_reverb_mix") == FX_FIRST + fx::FX_REVERB_MIX && paramOf("osc3_frame") == O3_FRAME);
 }
 
+// the voices: a polyphony limit takes over the oldest / lowest / highest; glides legato only, per octave, curved
+void testVoiceHandling() {
+    Patch p;
+    p.v[E1_R] = 0.05, p.v[O1_WAVE] = SINE, p.v[CUTOFF] = 20000;
+    // a held chord of three, then a fourth note: with 3 voices one of the chord is taken over
+    std::vector<Note> chord = {noteOf(0, 1.0, 48), noteOf(0.1, 1.0, 60), noteOf(0.2, 1.0, 72), noteOf(0.5, 1.0, 84)};
+    AudioPtr all = render(p, chord, SR, 1.0);
+    Patch three = p;
+    three.v[POLYPHONY] = 3;  // (choice 3: three voices)
+    AudioPtr limited = render(three, chord, SR, 1.0);
+    // the oldest (C3) gone after 0.5 s: less low energy late, and the same before it
+    auto lowShare = [&](const AudioPtr& a, double from) { return 1 - energyAbove(a->samples, (size_t)(from * SR), 200); };
+    CHECK(lowShare(all, 0.6) > 0.1 && lowShare(limited, 0.6) < lowShare(all, 0.6) * 0.2);
+    CHECK(difference(std::vector<float>(all->samples.begin(), all->samples.begin() + SR / 2 * 2),
+                     std::vector<float>(limited->samples.begin(), limited->samples.begin() + SR / 2 * 2)) == 0);
+    // stealing the highest instead: C3 kept
+    three.v[STEAL] = STEAL_HIGHEST;
+    CHECK(lowShare(render(three, chord, SR, 1.0), 0.6) > lowShare(all, 0.6) * 0.5);
+    // one voice: like mono without the legato (each note cuts the one before)
+    Patch one = p;
+    one.v[POLYPHONY] = 1;
+    CHECK(stats(render(one, chord, SR, 1.0)->samples).finite);
+    // glide: legato only (separate notes don't glide), per octave (two octaves take twice as long), curved
+    Patch glide = p;
+    glide.v[GLIDE] = 0.3;
+    std::vector<Note> apart = {noteOf(0, 0.2, 48), noteOf(0.3, 0.6, 72)};
+    std::vector<float> glided = render(glide, apart, SR, 0.6)->samples;
+    glide.v[GLIDE_LEGATO] = 1;
+    std::vector<float> legato = render(glide, apart, SR, 0.6)->samples;
+    CHECK(difference(glided, legato) > 1e-3);
+    CHECK(difference(legato, render(p, apart, SR, 0.6)->samples) < 1e-6);  // (as without glide)
+    glide.v[GLIDE_LEGATO] = 0, glide.v[GLIDE_SCALE] = 1;
+    CHECK(difference(render(glide, apart, SR, 0.6)->samples, glided) > 1e-3);
+    glide.v[GLIDE_SCALE] = 0, glide.v[GLIDE_CURVE] = 0.8;
+    CHECK(difference(render(glide, apart, SR, 0.6)->samples, glided) > 1e-3);
+    // 2x oversampled: the same length and level (a hard-synced note well under Nyquist), finite
+    Patch harsh = p;
+    harsh.v[O1_WAVE] = SAW, harsh.v[O1_WARP] = wavetable::WARP_SYNC, harsh.v[O1_WARP_AMOUNT] = 0.5;
+    std::vector<float> normal = render(harsh, {noteOf(0, 1.0, 72)}, SR, 1.0)->samples;
+    harsh.v[QUALITY] = 1;
+    std::vector<float> twice = render(harsh, {noteOf(0, 1.0, 72)}, SR, 1.0)->samples;
+    printf("2x oversampled: %zu frames (normal %zu), rms %.4f (normal %.4f)\n", twice.size() / 2, normal.size() / 2,
+           stats(twice).rms, stats(normal).rms);
+    CHECK(twice.size() == normal.size() && stats(twice).finite && std::fabs(stats(twice).rms / stats(normal).rms - 1) < 0.15);
+    std::vector<float> live = renderNote(harsh, 96, 100, 0.3, SR);
+    harsh.v[QUALITY] = 0;
+    CHECK(live.size() == renderNote(harsh, 96, 100, 0.3, SR).size() && stats(live).finite);
+}
+
+// a routing's options: its polarity turned, a curve, bypassed; saved and loaded
+void testRoutingOptions() {
+    Patch p;
+    p.v[CUTOFF] = 400, p.v[MACRO1] = 0.5;
+    p.setMod(MACRO1_SOURCE, CUTOFF, 0.5);
+    std::vector<float> plain = play(p);
+    Patch flipped = p;
+    flipped.mods[0].flipped = true;  // (the macro centred: 0.5 → 0, so no move)
+    Patch none = p;
+    none.mods.clear();
+    CHECK(difference(play(flipped), play(none)) < 1e-6 && difference(plain, play(none)) > 1e-4);
+    Patch curved = p;
+    curved.mods[0].curve = 4;  // (0.5 bent down)
+    CHECK(difference(play(curved), plain) > 1e-4);
+    Patch bypassed = p;
+    bypassed.mods[0].bypass = true;
+    CHECK(difference(play(bypassed), play(none)) < 1e-6);
+    // an LFO made unipolar: never below its knob
+    CHECK_NEAR(routedValue(Mod{LFO, CUTOFF, 1, true, 0, false}, -1), 0, 1e-12);
+    CHECK_NEAR(routedValue(Mod{ENV1, CUTOFF, 1, true, 0, false}, 0), -1, 1e-12);
+    CHECK_NEAR(routedValue(Mod{ENV1, CUTOFF, 1, false, 3, false}, 1), 1, 1e-12);
+    // files: the options kept; a routing without them reads as before
+    curved.mods[0].flipped = true, curved.mods[0].bypass = true;
+    CHECK(fromJson(Json::parse(toJson(curved).dump())) == curved);
+    CHECK(!toJson(p)["mods"].items()[0].has("curve") && !toJson(p)["mods"].items()[0].has("flipped"));
+}
+
+// the oscillators' own wavetables (from a sound, drawn), the sample oscillator and the LFOs' drawn shapes: heard,
+// saved in presets and projects (the sample's sound in the project's audio folder) and loaded back the same
+void testSourcesAndShapes() {
+    // a sound: two seconds of a 220 Hz saw turning into a square
+    std::vector<float> mono((size_t)SR * 2);
+    for (size_t i = 0; i < mono.size(); i++) {
+        double t = (double)i / SR, phase = std::fmod(220 * t, 1.0), along = t / 2;
+        mono[i] = (float)(0.6 * ((1 - along) * (2 * phase - 1) + along * (phase < 0.5 ? 1 : -1)));
+    }
+    auto table = std::make_shared<CustomTable>();
+    std::string error;
+    CHECK(customTableFromSound(mono, SR, 16, *table, error));
+    Patch p;
+    p.customTables[0] = table;
+    p.v[O1_WAVE] = customWave(), p.v[O1_FRAME] = 0.5;
+    Stats custom = stats(play(p));
+    CHECK(custom.finite && custom.rms > 1e-3 && custom.peak < 2);
+    Patch noTable = p;  // (Custom with no table: a saw, not silence)
+    noTable.customTables[0] = nullptr;
+    CHECK(stats(play(noTable)).rms > 1e-3);
+    // the sample oscillator: the sound as a clip, played at the note (key tracked), into filter 1
+    std::string dir = "build/tests/synth-features-scratch";
+    util::makeDirs(dir);
+    std::string wav = dir + "/sound.wav";
+    {
+        AudioBuffer buffer;
+        buffer.samples.resize(mono.size() * 2);
+        for (size_t i = 0; i < mono.size(); i++) buffer.samples[2 * i] = buffer.samples[2 * i + 1] = mono[i];
+        CHECK(writeWav(wav, buffer.samples.data(), mono.size(), 2, SR, SampleFormat::Float32, error));
+    }
+    std::shared_ptr<Clip> clip = soundClip(wav, error);
+    CHECK(clip != nullptr);
+    Patch sampled;
+    sampled.v[O1_LEVEL] = 0, sampled.v[SMP_LEVEL] = 1;
+    sampled.sample = sampleSourceOf(clip);
+    Stats heard = stats(play(sampled, 60));
+    CHECK(heard.finite && heard.rms > 1e-3);
+    sampled.v[SMP_LEVEL] = 0;
+    CHECK(stats(play(sampled, 60)).rms == 0);
+    sampled.v[SMP_LEVEL] = 1;
+    // an LFO's drawn shape onto the cutoff
+    LineShape shape = defaultLineShape();
+    shape.points[1].y = 0.2;
+    sampled.lfoShapes[1] = std::make_shared<const LineShape>(shape);
+    sampled.v[LFO2_SHAPE] = LFO_DRAWN, sampled.v[LFO2_MODE] = LFO_MODE_LOOP_POINT, sampled.v[CUTOFF] = 800;
+    sampled.setMod(LFO2, CUTOFF, 0.5);
+    sampled.customTables[2] = table;
+    CHECK(stats(play(sampled, 60)).finite);
+    // a preset: the table and the shape kept, the sound by its path
+    Patch back = fromJson(Json::parse(toJson(sampled).dump()));
+    CHECK(back == sampled || (back.customTables[2] && back.lfoShapes[1] && back.sample &&
+                              back.sample->clip->sourcePath == sampled.sample->clip->sourcePath));
+    CHECK(back.customTables[2] && back.customTables[2]->frames.size() == table->frames.size());
+    CHECK(back.sample && !back.sample->left.empty());
+    // 1.1.0's "One shot" switch: read as the mode One shot
+    Patch old = fromJson(Json::parse(R"({"format":"exbit-synth","params":{"lfo2_oneshot":1}})"));
+    CHECK(old[LFO2_MODE] == LFO_MODE_ONE_SHOT && old[LFO_MODE] == LFO_MODE_REPEAT);
+    // a project: the sample's sound in its audio folder, loaded back and heard the same
+    Project project;
+    TrackPtr t = project.addTrack(Kind::Midi);
+    t->needsInstrument = false;
+    t->synth = std::make_shared<const Patch>(sampled);
+    std::string path = dir + "/project.json";
+    project_io::MasterSettings master;
+    CHECK(project_io::saveProject(path, project, SR, master, error));
+    Project again;
+    project_io::MasterSettings m2;
+    CHECK(project_io::loadProject(path, again, SR, m2, error));
+    const TrackPtr& loaded = again.tracks[0];
+    CHECK(loaded->synth && loaded->synth->sample && loaded->synth->sample->clip &&
+          loaded->synth->sample->clip->sourcePath.find("_audio") != std::string::npos);
+    if (loaded->synth) CHECK(difference(play(*loaded->synth, 60), play(sampled, 60)) < 1e-4);
+}
+
 // every control at once, far from its default, every source on every target: 16 voices of 16 unison
 void testWorstCase() {
     Patch p;
@@ -294,6 +449,9 @@ int main() {
     testModulators();
     testEffects();
     testFiles();
+    testVoiceHandling();
+    testRoutingOptions();
+    testSourcesAndShapes();
     testWorstCase();
     TEST_MAIN_END();
 }

@@ -1,6 +1,7 @@
 // The built-in synth's effects chain (audio/synth/synth_effects.h): its controls' table, all Off a bit-exact
 // passthrough, each effect changing the sound, the delay's synced echoes and ping-pong, the tail's length,
-// the whole chain at its most for 5 s of noise, any frame count, and how long 10 s of audio takes.
+// the whole chain at its most for 5 s of noise, any frame count, the effects' Order (default: today's order, bit
+// for bit; reversed; ties), the Filter FX, the 1.1.0 keys kept, and how long 10 s of audio takes.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -10,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/synth/filter_unit.h"
 #include "audio/synth/synth_effects.h"
 #include "check.h"
 
@@ -70,11 +72,13 @@ double energyAround(const std::vector<float>& samples, size_t centre, size_t hal
     return sum;
 }
 
-// the table: keys, sections, defaults Off, nothing modulated, every default within its range
+// the table: keys, sections, defaults Off, nothing modulated, every default within its range, each effect's
+// block from its On toggle to its Order (Int 1..9, defaults 1..9 in today's order)
 void testTable() {
     std::set<std::string> keys;
-    const char* sections[] = {"Distortion", "Compressor", "EQ", "Chorus", "Phaser", "Flanger", "Delay", "Reverb"};
-    int sectionIndex = -1, toggles = 0;
+    const char* sections[] = {"Distortion", "Compressor", "EQ",    "Chorus",   "Phaser",
+                              "Flanger",    "Delay",      "Reverb", "Filter FX"};
+    int sectionIndex = -1, toggles = 0, orders = 0;
     for (int p = 0; p < FX_PARAMS; p++) {
         const ParamInfo& info = fxInfo(p);
         std::string key = info.key;
@@ -89,17 +93,67 @@ void testTable() {
             CHECK(info.def == 0);
             sectionIndex++;  // (each effect starts with its On toggle, in chain order)
         }
-        CHECK(sectionIndex >= 0 && sectionIndex < 8 && std::string(info.section) == sections[sectionIndex]);
+        CHECK(sectionIndex >= 0 && sectionIndex < 9 && std::string(info.section) == sections[sectionIndex]);
+        bool lastOfBlock = p == FX_PARAMS - 1 || std::string(fxInfo(p + 1).key).find("_on") != std::string::npos;
+        bool isOrder = key.size() > 6 && key.compare(key.size() - 6, 6, "_order") == 0;
+        CHECK(isOrder == lastOfBlock);
+        if (isOrder) {
+            orders++;
+            CHECK(info.kind == ParamInfo::Int && info.lo == 1 && info.hi == 9 && info.def == sectionIndex + 1);
+            CHECK(std::string(info.name) == "Order");
+        }
     }
-    CHECK(toggles == 8);
+    CHECK(toggles == 9 && orders == 9);
     CHECK(std::string(fxInfo(FX_REVERB_MIX).key) == "fx_reverb_mix");
     CHECK(std::string(fxInfo(FX_DELAY_SYNC).choices[DELAY_FREE]) == "Free");
+    CHECK((int)fxInfo(FX_FILTER_MODEL).choices.size() == FILTER_MODELS);
+    for (int model = 0; model < FILTER_MODELS; model++)
+        CHECK(std::string(fxInfo(FX_FILTER_MODEL).choices[model]) == filterModelName(model));
     std::vector<double> values = defaults();
     values[FX_DELAY_MIX] = NAN;
     values[FX_DELAY_FEEDBACK] = 1000;
     CHECK(fxValue(values.data(), FX_DELAY_MIX) == fxInfo(FX_DELAY_MIX).def);
     CHECK(fxValue(values.data(), FX_DELAY_FEEDBACK) == fxInfo(FX_DELAY_FEEDBACK).hi);
     CHECK(fxValue(nullptr, FX_REVERB_ON) == 0);
+}
+
+// the controls 1.1.0 saved (key, name, section, default): every one still there, the same (patches load the same)
+void testOldKeysKept() {
+    struct OldControl {
+        const char *key, *name, *section;
+        double def;
+    };
+    const OldControl OLD[] = {
+        {"fx_distortion_on", "On", "Distortion", 0}, {"fx_distortion_type", "Type", "Distortion", 0},
+        {"fx_distortion_drive", "Drive", "Distortion", 12}, {"fx_distortion_mix", "Mix", "Distortion", 100},
+        {"fx_compressor_on", "On", "Compressor", 0}, {"fx_compressor_amount", "Amount", "Compressor", 50},
+        {"fx_compressor_attack", "Attack", "Compressor", 8}, {"fx_compressor_release", "Release", "Compressor", 150},
+        {"fx_compressor_gain", "Gain", "Compressor", 0}, {"fx_eq_on", "On", "EQ", 0},
+        {"fx_eq_low_gain", "Low gain", "EQ", 0}, {"fx_eq_mid_freq", "Mid freq", "EQ", 1000},
+        {"fx_eq_mid_gain", "Mid gain", "EQ", 0}, {"fx_eq_high_gain", "High gain", "EQ", 0},
+        {"fx_chorus_on", "On", "Chorus", 0}, {"fx_chorus_rate", "Rate", "Chorus", 0.8},
+        {"fx_chorus_depth", "Depth", "Chorus", 3}, {"fx_chorus_voices", "Voices", "Chorus", 2},
+        {"fx_chorus_mix", "Mix", "Chorus", 50}, {"fx_phaser_on", "On", "Phaser", 0},
+        {"fx_phaser_rate", "Rate", "Phaser", 0.5}, {"fx_phaser_depth", "Depth", "Phaser", 70},
+        {"fx_phaser_feedback", "Feedback", "Phaser", 30}, {"fx_phaser_mix", "Mix", "Phaser", 100},
+        {"fx_flanger_on", "On", "Flanger", 0}, {"fx_flanger_rate", "Rate", "Flanger", 0.25},
+        {"fx_flanger_depth", "Depth", "Flanger", 70}, {"fx_flanger_feedback", "Feedback", "Flanger", 50},
+        {"fx_flanger_mix", "Mix", "Flanger", 100}, {"fx_delay_on", "On", "Delay", 0},
+        {"fx_delay_sync", "Time", "Delay", 2}, {"fx_delay_time", "Free time", "Delay", 250},
+        {"fx_delay_feedback", "Feedback", "Delay", 40}, {"fx_delay_pingpong", "Ping-pong", "Delay", 0},
+        {"fx_delay_mix", "Mix", "Delay", 25}, {"fx_reverb_on", "On", "Reverb", 0},
+        {"fx_reverb_size", "Size", "Reverb", 60}, {"fx_reverb_damping", "Damping", "Reverb", 50},
+        {"fx_reverb_predelay", "Pre-delay", "Reverb", 10}, {"fx_reverb_mix", "Mix", "Reverb", 25},
+    };
+    int found = 0;
+    for (const OldControl& old : OLD)
+        for (int p = 0; p < FX_PARAMS; p++)
+            if (std::string(fxInfo(p).key) == old.key) {
+                found++;
+                CHECK(std::string(fxInfo(p).name) == old.name && std::string(fxInfo(p).section) == old.section);
+                CHECK(fxInfo(p).def == old.def);
+            }
+    CHECK(found == 40);
 }
 
 // all Off: inactive, the sound untouched bit for bit
@@ -303,6 +357,132 @@ void testNotFiniteInput() {
     CHECK(allFinite(left, peak) && allFinite(right, peak));
 }
 
+// each effect's On toggle and Order control, in today's chain order
+const int ON_AND_ORDER[][2] = {{FX_DISTORTION_ON, FX_DISTORTION_ORDER}, {FX_COMPRESSOR_ON, FX_COMPRESSOR_ORDER},
+                               {FX_EQ_ON, FX_EQ_ORDER},                 {FX_CHORUS_ON, FX_CHORUS_ORDER},
+                               {FX_PHASER_ON, FX_PHASER_ORDER},         {FX_FLANGER_ON, FX_FLANGER_ORDER},
+                               {FX_DELAY_ON, FX_DELAY_ORDER},           {FX_REVERB_ON, FX_REVERB_ORDER},
+                               {FX_FILTER_ON, FX_FILTER_ORDER}};
+
+// the values given through the chain (every effect named On, the rest Off)
+void throughChain(std::vector<double> values, const std::vector<int>& onParams, std::vector<float>& left,
+                  std::vector<float>& right) {
+    for (int onParam : onParams) values[onParam] = 1;
+    Chain chain;
+    chain.prepare(values.data(), 48000, 0.5);
+    chain.process(left.data(), right.data(), (int)left.size());
+}
+
+// the effects named, one chain each, run one after another in the order given: the chain as it used to be built
+void throughOneByOne(const std::vector<double>& values, const std::vector<int>& onParams, std::vector<float>& left,
+                     std::vector<float>& right) {
+    for (int onParam : onParams) throughChain(values, {onParam}, left, right);
+}
+
+// a saw burst with a little noise on both sides (two seconds)
+void testSignal(std::vector<float>& left, std::vector<float>& right) {
+    sawBurst(48000, 2.0, left, right);
+    std::mt19937 random(3);
+    std::uniform_real_distribution<float> noise(-0.05f, 0.05f);
+    for (size_t i = 0; i < left.size(); i++) left[i] += noise(random), right[i] = left[i] + noise(random);
+}
+
+// the default orders: today's chain, bit for bit; all orders equal: the same (ties keep today's order)
+void testDefaultOrder() {
+    std::vector<int> all;
+    for (auto& pair : ON_AND_ORDER) all.push_back(pair[0]);
+    std::vector<double> values = defaults();
+    values[FX_EQ_LOW_GAIN] = 6;
+    std::vector<float> left, right;
+    testSignal(left, right);
+    std::vector<float> oldLeft = left, oldRight = right, newLeft = left, newRight = right;
+    throughOneByOne(values, all, oldLeft, oldRight);
+    throughChain(values, all, newLeft, newRight);
+    printf("  default orders: largest difference from today's order %.3g\n",
+           std::max(maxDifference(oldLeft, newLeft), maxDifference(oldRight, newRight)));
+    CHECK(oldLeft == newLeft && oldRight == newRight);
+    for (auto& pair : ON_AND_ORDER) values[pair[1]] = 5;
+    std::vector<float> tiedLeft = left, tiedRight = right;
+    throughChain(values, all, tiedLeft, tiedRight);
+    CHECK(tiedLeft == oldLeft && tiedRight == oldRight);
+}
+
+// the reverb before the distortion: as the two run one after the other in that order, unlike the default, finite;
+// both on Order 1: a tie, today's order (distortion first)
+void testReorder() {
+    std::vector<double> values = defaults();
+    values[FX_DISTORTION_DRIVE] = 30, values[FX_REVERB_MIX] = 60;
+    std::vector<float> left, right;
+    testSignal(left, right);
+    std::vector<float> defaultLeft = left, defaultRight = right;
+    throughChain(values, {FX_DISTORTION_ON, FX_REVERB_ON}, defaultLeft, defaultRight);
+    std::vector<double> reversed = values;
+    reversed[FX_REVERB_ORDER] = 1, reversed[FX_DISTORTION_ORDER] = 9;
+    std::vector<float> reversedLeft = left, reversedRight = right, expectedLeft = left, expectedRight = right;
+    throughChain(reversed, {FX_DISTORTION_ON, FX_REVERB_ON}, reversedLeft, reversedRight);
+    throughOneByOne(values, {FX_REVERB_ON, FX_DISTORTION_ON}, expectedLeft, expectedRight);
+    double peak, change = std::max(maxDifference(defaultLeft, reversedLeft), maxDifference(defaultRight, reversedRight));
+    printf("  reverb before distortion: largest change from the default order %.4f\n", change);
+    CHECK(allFinite(reversedLeft, peak) && allFinite(reversedRight, peak));
+    CHECK(change > 0.01);
+    CHECK(reversedLeft == expectedLeft && reversedRight == expectedRight);
+    std::vector<double> tied = values;
+    tied[FX_REVERB_ORDER] = 1, tied[FX_DISTORTION_ORDER] = 1;
+    std::vector<float> tiedLeft = left, tiedRight = right;
+    throughChain(tied, {FX_DISTORTION_ON, FX_REVERB_ON}, tiedLeft, tiedRight);
+    CHECK(tiedLeft == defaultLeft && tiedRight == defaultRight);
+}
+
+// a sine's level (rms) after the Filter FX alone, from 0.5 s on
+double filteredSineRms(double hz, std::vector<std::pair<int, double>> settings) {
+    std::vector<double> values = defaults();
+    for (auto& [param, value] : settings) values[param] = value;
+    std::vector<float> left(48000), right;
+    for (size_t i = 0; i < left.size(); i++) left[i] = (float)(0.5 * std::sin(2 * M_PI * hz * i / 48000));
+    right = left;
+    throughChain(values, {FX_FILTER_ON}, left, right);
+    return std::sqrt(energyAround(left, 36000, 12000) / 24001);
+}
+
+// the Filter FX: a low-pass at 500 Hz takes out 5 kHz and keeps 100 Hz; every model and type finite at full
+// resonance and drive; mix 0 the dry sound, bit for bit; a resonant comb's tail longer than 0.2 s
+void testFilterEffect() {
+    double sineRms = 0.5 / std::sqrt(2.0);
+    double high = filteredSineRms(5000, {{FX_FILTER_CUTOFF, 500}}), low = filteredSineRms(100, {{FX_FILTER_CUTOFF, 500}});
+    printf("  filter fx low-pass 500 Hz: 5 kHz at %.1f dB, 100 Hz at %.1f dB\n", 20 * std::log10(high / sineRms),
+           20 * std::log10(low / sineRms));
+    CHECK(high < 0.02 * sineRms);
+    CHECK(low > 0.6 * sineRms);  // (the Digital model keeps 1 / (1 + 1.5 · resonance) of the pass band: -3.2 dB)
+    for (int model = 0; model < FILTER_MODELS; model++)
+        for (int type = 0; type < 4; type++) {
+            std::vector<double> values = defaults();
+            values[FX_FILTER_MODEL] = model, values[FX_FILTER_TYPE] = type, values[FX_FILTER_RESONANCE] = 100;
+            values[FX_FILTER_DRIVE] = 100, values[FX_FILTER_MORPH] = 50, values[FX_FILTER_CUTOFF] = 300;
+            std::vector<float> left, right;
+            testSignal(left, right);
+            throughChain(values, {FX_FILTER_ON}, left, right);
+            double peakLeft = 0, peakRight = 0;
+            bool finite = allFinite(left, peakLeft) && allFinite(right, peakRight);
+            if (type == 0) printf("  filter fx %-8s at full resonance and drive: peak %.2f\n", filterModelName(model),
+                                  std::max(peakLeft, peakRight));
+            CHECK(finite && std::max(peakLeft, peakRight) < 100);
+        }
+    std::vector<double> values = defaults();
+    values[FX_FILTER_MIX] = 0;
+    std::vector<float> left, right;
+    testSignal(left, right);
+    std::vector<float> dryLeft = left, dryRight = right;
+    throughChain(values, {FX_FILTER_ON}, left, right);
+    CHECK(left == dryLeft && right == dryRight);
+    values = defaults();
+    values[FX_FILTER_ON] = 1;
+    double plain = fxTailSeconds(values.data(), 0.5);
+    values[FX_FILTER_MODEL] = COMB, values[FX_FILTER_RESONANCE] = 100, values[FX_FILTER_CUTOFF] = 50;
+    double comb = fxTailSeconds(values.data(), 0.5);
+    printf("  filter fx tail: %.2f s, a full-resonance comb at 50 Hz %.2f s\n", plain, comb);
+    CHECK(plain == 0.2 && comb > 1 && comb <= 30);
+}
+
 // how long the whole chain (every effect On, defaults) takes over 10 s of stereo audio
 void testTiming() {
     for (int sampleRate : {48000, 96000}) {
@@ -328,6 +508,7 @@ void testTiming() {
 
 int main() {
     testTable();
+    testOldKeysKept();
     testAllOffPassthrough();
     testEachEffectAlone();
     testTail();
@@ -337,6 +518,9 @@ int main() {
     testWholeChainAtMost(96000);
     testFrameCounts();
     testNotFiniteInput();
+    testDefaultOrder();
+    testReorder();
+    testFilterEffect();
     testTiming();
     TEST_MAIN_END();
 }

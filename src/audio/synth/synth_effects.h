@@ -1,6 +1,8 @@
 // The built-in synth's effects chain, after its voices: Distortion → Compressor → EQ → Chorus → Phaser →
-// Flanger → Delay → Reverb, each one of Exbit's own built-in effects (effects/builtin.h) set from a few of
-// the patch's controls (fxInfo). Every effect is Off by default, so an old patch sounds exactly as before.
+// Flanger → Delay → Reverb → Filter FX by default, each one of Exbit's own built-in effects (effects/builtin.h,
+// the filter: the synth's own FilterUnit) set from a few of the patch's controls (fxInfo). Each effect's Order
+// (1..9) moves it in the chain (ties: the order above). Every effect is Off by default, so an old patch sounds
+// exactly as before.
 // Rendering is offline: prepare() makes and sets the effects that are On, process() never allocates.
 #pragma once
 #include <memory>
@@ -14,16 +16,19 @@ class Effect;
 
 namespace subsynth::fx {
 
-// the chain's controls, in chain order (keys "fx_<effect>_<control>")
+// the chain's controls, in default chain order (keys "fx_<effect>_<control>"; each block: On first, Order last)
 enum FxParam : int {
-    FX_DISTORTION_ON, FX_DISTORTION_TYPE, FX_DISTORTION_DRIVE, FX_DISTORTION_MIX,
+    FX_DISTORTION_ON, FX_DISTORTION_TYPE, FX_DISTORTION_DRIVE, FX_DISTORTION_MIX, FX_DISTORTION_ORDER,
     FX_COMPRESSOR_ON, FX_COMPRESSOR_AMOUNT, FX_COMPRESSOR_ATTACK, FX_COMPRESSOR_RELEASE, FX_COMPRESSOR_GAIN,
-    FX_EQ_ON, FX_EQ_LOW_GAIN, FX_EQ_MID_FREQ, FX_EQ_MID_GAIN, FX_EQ_HIGH_GAIN,
-    FX_CHORUS_ON, FX_CHORUS_RATE, FX_CHORUS_DEPTH, FX_CHORUS_VOICES, FX_CHORUS_MIX,
-    FX_PHASER_ON, FX_PHASER_RATE, FX_PHASER_DEPTH, FX_PHASER_FEEDBACK, FX_PHASER_MIX,
-    FX_FLANGER_ON, FX_FLANGER_RATE, FX_FLANGER_DEPTH, FX_FLANGER_FEEDBACK, FX_FLANGER_MIX,
-    FX_DELAY_ON, FX_DELAY_SYNC, FX_DELAY_TIME, FX_DELAY_FEEDBACK, FX_DELAY_PINGPONG, FX_DELAY_MIX,
-    FX_REVERB_ON, FX_REVERB_SIZE, FX_REVERB_DAMPING, FX_REVERB_PREDELAY, FX_REVERB_MIX,
+    FX_COMPRESSOR_ORDER,
+    FX_EQ_ON, FX_EQ_LOW_GAIN, FX_EQ_MID_FREQ, FX_EQ_MID_GAIN, FX_EQ_HIGH_GAIN, FX_EQ_ORDER,
+    FX_CHORUS_ON, FX_CHORUS_RATE, FX_CHORUS_DEPTH, FX_CHORUS_VOICES, FX_CHORUS_MIX, FX_CHORUS_ORDER,
+    FX_PHASER_ON, FX_PHASER_RATE, FX_PHASER_DEPTH, FX_PHASER_FEEDBACK, FX_PHASER_MIX, FX_PHASER_ORDER,
+    FX_FLANGER_ON, FX_FLANGER_RATE, FX_FLANGER_DEPTH, FX_FLANGER_FEEDBACK, FX_FLANGER_MIX, FX_FLANGER_ORDER,
+    FX_DELAY_ON, FX_DELAY_SYNC, FX_DELAY_TIME, FX_DELAY_FEEDBACK, FX_DELAY_PINGPONG, FX_DELAY_MIX, FX_DELAY_ORDER,
+    FX_REVERB_ON, FX_REVERB_SIZE, FX_REVERB_DAMPING, FX_REVERB_PREDELAY, FX_REVERB_MIX, FX_REVERB_ORDER,
+    FX_FILTER_ON, FX_FILTER_MODEL, FX_FILTER_TYPE, FX_FILTER_CUTOFF, FX_FILTER_RESONANCE, FX_FILTER_DRIVE,
+    FX_FILTER_MORPH, FX_FILTER_MIX, FX_FILTER_ORDER,
     FX_PARAMS
 };
 
@@ -57,7 +62,8 @@ private:
     std::vector<float> dryLeft, dryRight;  // a block's input, for the effects mixed here (phaser, flanger)
 };
 
-// how long the chain rings after its input stops (delay echoes to -60 dB, reverb decay), at most 30 s; 0: all Off
+// how long the chain rings after its input stops (delay echoes to -60 dB, reverb decay, a resonant comb filter's
+// ring), at most 30 s; 0: all Off
 double fxTailSeconds(const double* fxValues, double beatSeconds);
 
 // the chain over an interleaved stereo buffer (one live note): the same length back

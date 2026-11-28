@@ -6,6 +6,10 @@
 #include <cstring>
 
 #include "audio/live.h"
+#include "audio/synth/custom_wavetable.h"
+#include "audio/synth/lfo.h"
+#include "ui/line_shape_canvas.h"
+#include "audio/synth/sample_oscillator.h"
 #include "core/util.h"
 #include "ui/colors.h"
 #include "ui/sampler_dialog.h"
@@ -22,7 +26,7 @@ namespace {
 std::map<const Track*, SynthDialog*> gWindows;  // one per track
 
 constexpr int PAD = 8, GAP = 8, CELL_W = 64, CELL_H = 72, TITLE_H = 18, HANDLE = 14;
-constexpr int ROW_CELLS = 8;                    // a section's knobs per row (more wrap onto the next)
+constexpr int ROW_CELLS = 9;                    // a section's knobs per row, at most (more wrap, rows evened out)
 constexpr int PAGE_W = 1064;                    // sections flow left to right, wrapping at this width
 constexpr int CHIP_W = 76, CHIP_H = 22, CHIP_GAP = 4, MAX_RINGS = 4;
 // the sources' colours (CSS: SynthPage::<source key>), each distinct around the colour wheel
@@ -32,10 +36,10 @@ const Color SOURCE_COLOR[SOURCES] = {Color(240, 180, 60),  Color(90, 200, 120), 
                                      Color(60, 150, 120)};
 // which sections each page shows, by their title (the table's sections)
 const std::vector<std::vector<std::string>> PAGE_SECTIONS = {
-    {"Osc 1", "Osc 2", "Osc 3", "Noise", "Unison"},
+    {"Osc 1", "Osc 2", "Osc 3", "Noise", "Sample", "Unison"},
     {"Filter 1", "Filter 2", "Voice"},
     {"Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3", "Macro 1", "Macro 2", "Macro 3", "Macro 4"},
-    {"Distortion", "Compressor", "EQ", "Chorus", "Phaser", "Flanger", "Delay", "Reverb"}};
+    {"Distortion", "Compressor", "EQ", "Chorus", "Phaser", "Flanger", "Delay", "Reverb", "Filter FX"}};
 
 bool isChoice(int p) { return info(p).kind == ParamInfo::Choice || info(p).kind == ParamInfo::Toggle; }
 double angleOf(double norm) { return (225 - 270 * std::clamp(norm, 0.0, 1.0)) * M_PI / 180; }  // (0: bottom left)
@@ -53,6 +57,14 @@ Path arc(PointF c, float r, double n0, double n1) {
 std::string pad(const std::string& s, size_t n) { return s.size() >= n ? s + " " : s + std::string(n - s.size(), ' '); }
 std::string targetName(int p) { return std::string(info(p).section) + " " + info(p).name; }
 std::string depthText(double d) { return util::format("%+.0f %%", d * 100); }
+// a routing's options as words after it (" bipolar, curve +2.0, bypassed"; "" with none)
+std::string optionsText(const Mod& m) {
+    std::string out;
+    if (m.flipped) out += isBipolarSource(m.source) ? ", unipolar" : ", bipolar";
+    if (m.curve != 0) out += util::format(", curve %+.1f", m.curve);
+    if (m.bypass) out += ", bypassed";
+    return out.empty() ? out : "  (" + out.substr(2) + ")";
+}
 }  // namespace
 
 // =================================================================================================
@@ -113,7 +125,7 @@ void SynthPage::layoutCells() {
         int x = PAD, y = PAD + CHIP_H + GAP, rowH = 0;
         for (Section& sec : pages_[pg].sections) {
             int count = std::max(1, (int)sec.params.size());
-            int cols = std::min(count, ROW_CELLS), rows = (count + cols - 1) / cols;
+            int rows = (count + ROW_CELLS - 1) / ROW_CELLS, cols = (count + rows - 1) / rows;
             int w = cols * CELL_W + 8, h = TITLE_H + rows * CELL_H + 4;
             if (x > PAD && x + w > PAGE_W - PAD) x = PAD, y += rowH + GAP, rowH = 0;
             sec.box = Rect(x, y, w, h);
@@ -144,6 +156,17 @@ Rect SynthPage::cellOf(int param) const {
 Point SynthPage::knobCentre(int param) const {
     Rect c = cellOf(param);
     return Point(c.x + c.w / 2, c.y + 4 + 20);
+}
+
+bool SynthPage::hasActions(const std::string& section) {
+    return section.rfind("Osc ", 0) == 0 || section.rfind("LFO ", 0) == 0 || section == "Sample";
+}
+
+Rect SynthPage::actionsOf(const std::string& section) const {
+    if (!hasActions(section)) return Rect();
+    for (auto& sec : pages_[(size_t)page_].sections)
+        if (sec.title == section) return Rect(sec.box.x + sec.box.w - 22, sec.box.y + 1, 18, TITLE_H - 2);
+    return Rect();
 }
 
 Rect SynthPage::handleOf(int source) const {
@@ -242,6 +265,10 @@ void SynthPage::paint(Painter& p) {
         ui::style::box(p, sec.box, computedStyle("section"));
         ui::style::text(p, Rect(sec.box.x + 6, sec.box.y, sec.box.w - 12, TITLE_H), AlignLeft | AlignVCenter, sec.title,
                         titleFont, titleColor);
+        if (hasActions(sec.title)) {  // (its actions: a ▾ at the title's right, drawn: a font's is too small)
+            PointF m = PointF(actionsOf(sec.title).center());
+            p.fillPolygon({PointF(m.x - 5, m.y - 3), PointF(m.x + 5, m.y - 3), PointF(m.x, m.y + 3)}, titleColor);
+        }
     }
     for (auto& kv : cells_) {
         int param = kv.first;
@@ -276,9 +303,13 @@ void SynthPage::paint(Painter& p) {
                 p.strokeEllipse(RectF(cf.x - r - 2, cf.y - r - 2, 2.0f * r + 4, 2.0f * r + 4), target, 2);
         }
         if (param == focusParam) p.drawRect(cell.adjusted(1, 1, -1, -1), currentColor, 1);
-        ui::style::text(p, Rect(cell.x, cell.y + 46, cell.w, 13), AlignCenter, in.name, font, text, true);
-        ui::style::text(p, Rect(cell.x, cell.y + 58, cell.w, 13), AlignCenter,
-                        isChoice(param) ? std::string() : valueText(param, patch[param]), font, text, true);
+        // its name, and under it its value (a choice's is in its box: a name near its neighbours' goes on two lines)
+        std::string name = in.name, under = isChoice(param) ? std::string() : valueText(param, patch[param]);
+        size_t space = name.rfind(' ');
+        if (isChoice(param) && space != std::string::npos && ui::style::textWidth(font, name) > cell.w - 8)
+            under = name.substr(space + 1), name.resize(space);
+        ui::style::text(p, Rect(cell.x, cell.y + 46, cell.w, 13), AlignCenter, name, font, text, true);
+        ui::style::text(p, Rect(cell.x, cell.y + 58, cell.w, 13), AlignCenter, under, font, text, true);
     }
     if (drag_ == Drag::Handle) {  // the source being dragged: a line from its ⊕ to the pointer
         Point h = handleOf(dragSource_).center();
@@ -298,6 +329,11 @@ bool SynthPage::mousePress(ui::MouseEvent& e) {
             dragSource_ = s;
             util::debugf("synth: dragging %s's handle\n", sourceName(s));
             update();
+            return true;
+        }
+    for (auto& sec : pages_[(size_t)page_].sections)  // (a section's ▾: its actions)
+        if (actionsOf(sec.title).adjusted(-2, -2, 2, 2).contains(e.pos)) {
+            if (sectionAction) sectionAction(sec.title, mapToGlobal(Point(e.pos.x, sec.box.y + TITLE_H)));
             return true;
         }
     int param;
@@ -440,6 +476,9 @@ bool SynthPage::keyPress(ui::KeyEvent& e) {
     case 'M':
         if (in.mod && modulate) modulate(param);
         return true;
+    case 'E':  // (the control's section's actions: a sound, a wavetable, a drawn shape)
+        if (hasActions(in.section) && sectionAction) sectionAction(in.section, mapToGlobal(cellOf(param).center()));
+        return true;
     case '[':
     case ']':
         showPage((page_ + (e.key == ']' ? 1 : (int)pages_.size() - 1)) % (int)pages_.size());
@@ -457,7 +496,8 @@ bool SynthPage::listRows(std::vector<std::string>& rows, int& cur) const {
         const ParamInfo& in = info(param);
         std::string row = pad(in.section, sectionW) + pad(in.name, nameW) + pad(valueText(param, patch[param]), 10);
         for (int s = 0; s < SOURCES; s++)
-            if (const Mod* m = patch.modOf(s, param)) row += std::string(" ~") + sourceName(s) + " " + depthText(m->depth);
+            if (const Mod* m = patch.modOf(s, param))
+                row += std::string(" ~") + sourceName(s) + " " + depthText(m->depth) + (m->bypass ? " (off)" : "");
         rows.push_back(row);
     }
     cur = current;
@@ -511,9 +551,23 @@ bool modulateDialog(ui::Window* parent, Patch& patch, int target, int source) {
     depth->setSuffix(" %");
     depth->setToolTip("How far the source moves the target, of the target's whole range (0: no routing)");
     form->addRow("Depth", depth);
+    // the routing's options (Vital's): its polarity turned, its curve, bypassed
+    ui::CheckBox* flipped = d.add<ui::CheckBox>("");
+    form->addRow("Polarity", flipped);
+    ui::SpinBox* curve = d.add<ui::SpinBox>();
+    curve->setRange(-10, 10);
+    curve->setDecimals(1);
+    curve->setToolTip("Bends the source before the depth: above 0 slow then fast, below 0 fast then slow (0: straight)");
+    form->addRow("Curve", curve);
+    ui::CheckBox* bypass = d.add<ui::CheckBox>("Bypassed (kept, not heard)");
+    form->addRow("", bypass);
     auto shown = [&] {
         const Mod* m = patch.modOf(from->currentIndex(), targets[(size_t)std::max(0, to->currentIndex())]);
         depth->setValueSilently(m ? m->depth * 100 : MOD_START * 100);
+        flipped->setText(isBipolarSource(from->currentIndex()) ? "Unipolar (0 to 1)" : "Bipolar (centred)");
+        flipped->setCheckedSilently(m && m->flipped);
+        curve->setValueSilently(m ? m->curve : 0);
+        bypass->setCheckedSilently(m && m->bypass);
     };
     shown();
     from->currentIndexChanged.connect([&](int) { shown(); });
@@ -529,6 +583,8 @@ bool modulateDialog(ui::Window* parent, Patch& patch, int target, int source) {
     Patch before = patch;
     int s = from->currentIndex(), t = targets[(size_t)std::max(0, to->currentIndex())];
     patch.setMod(s, t, depth->value() / 100);
+    for (Mod& m : patch.mods)
+        if (m.source == s && m.target == t) m.flipped = flipped->isChecked(), m.curve = curve->value(), m.bypass = bypass->isChecked();
     util::debugf("synth: Modulate…: %s -> %s at %.1f %%\n", sourceName(s), targetName(t).c_str(), depth->value());
     return !(patch == before);
 }
@@ -582,6 +638,7 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     page->changed = [this](const Patch& p, bool final) { apply(p, final); };
     page->modulate = [this](int target) { modulateFor(target); };
     page->pageChanged = [this](int) { showModulation(false); };
+    page->sectionAction = [this](const std::string& section, Point at) { sectionMenu(section, at); };
     page->setSizePolicy(ui::SizePolicy::Fixed, ui::SizePolicy::Fixed);
     page->setFixedSize(page->sizeHint().x, page->sizeHint().y);
     col->addWidget(page);
@@ -650,7 +707,7 @@ void SynthDialog::showPatch() {
     modList->clear();
     for (const Mod& m : page->patch.mods)
         modList->addItem(std::string(sourceName(m.source)) + " \xe2\x86\x92 " + targetName(m.target) + "   " +
-                         depthText(m.depth));
+                         depthText(m.depth) + optionsText(m));
     if (modList->count()) modList->setCurrentRow(std::clamp(row, 0, modList->count() - 1));
     editMod->setEnabled(modList->count() > 0);
     removeMod->setEnabled(modList->count() > 0);
@@ -778,6 +835,127 @@ void SynthDialog::showModulation(bool on) {
 void SynthDialog::showPage(int index) {
     page->showPage(index);
     showModulation(false);
+}
+
+void SynthDialog::sectionMenu(const std::string& section, Point at) {
+    ui::Menu menu;
+    const Patch& p = page->patch;
+    if (section.rfind("Osc ", 0) == 0) {
+        int osc = std::clamp(std::atoi(section.c_str() + 4) - 1, 0, OSCILLATORS - 1);
+        menu.addAction("Wavetable from a sound\xe2\x80\xa6", [this, osc] { tableFromSound(osc); });
+        menu.addAction("Draw a wavetable\xe2\x80\xa6", [this, osc] { drawTable(osc); });
+        if (p.customTables[osc])
+            menu.addAction("Remove its wavetable", [this, osc] {
+                Patch q = page->patch;
+                q.customTables[osc] = nullptr;
+                if ((int)q[OSC[osc].wave] == customWave()) q.v[OSC[osc].wave] = SAW;
+                apply(q, true);
+            });
+    } else if (section == "Sample") {
+        menu.addAction("Load a sound\xe2\x80\xa6", [this] { loadSample(); });
+        if (p.sample)
+            menu.addAction("Remove the sound", [this] {
+                Patch q = page->patch;
+                q.sample = nullptr;
+                apply(q, true);
+            });
+    } else if (section.rfind("LFO ", 0) == 0) {
+        int lfo = std::clamp(std::atoi(section.c_str() + 4) - 1, 0, LFOS - 1);
+        menu.addAction("Draw its shape\xe2\x80\xa6", [this, lfo] { drawLfoShape(lfo); });
+    }
+    menu.exec(at, this);
+}
+
+void SynthDialog::tableFromSound(int osc) {
+    ClipPtr clip = sampler_dialog::chooseSample(this);
+    if (!clip || !clip->source) return;
+    std::vector<float> mono((size_t)clip->source->frames());
+    for (size_t i = 0; i < mono.size(); i++) mono[i] = 0.5f * (clip->source->samples[2 * i] + clip->source->samples[2 * i + 1]);
+    auto table = std::make_shared<CustomTable>();
+    std::string error;
+    if (!customTableFromSound(mono, clip->sourceSr, CUSTOM_TABLE_FRAMES, *table, error)) {
+        ui::msg::warning(this, "Cannot make a wavetable", clip->name + "\n\n" + error);
+        return;
+    }
+    table->name = util::stem(clip->name);
+    Patch q = page->patch;
+    q.customTables[osc] = table;
+    q.v[OSC[osc].wave] = customWave();
+    util::debugf("synth: Osc %d plays a wavetable of %zu frames from %s\n", osc + 1, table->frames.size(), clip->name.c_str());
+    apply(q, true);
+}
+
+void SynthDialog::drawTable(int osc) {
+    // its first and last frame on canvases (the table's own, or a sine into a saw), the frames between morphing
+    ui::Dialog d(this, "Draw a wavetable \xe2\x80\x94 Osc " + std::to_string(osc + 1), 720, 520);
+    ui::VBox* col = ui::vbox(&d, 12, 8);
+    const CustomTable* now = page->patch.customTables[osc].get();
+    WaveCanvas* first = d.add<WaveCanvas>();
+    WaveCanvas* last = d.add<WaveCanvas>();
+    for (int i = 0; i < WAVE_POINTS; i++) {
+        double phase = (double)i / WAVE_POINTS;
+        first->wave[(size_t)i] = now ? now->frames.front()[(size_t)i * CUSTOM_FRAME_POINTS / WAVE_POINTS]
+                                     : (float)std::sin(2 * M_PI * phase);
+        last->wave[(size_t)i] = now ? now->frames.back()[(size_t)i * CUSTOM_FRAME_POINTS / WAVE_POINTS] : (float)(1 - 2 * phase);
+    }
+    col->addWidget(d.add<ui::Label>("First frame"));
+    col->addWidget(first, 1);
+    col->addWidget(d.add<ui::Label>("Last frame"));
+    col->addWidget(last, 1);
+    auto row = std::make_unique<ui::HBox>();
+    row->addWidget(d.add<ui::Label>("Frames"));
+    ui::SpinBox* frames = d.add<ui::SpinBox>();
+    frames->setRange(2, MAX_CUSTOM_FRAMES);
+    frames->setValue(now ? (double)now->frames.size() : (double)CUSTOM_TABLE_FRAMES);
+    row->addWidget(frames);
+    row->addStretch(1);
+    col->addLayout(std::move(row));
+    ui::ButtonBox* buttons = d.add<ui::ButtonBox>(ui::ButtonBox::Ok | ui::ButtonBox::Cancel);
+    buttons->accepted.connect([&] { d.accept(); });
+    buttons->rejected.connect([&] { d.reject(); });
+    col->addWidget(buttons);
+    first->setFocus();
+    if (d.exec() != ui::Dialog::Accepted) return;
+    auto table = std::make_shared<CustomTable>(customTableBetween(first->wave, last->wave, (int)frames->value()));
+    table->name = "Drawn";
+    Patch q = page->patch;
+    q.customTables[osc] = table;
+    q.v[OSC[osc].wave] = customWave();
+    apply(q, true);
+}
+
+void SynthDialog::loadSample() {
+    ClipPtr clip = sampler_dialog::chooseSample(this);
+    if (!clip) return;
+    Patch q = page->patch;
+    q.sample = sampleSourceOf(clip);
+    if (q[SMP_LEVEL] <= 0) q.v[SMP_LEVEL] = 0.8;  // (heard at once)
+    util::debugf("synth: the sample oscillator plays %s\n", clip->name.c_str());
+    apply(q, true);
+}
+
+void SynthDialog::drawLfoShape(int lfo) {
+    // its points on a canvas (the LFO's drawing, or the default triangle); OK: the LFO plays it (shape "Drawn")
+    ui::Dialog d(this, "Draw a shape \xe2\x80\x94 LFO " + std::to_string(lfo + 1), 720, 420);
+    ui::VBox* col = ui::vbox(&d, 12, 8);
+    LineShapeCanvas* canvas = d.add<LineShapeCanvas>();
+    const LineShape* now = page->patch.lfoShapes[lfo].get();
+    canvas->shape = now ? *now : defaultLineShape();
+    col->addWidget(d.add<ui::Label>("Drag a point; double-click: add or remove one; drag a segment's middle: its curve; "
+                                    "S: smooth"),
+                   0);
+    col->addWidget(canvas, 1);
+    ui::ButtonBox* buttons = d.add<ui::ButtonBox>(ui::ButtonBox::Ok | ui::ButtonBox::Cancel);
+    buttons->accepted.connect([&] { d.accept(); });
+    buttons->rejected.connect([&] { d.reject(); });
+    col->addWidget(buttons);
+    canvas->setFocus();
+    if (d.exec() != ui::Dialog::Accepted) return;
+    Patch q = page->patch;
+    q.lfoShapes[lfo] = std::make_shared<const LineShape>(sanitizedLineShape(canvas->shape));
+    q.v[LFO_PARAMS[lfo].shape] = LFO_DRAWN;
+    util::debugf("synth: LFO %d plays a drawn shape of %zu points\n", lfo + 1, q.lfoShapes[lfo]->points.size());
+    apply(q, true);
 }
 
 bool SynthDialog::modulateFor(int target, int source) {

@@ -1,0 +1,30 @@
+{
+  "format": "exbit-synth",
+  "version": 1,
+  "name": "Loop Point Wobble",
+  "category": "Bass",
+  "params": {
+    "osc1_wave": 2,
+    "osc2_wave": 3,
+    "osc2_level": 0.6,
+    "osc2_octave": -1,
+    "filter_model": 2,
+    "cutoff": 400,
+    "resonance": 0.55,
+    "lfo_mode": 3,
+    "lfo_loop_point": 0.5,
+    "lfo_sync": 6,
+    "mono": 1,
+    "polyphony": 1,
+    "fx_distortion_on": 1,
+    "fx_distortion_drive": 10,
+    "fx_distortion_mix": 50
+  },
+  "mods": [
+    {
+      "source": "lfo",
+      "target": "cutoff",
+      "depth": 0.5
+    }
+  ]
+}
