@@ -666,6 +666,7 @@ void SynthDialog::showPatch() {
         for (ui::Widget* w : std::initializer_list<ui::Widget*>{presetsButton, saveButton, modulateButton, synthView,
                                                                  modView, presetName, playButton})
             w->setVisible(!drawn);
+        for (ui::Button* b : pageButtons) b->setVisible(!drawn);
         wave->setVisible(drawn);
         if (drawn) {
             classicNote->setVisible(false);
