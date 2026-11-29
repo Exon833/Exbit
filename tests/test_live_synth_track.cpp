@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 
+#include "audio/engine.h"
 #include "audio/live.h"
 #include "audio/live_synth_tracks.h"
 #include "audio/mixer.h"
@@ -190,6 +191,37 @@ void testLiveNote() {
     CHECK(!std::atomic_load(&track->liveSynth)->sounding());
 }
 
+// the engine's own buffers (stopped, no plugin anywhere): a held note sounds all the time it is held, and its
+// release rings out (the engine mixes while a track's synth sounds, not only while notes arrive)
+void testEngineHoldsNote() {
+    Project project;
+    audio::Engine engine{project};
+    TrackPtr track = synthTrack(project, sinePatch());
+    engine.idle();  // (its LiveSynth made, as the GUI thread does)
+    CHECK(std::atomic_load(&track->liveSynth) != nullptr);
+    const int n = 256, channels = engine.channels;
+    std::vector<float> out((size_t)n * channels);
+    auto level = [&](int buffers) {  // (the quietest buffer's peak among the next `buffers`)
+        double quietest = 1e9;
+        for (int b = 0; b < buffers; b++) {
+            engine.callback(nullptr, out.data(), n);
+            double peak = 0;
+            for (float v : out) peak = std::max(peak, (double)std::fabs(v));
+            quietest = std::min(quietest, peak);
+        }
+        return quietest;
+    };
+    CHECK(engine.liveNotes(track.get())->noteOn(60, 100, engine.sr, false));
+    double held = level(80);
+    printf("a note held through the engine's buffers: the quietest buffer peaks at %.4f\n", held);
+    CHECK(held > 0.05);
+    CHECK(engine.liveNotes(track.get())->noteOff(60));
+    engine.callback(nullptr, out.data(), n);
+    double releasing = level(1);
+    printf("its release, a buffer on: %.4f\n", releasing);
+    CHECK(releasing > 0.01);
+}
+
 // freezing (renderTrack) and exporting (renderMix) render the notes as they play
 void testFreezeAndExport() {
     Project project;
@@ -265,6 +297,7 @@ int main() {
     testClipPlays();
     testReactsLive();
     testLiveNote();
+    testEngineHoldsNote();
     testFreezeAndExport();
     testStopLetsGo();
     testOtherTracks();

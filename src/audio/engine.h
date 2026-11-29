@@ -311,6 +311,7 @@ private:
     void inputCallback(const float* in, int frames);
     void playPreview(float* out, int frames, const std::shared_ptr<PreviewVoice>& voice);
     bool hasPlugins() const;
+    bool synthsSounding() const;  // (audio thread) a track's synth played in real time still sounding?
     void checkDropout(double now, int frames, double budget, bool underflow);
     void setError(const char* what);
     void keep(std::shared_ptr<const void> p);  // GUI thread: hold on to it a while, so the audio thread never frees it

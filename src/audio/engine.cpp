@@ -646,6 +646,14 @@ Engine::PluginsPaused::~PluginsPaused() {
     e_.pluginsPaused = false;
 }
 
+// a held note, a release or an effect's tail on a track's LiveSynth: the engine mixes on until it is quiet
+bool Engine::synthsSounding() const {
+    auto tracks = project.tracks.get();
+    for (auto& t : *tracks)
+        if (auto synth = aload(t->liveSynth); synth && synth->sounding()) return true;
+    return false;
+}
+
 bool Engine::hasPlugins() const {
     auto tracks = project.tracks.get();
     for (auto& t : *tracks) {
@@ -766,6 +774,7 @@ void Engine::callback(const float* in, float* out, int frames) {
     if (live)
         for (auto& kv : *live)
             if (kv.second->active()) playingLive = true;
+    if (!playingLive) playingLive = synthsSounding();  // (the synth's notes are live: held, or ringing out)
     // MONITORING: the inputs heard through the tracks that monitor them: the duplex stream's, or the separate
     // input's latest buffer from its ring (kept at most a few buffers behind)
     const float* heardIn = nullptr;
