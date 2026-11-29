@@ -19,6 +19,7 @@
 namespace live_synth {
 
 constexpr int PIECE = 1024;  // frames a LiveSynth is prepared for and renders at once (longer buffers: in pieces)
+constexpr int MAX_AUTOMATED = 64;  // synth lanes heard at once on a track (more: the first ones)
 
 using Keep = std::function<void(std::shared_ptr<const void>)>;
 
@@ -33,8 +34,14 @@ void update(Project& project, int sr, std::vector<std::weak_ptr<Track>>& given, 
 // (audio thread) MIDI messages as the synth's events into `out` (cleared; reserved: no allocation), sorted by frame
 // (kept within 0…frames-1, equal frames in their order); controls other than the mod wheel left out
 void toEvents(const plugin_audio::MidiMsg* messages, size_t count, int frames, std::vector<subsynth::NoteEvent>& out);
-// (audio thread) the events played on `synth` from `patch`, added into left / right, in pieces of at most PIECE
+// (audio thread) the controls the track's synth lanes (synth/synth_lanes.h) set at timeline frame `start` into
+// `out` (at most `room`), returning how many: none while stopped (hasStart false); a lane without points, or being
+// written (the knob in the user's hand), leaves its control to the patch
+int automated(const Track& track, bool hasStart, int64_t start, int sr, subsynth::Automated* out, int room);
+// (audio thread) the events played on `synth` from `patch`, added into left / right, in pieces of at most PIECE,
+// with the controls automation sets (`automated`, as automated() gives them)
 void play(subsynth::LiveSynth& synth, const subsynth::PatchPtr& patch, const std::vector<subsynth::NoteEvent>& events,
-          float* left, float* right, int frames, double beatSeconds, int bendRange);
+          float* left, float* right, int frames, double beatSeconds, int bendRange,
+          const subsynth::Automated* automated = nullptr, int automatedCount = 0);
 
 }  // namespace live_synth

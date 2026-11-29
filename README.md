@@ -43,9 +43,11 @@ extends; that program is in the repository's history.
   quantize, box select; a Tools panel previewing strum, arpeggiate, chop, flam, legato, quantize,
   humanize and velocity shapes before applying them; a knife (K), join (Ctrl+J), a pitch's row selected
   (Shift-click its key), overlaps removed; a Steps view of the same clip; notes with their own chance, repeats (rolls),
-  slide, pan and fine pitch; linked clips (edit one, every linked copy changes); the built-in synth (two
-  oscillators and noise, unison, a filter, two envelopes, an LFO, glide, drift; drag a ⊕ onto a knob to
-  modulate it; 36 presets by category), the Drawn synth (nothing to set: draw one cycle of its wave on a canvas,
+  slide, pan and fine pitch; linked clips (edit one, every linked copy changes); the built-in synth (three
+  wavetable oscillators with warps and spectral morphs, a sample oscillator and noise, unison, two filters, three
+  envelopes, three LFOs (drawn shapes too), four macros, effects; it plays in real time, so a knob turned is heard
+  at once, and its knobs, the mod wheel, pitch bend and aftertouch can be automated; drag a source onto a knob to
+  modulate it; 48 presets by category), the Drawn synth (nothing to set: draw one cycle of its wave on a canvas,
   and every key plays it), the sampler (Classic, One-shot or Slice; a filter with its envelope, an
   LFO, glide, warp, reverse, normalise) and Pad Kit (a sample per pad, choke groups; any pad on its own track, or Pads to tracks; slice a
   loop onto one by its hits, a grid or by hand, hearing each slice); MIDI effects (arpeggiator, chord, scale, note length, velocity, random, pitch, groove), also on notes
@@ -63,7 +65,7 @@ extends; that program is in the repository's history.
   utility, tuner), Linux VST3 and VST2 plugins,
   Windows VST3 and VST2 plugins through Wine (Exbit's own bridge, no yabridge needed), each
   placed and wired by hand in a patch space with sidechains and a Mix (dry/wet) control;
-  instrument patch panels; automation of any parameter, volume and pan; plugin delay compensation.
+  instrument patch panels; automation of any parameter, volume and pan (the built-in synth's knobs under "Track": its mod wheel, pitch bend and aftertouch too); plugin delay compensation.
 - **Audio**: ALSA, PulseAudio (PipeWire through either) and JACK; tracks worked out on every
   processor core at once, with each track's CPU use shown; several armed tracks recorded at once (each from its own input), input monitoring
   (In / Auto / Off, a low-latency mode), punch in and out, MIDI round the loop (Merge or Takes); recording with count-in and a
@@ -150,7 +152,8 @@ saturation, bit-crusher and utility:
   Explorer's Presets place: drag one onto a track, or below the tracks for a new one. A plugin that
   isn't installed here stays as a silent unit keeping its settings, and a message says which.
   Presets are kept in `~/.local/share/Exbit/presets`.
-- **MIDI learn**: right-click a knob (a built-in effect's, a track's fader or pan, a Macro's) → Link to a
+- **MIDI learn**: right-click a knob (a built-in effect's, a track's fader or pan, a Macro's, the built-in synth's;
+  in the terminal L on a synth knob) → Link to a
   MIDI controller…, then turn a knob on the controller: from then on it moves that knob (Escape
   cancels). One controller knob can move several. Options → MIDI controller links… lists them, to
   remove some. Links are saved with the project. Moved this way, a knob writes its armed automation
@@ -172,7 +175,8 @@ saturation, bit-crusher and utility:
 - **Writing automation**: switch on **Write** on an automation lane's row (or right-click the track →
   "Arm all its automation lanes for writing"; armed lanes are tinted red). While the song plays, moving
   that control writes the lane, from when you take hold of it until you let go (touch): the track's
-  fader or pan, a built-in effect's knob, or a plugin's knob in its own window (a run of edits counts as
+  fader or pan, a built-in effect's knob, the built-in synth's knob in its window (right-click it → Automate it, or A in the terminal, makes its lane),
+  or a plugin's knob in its own window (a run of edits counts as
   one touch, ending 0.4 s after the last). Only the touched stretch is replaced, the points are thinned,
   and each touch is one undo step. On a modulated knob it writes the knob's own place (its base).
 - **Curved automation**: Ctrl+drag a segment between two points to bend it (Ctrl+double-click: straight

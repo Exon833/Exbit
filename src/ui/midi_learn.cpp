@@ -8,8 +8,10 @@
 #include "audio/automation_write.h"
 #include "audio/modulation.h"
 #include "audio/plugin_audio.h"
+#include "audio/synth/synth_lanes.h"
 #include "core/util.h"
 #include "plugins/plugin.h"
+#include "ui/synth_dialog.h"
 #include "ui/toolkit/layout.h"
 
 namespace midi_learn {
@@ -62,8 +64,13 @@ bool present(const Project& project, const MidiLink& link) {
            t.effects.contains(link.slot);
 }
 
-std::vector<std::string> parameterNames(const PluginSlot& slot) {
-    if (slot.isControls()) return {automation::VOLUME, automation::PAN};
+std::vector<std::string> parameterNames(const PluginSlot& slot, const Track* track) {
+    if (slot.isControls()) {
+        std::vector<std::string> names{automation::VOLUME, automation::PAN};
+        if (track && subsynth::plays(*track))
+            for (int p = 0; p < subsynth::PARAMS; p++) names.push_back(subsynth::laneName(p));
+        return names;
+    }
     std::vector<std::string> out;
     for (auto& p : automation::parameters(slot)) out.push_back(p.name);
     return out;
@@ -150,10 +157,20 @@ bool Learner::apply(const MidiLink& link, double value) {
             link.track->volumeDb = std::round(automation::volumeOf(value) * 10) / 10;  // (0.1 dB steps)
         } else if (link.param == automation::PAN) {
             link.track->pan = std::round(automation::panOf(value) * 100) / 100;  // (as the knob rounds it)
+        } else if (int knob = subsynth::laneOf(link.param); knob >= 0 && knob < subsynth::PARAMS) {
+            // a knob of its built-in synth, as turning it in its window sets it (the window shows it)
+            subsynth::PatchPtr patch = std::atomic_load(&link.track->synth);
+            if (!patch || std::atomic_load(&link.track->frozen)) return false;
+            if (patch->v[knob] != subsynth::fromNorm(knob, value)) {
+                auto moved = std::make_shared<subsynth::Patch>(*patch);
+                moved->v[knob] = subsynth::fromNorm(knob, value);
+                std::atomic_store(&link.track->synth, subsynth::PatchPtr(moved));
+                if (auto* window = synth_dialog::openFor(link.track.get())) window->reload();
+            }
         } else {
             return false;
         }
-        if (mixerMoved) mixerMoved(link.track);
+        if (mixerMoved && subsynth::laneOf(link.param) < 0) mixerMoved(link.track);
         // (an armed lane of it writes the movement: automation_write.h; a turn of the knob is a touch ending when
         // the turning stops)
         if (AutomationPtr lane = automation::armedControlLane(*link.track, link.param))
@@ -233,7 +250,7 @@ void fillParamMenu(ui::Menu& menu, const TrackPtr& track, const SlotPtr& slot, c
 void chooseAndLearn(ui::Window* parent, const TrackPtr& track, const SlotPtr& slot) {
     Learner* learner = active();
     if (!learner || !slot) return;
-    std::vector<std::string> names = parameterNames(*slot);
+    std::vector<std::string> names = parameterNames(*slot, track.get());
     if (names.empty()) {
         ui::msg::information(parent, "Link to a MIDI controller",
                              slot->name + " has no parameters to link (is it loaded?).");

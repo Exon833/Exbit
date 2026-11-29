@@ -6,6 +6,7 @@
 #include <cstdio>
 
 #include "audio/modulation.h"
+#include "audio/synth/synth_lanes.h"
 #include "config.h"
 
 using plugin_audio::Parameter;
@@ -28,11 +29,16 @@ double volumeOf(double value) { return config::MIN_DB + value * (config::MAX_DB 
 double panOf(double value) { return value * 2 - 1; }
 
 double controlValue(const Track& track, const std::string& name) {
+    if (int what = subsynth::laneOf(name); what >= 0) {  // (one of its built-in synth's controls)
+        subsynth::PatchPtr patch = std::atomic_load(&track.synth);
+        return subsynth::laneValue(patch ? *patch : subsynth::Patch(), what);
+    }
     if (name == VOLUME) return (track.volumeDb - config::MIN_DB) / (double)(config::MAX_DB - config::MIN_DB);
     return (track.pan + 1) / 2;
 }
 
 std::string controlText(const std::string& name, double value) {
+    if (int what = subsynth::laneOf(name); what >= 0) return subsynth::laneText(what, value);
     char buf[32];
     if (name == VOLUME) {
         double db = volumeOf(value);

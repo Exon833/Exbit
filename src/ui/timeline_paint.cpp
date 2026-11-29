@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "model/routing.h"
+#include "audio/synth/synth_lanes.h"
 #include "audio/automation.h"
 #include "audio/plugin_audio.h"
 #include "core/util.h"
@@ -41,10 +42,11 @@ void Timeline::paint(Painter& p) {
 }
 
 bool Timeline::automationLocked(const Lane& lane) const {
-    // (a track's own Volume and Pan are always there, frozen or not; a plugin's parameter is locked while its
-    // track is frozen, and can't be moved while its plugin or parameter isn't there)
+    // (a track's own Volume and Pan are always there, frozen or not; a plugin's parameter, or its synth's, is locked
+    // while its track is frozen, and can't be moved while its plugin or parameter (or the synth) isn't there)
     const Automation& a = *lane.automation;
-    if (a.slot && a.slot->isControls()) return false;
+    if (a.slot && a.slot->isControls())
+        return subsynth::laneOf(a.param) >= 0 && (lane.owner->frozen || !subsynth::plays(*lane.owner));
     return lane.owner->frozen || !targetOf(a);
 }
 

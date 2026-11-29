@@ -5,14 +5,17 @@
 #include <cmath>
 #include <cstring>
 
+#include "audio/automation_write.h"
 #include "audio/live.h"
 #include "audio/synth/custom_wavetable.h"
 #include "audio/synth/lfo.h"
 #include "ui/line_shape_canvas.h"
 #include "audio/synth/sample_oscillator.h"
+#include "audio/synth/synth_lanes.h"
 #include "core/util.h"
 #include "ui/colors.h"
 #include "ui/midi_input.h"
+#include "ui/midi_learn.h"
 #include "ui/sampler_dialog.h"
 #include "ui/theme.h"
 #include "ui/toolkit/layout.h"
@@ -57,7 +60,7 @@ Path arc(PointF c, float r, double n0, double n1) {
     return path;
 }
 std::string pad(const std::string& s, size_t n) { return s.size() >= n ? s + " " : s + std::string(n - s.size(), ' '); }
-std::string targetName(int p) { return std::string(info(p).section) + " " + info(p).name; }
+std::string targetName(int p) { return laneName(p); }
 std::string depthText(double d) { return util::format("%+.0f %%", d * 100); }
 // a routing's options as words after it (" bipolar, curve +2.0, bypassed"; "" with none)
 std::string optionsText(const Mod& m) {
@@ -430,14 +433,18 @@ bool SynthPage::wheel(ui::WheelEvent& e) {
 
 bool SynthPage::contextMenu(ui::MouseEvent& e) {
     int param = paramAt(e.pos);
-    if (param < 0 || !info(param).mod) return false;
+    if (param < 0) return false;
     ui::Menu menu;
-    for (int s = 0; s < SOURCES; s++)
-        if (const Mod* m = patch.modOf(s, param))
-            menu.addAction(std::string("Remove ") + sourceName(s) + " \xe2\x86\x92 " + targetName(param) + " (" +
-                               depthText(m->depth) + ")",
-                           [this, s, param] { setDepth(s, param, 0, true); });
-    menu.addAction("Modulate\xe2\x80\xa6", [this, param] { if (modulate) modulate(param); });
+    if (info(param).mod) {
+        for (int s = 0; s < SOURCES; s++)
+            if (const Mod* m = patch.modOf(s, param))
+                menu.addAction(std::string("Remove ") + sourceName(s) + " \xe2\x86\x92 " + targetName(param) + " (" +
+                                   depthText(m->depth) + ")",
+                               [this, s, param] { setDepth(s, param, 0, true); });
+        menu.addAction("Modulate\xe2\x80\xa6", [this, param] { if (modulate) modulate(param); });
+    }
+    if (knobMenu) knobMenu(menu, param);
+    if (menu.actions().empty()) return false;
     menu.exec(e.globalPos, this);
     return true;
 }
@@ -485,6 +492,12 @@ bool SynthPage::keyPress(ui::KeyEvent& e) {
         return true;
     case 'M':
         if (in.mod && modulate) modulate(param);
+        return true;
+    case 'A':
+        if (automate) automate(param);
+        return true;
+    case 'L':
+        if (learn) learn(param);
         return true;
     case 'E':  // (the control's section's actions: a sound, a wavetable, a drawn shape)
         if (hasActions(in.section) && sectionAction) sectionAction(in.section, mapToGlobal(cellOf(param).center()));
@@ -649,6 +662,15 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     page->modulate = [this](int target) { modulateFor(target); };
     page->pageChanged = [this](int) { showModulation(false); };
     page->sectionAction = [this](const std::string& section, Point at) { sectionMenu(section, at); };
+    page->automate = [this](int param) { automateKnob(param); };
+    page->learn = [this](int param) {
+        if (midi_learn::Learner* learner = midi_learn::active()) learner->learn(track, track->controls, laneName(param));
+    };
+    page->knobMenu = [this](ui::Menu& menu, int param) {
+        menu.addAction("Automate it", [this, param] { automateKnob(param); })->tooltip =
+            "Its automation lane under the track: draw how it moves as the song plays (or Write it by turning it)";
+        midi_learn::fillParamMenu(menu, track, track->controls, laneName(param));
+    };
     page->setSizePolicy(ui::SizePolicy::Fixed, ui::SizePolicy::Fixed);
     page->setFixedSize(page->sizeHint().x, page->sizeHint().y);
     col->addWidget(page);
@@ -755,6 +777,13 @@ void SynthDialog::apply(const Patch& p, bool final) {
         util::debugf("synth: %s plays \"%s\" (%zu modulations)%s\n", track->name.c_str(), p.name.c_str(), p.mods.size(),
                      before ? "" : ", no longer the classic voice");
     }
+    // the knobs moved write their armed lanes while the song plays (let go: the touches end)
+    for (int what = 0; before && what < PARAMS; what++)
+        if (before->v[what] != p.v[what])
+            automation::recorder().move(automation::armedControlLane(*track, laneName(what)), toNorm(what, p.v[what]));
+    if (final)
+        for (auto& lane : track->automation)
+            if (lane->armed && lane->slot == track->controls && laneOf(lane->param) >= 0) automation::recorder().release(lane);
     showPatch();
     if (renderTimer_ >= 0) ui::App::get().cancelTimer(renderTimer_);
     renderTimer_ = -1;
@@ -766,6 +795,28 @@ void SynthDialog::apply(const Patch& p, bool final) {
             renderClips();
         });
     }
+}
+
+void SynthDialog::automateKnob(int param) {
+    const std::string name = laneName(param);
+    if (track->frozen) {
+        if (sampler_dialog::host().status) sampler_dialog::host().status(track->name + " is frozen: unfreeze it to automate it");
+        return;
+    }
+    if (!std::atomic_load(&track->synth)) apply(Patch(), true);  // (the classic voice has no knobs: it plays Init now)
+    std::vector<AutomationPtr> lanes = track->automation.copy();
+    bool has = std::any_of(lanes.begin(), lanes.end(),
+                           [&](const AutomationPtr& a) { return a->slot == track->controls && a->param == name; });
+    if (!has) {
+        auto lane = std::make_shared<Automation>();
+        lane->slot = track->controls, lane->param = name;
+        lanes.push_back(lane);
+        track->automation = lanes;
+    }
+    track->showAutomation = true;
+    util::debugf("synth: %s's %s automated (%s lane)\n", track->name.c_str(), name.c_str(), has ? "its" : "a new");
+    if (sampler_dialog::host().tracksChanged) sampler_dialog::host().tracksChanged();
+    if (sampler_dialog::host().status) sampler_dialog::host().status(name + ": its automation lane is under " + track->name);
 }
 
 void SynthDialog::classic() {

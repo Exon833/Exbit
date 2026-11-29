@@ -156,7 +156,7 @@ void testReactsLive() {
     CHECK(loud > 0.01);
     std::atomic_store(&track->synth, sinePatch(0.0));  // (Osc 1 down to nothing)
     std::vector<float> next = mix(project, state, 20 * BLOCK, 1, true, nullptr, false);
-    CHECK(rms(next, BLOCK / 2, BLOCK) < loud * 0.1);
+    CHECK(rms(next, BLOCK - 32, BLOCK) < loud * 0.1);  // (there by the block's end: the level glides over 10 ms)
     std::atomic_store(&track->synth, sinePatch(1.0));
     std::vector<float> again = mix(project, state, 21 * BLOCK, 2, true, nullptr, false);
     CHECK(rms(again, BLOCK, 2 * BLOCK) > loud * 0.5);

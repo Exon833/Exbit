@@ -1802,8 +1802,10 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
                    sel ? st : style(Magenta, Default, Bold), w);
         } else if (lane.automation) {
             const Automation& au = *lane.automation;
-            std::string text = "  ↳ " + au.param + "  " + laneText(lane, laneValue(lane, cursorS)) + (au.armed ? "  [W]" : "");
-            s.text(x, ry, text, sel ? st : style(au.armed ? Red : Cyan), w);
+            std::string text = "  ↳ " + au.param + "  " + laneText(lane, laneValue(lane, cursorS));
+            const int mark = au.armed ? 5 : 0;  // (Write's "  [W]" kept whole: the name and value give way first)
+            s.text(x, ry, text, sel ? st : style(au.armed ? Red : Cyan), w - mark);
+            if (mark) s.text(x + std::min(columns(text), w - mark), ry, "  [W]", sel ? st : style(Red), mark);
         } else if (lane.take) {
             s.text(x, ry, "  take: " + lane.take->name + "  (Enter in the timeline: use it)", sel ? st : style(Default), w);
         }
@@ -2046,6 +2048,8 @@ void Front::drawHelp(Screen& s) {
         "                    and how far (0 %: removed)",
         "  E                 its section's actions: a wavetable from a sound or drawn (Osc), a sound (Sample),",
         "                    its shape drawn (LFO)",
+        "  A                 its automation lane under the track (made, and shown): how it moves in the song",
+        "  L                 link it to a knob of your MIDI controller (then turn that knob)",
         "  Presets, Save     Tab to them: presets by category (Init (classic): the old voice); your own",
         "  Modulation        Tab to it: every routing; Add…, Edit…, Remove",
         "The Drawn synth (I on a MIDI track: Drawn synth…; Shift+I while it plays it): its wave",

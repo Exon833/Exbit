@@ -48,9 +48,10 @@ std::string controlName(const MidiLink& link);
 TrackPtr ownerOf(const Project& project, const PluginSlot* slot);
 // does the link still name a parameter of the project (its track there, the plugin on it)?
 bool present(const Project& project, const MidiLink& link);
-// the parameters a link can name for a slot: Volume and Pan for a track's controls, else the automatable
-// parameters of its loaded plugin (by name)
-std::vector<std::string> parameterNames(const PluginSlot& slot);
+// the parameters a link can name for a slot: Volume and Pan for a track's controls (and the knobs of `track`'s
+// built-in synth while it plays one: synth/synth_lanes.h names), else the automatable parameters of its loaded
+// plugin (by name)
+std::vector<std::string> parameterNames(const PluginSlot& slot, const Track* track = nullptr);
 
 class Learner {
 public:

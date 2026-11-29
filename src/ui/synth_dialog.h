@@ -65,6 +65,9 @@ public:
     // called on every change made here (final: the mouse let go, or not a drag: render now)
     std::function<void(const subsynth::Patch&, bool final)> changed;
     std::function<void(int target)> modulate;  // M on a control: Modulate… for it
+    std::function<void(int param)> automate;    // A on a control: its automation lane (made, and shown)
+    std::function<void(int param)> learn;       // L on a control: link it to a MIDI controller's knob
+    std::function<void(ui::Menu&, int param)> knobMenu;  // a control's right-click menu: Automate, MIDI link
     std::function<void(int page)> pageChanged;  // [ or ] moved to another page
     // a section's own actions (its title's ▾ clicked, or E on one of its controls): Osc n, Sample, LFO n
     std::function<void(const std::string& section, Point globalAt)> sectionAction;
@@ -155,6 +158,7 @@ public:
     void loadSample();              // Sample ▸ Load a sound…
     void drawLfoShape(int lfo);     // LFO n ▸ Draw its shape…: points and curves on a canvas (its shape "Drawn")
     bool modulateFor(int target, int source = -1);    // Modulate… (target -1: any); true if a routing changed
+    void automateKnob(int param);   // a knob's automation lane under the track (made if it has none), shown
     void savePreset();
     void playNote();
     void done(int result) override;

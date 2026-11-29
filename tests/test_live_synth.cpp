@@ -21,6 +21,8 @@
 using namespace subsynth;
 
 // (every allocation counted while `counting` is set: the audio thread's rule, checked)
+// (GCC takes the replaced delete's free() for a mismatch with new: the pair below is malloc / free throughout)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"
 static std::atomic<bool> counting{false};
 static std::atomic<long> allocations{0};
 void* operator new(size_t size) {

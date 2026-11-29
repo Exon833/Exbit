@@ -1,6 +1,7 @@
 // The built-in synth's tracks played block by block (the audio thread's side of live_synth_tracks.h).
 #include <algorithm>
 
+#include "audio/automation.h"
 #include "audio/live_synth_tracks.h"
 #include "audio/midi_cc.h"
 
@@ -38,9 +39,27 @@ void toEvents(const plugin_audio::MidiMsg* messages, size_t count, int frames, s
     }
 }
 
+// each synth lane with points, at the block's start (the lanes of the track's own controls named for the synth)
+int automated(const Track& track, bool hasStart, int64_t start, int sr, subsynth::Automated* out, int room) {
+    if (!hasStart || room <= 0) return 0;
+    auto lanes = track.automation.get();
+    const PluginSlot* controls = track.controls.get();
+    int count = 0;
+    for (auto& lane : *lanes) {
+        if (count == room) break;
+        if (lane->slot.get() != controls || lane->touched.load(std::memory_order_acquire)) continue;
+        const int what = subsynth::laneOf(lane->param);
+        auto points = lane->points.get();
+        if (what < 0 || points->empty()) continue;
+        out[count++] = {what, automation::valueAt(*points, (double)start / sr)};
+    }
+    return count;
+}
+
 // the events played on the synth, in pieces of at most PIECE frames
 void play(subsynth::LiveSynth& synth, const subsynth::PatchPtr& patch, const std::vector<subsynth::NoteEvent>& events,
-          float* left, float* right, int frames, double beatSeconds, int bendRange) {
+          float* left, float* right, int frames, double beatSeconds, int bendRange, const subsynth::Automated* automated,
+          int automatedCount) {
     double range = std::min(24, std::max(1, bendRange));
     size_t first = 0;
     for (int done = 0; done < frames; done += PIECE) {
@@ -49,13 +68,14 @@ void play(subsynth::LiveSynth& synth, const subsynth::PatchPtr& patch, const std
         while (last < events.size() && events[last].frame < done + n) last++;
         // (each piece's events timed from its own start: a copy only when there are pieces, which is rare)
         if (done == 0) {
-            synth.render(patch, events.data(), (int)(last - first), left, right, n, beatSeconds, range);
+            synth.render(patch, events.data(), (int)(last - first), left, right, n, beatSeconds, range, automated,
+                         automatedCount);
         } else {
             // shortcut: at most 64 events in a later piece (buffers over PIECE frames); grow it if such buffers get busy
             subsynth::NoteEvent piece[64];
             int count = 0;
             for (size_t i = first; i < last && count < 64; i++) piece[count] = events[i], piece[count++].frame -= done;
-            synth.render(patch, piece, count, left + done, right + done, n, beatSeconds, range);
+            synth.render(patch, piece, count, left + done, right + done, n, beatSeconds, range, automated, automatedCount);
         }
         first = last;
     }

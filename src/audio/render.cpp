@@ -156,8 +156,11 @@ std::optional<Rendered> renderTrack(Project& project, const TrackPtr& track, int
         } else if (synth) {
             noteMessages(clipPtrs.data(), clipPtrs.size(), true, pos, n, pos == start, messages, events);
             live_synth::toEvents(messages.data(), messages.size(), n, synthEvents);
+            subsynth::Automated automated[live_synth::MAX_AUTOMATED];
+            int automatedCount = live_synth::automated(*track, true, pos, sr, automated, live_synth::MAX_AUTOMATED);
             live_synth::play(*synth, aload(track->synth), synthEvents, buf[0], buf[1], n,
-                             tempoMap->beatSAt(std::max(0.0, (double)pos / sr)), track->bendRange);
+                             tempoMap->beatSAt(std::max(0.0, (double)pos / sr)), track->bendRange, automated,
+                             automatedCount);
             if (i % 32 == 0) synth->idle();  // (the patches it stopped using: let go here, on this thread)
         } else {
             for (const Clip* c : clipPtrs) mixer::addClip(buf, 2, n, *c, pos);

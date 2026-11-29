@@ -49,13 +49,13 @@ constexpr int PRESET_CHANGE = 4;  // more parameters than this changing between 
 
 bool isPlaceholder(const std::string& name);  // placeholders some plugins expose by the thousand
 
-// --- a track's own Volume and Pan (Track::controls) ---
+// --- a track's own Volume and Pan (Track::controls); its built-in synth's controls too (synth/synth_lanes.h) ---
 constexpr const char* VOLUME = "Volume";
 constexpr const char* PAN = "Pan";
 double volumeOf(double value);                         // a Volume lane's value (0…1) in dB: MIN_DB … MAX_DB
 double panOf(double value);                            // a Pan lane's value (0…1): -1 … 1
 double controlValue(const Track& track, const std::string& name);  // the fader's / knob's value now, as 0…1
-std::string controlText(const std::string& name, double value);    // "-inf dB", "+1.5 dB"; "C", "30 L", "12 R"
+std::string controlText(const std::string& name, double value);    // "-inf dB", "+1.5 dB"; "C", "30 L"; "1.20 kHz"
 // (volume dB, pan) the track plays with at timeline frame `start` (hasStart false: stopped): its fader and
 // pan, or their lanes' values while those have points. Any thread, no allocation.
 void mixerValues(const Track& track, bool hasStart, int64_t start, int sr, double& volumeDb, double& pan);
@@ -66,7 +66,7 @@ bool controlAutomated(const Track& track, const std::string& name);
 // of its panel), then its effects
 std::vector<SlotPtr> pluginsOf(const Track& track);
 // the parameters a plugin can automate, in its own order (GUI thread); Parameter::name is the name. A
-// `controls` slot has none here: its parameters are VOLUME and PAN.
+// `controls` slot has none here: its parameters are VOLUME and PAN (and the synth's lanes, synth_lanes.h).
 std::vector<plugin_audio::Parameter> parameters(const PluginSlot& slot);
 
 // Asks a plugin now and then (poll(), GUI thread) which parameters were changed in its window, and

@@ -558,8 +558,11 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
                      st.heldOf[ti]);
         if (notes) notes->take(frames, sr, scratch.messages, &liveClock);
         live_synth::toEvents(scratch.messages.data(), scratch.messages.size(), frames, scratch.synthEvents);
+        subsynth::Automated automated[live_synth::MAX_AUTOMATED];
+        int automatedCount = live_synth::automated(track, hasStart, start, sr, automated, live_synth::MAX_AUTOMATED);
         live_synth::play(*synth, aload(track.synth), scratch.synthEvents, sig[0], sig[1], frames,
-                         b.tempoMap->beatSAt(std::max(0.0, (double)start / sr)), track.bendRange);
+                         b.tempoMap->beatSAt(std::max(0.0, (double)start / sr)), track.bendRange, automated,
+                         automatedCount);
         // stopped, nothing played live, yet a note may be on: let it go (a voice already let go stays as it is)
         if (!hasStart && !(notes && notes->holding()) && synth->sounding()) synth->allNotesOff(false);
         if (notes) notes->addVoices(sig, channels, frames, sr);  // (a note rendered ahead all the same: none, as a rule)

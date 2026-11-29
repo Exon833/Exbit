@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "audio/synth/synth_lanes.h"
 #include "audio/automation.h"
 #include "audio/automation_write.h"
 #include "audio/live.h"
@@ -697,7 +698,8 @@ LaneFrame* LanePanel::automationHeader(ui::Widget* parent, const Lane& lane) {
     name->hPolicy = ui::SizePolicy::Expanding;
     row->addWidget(name, 1);
     // --- Write: moving the control while playing writes this lane (automation_write.h) ---
-    if (!track->frozen || (a->slot && a->slot->isControls())) {  // (a frozen track's plugins are locked)
+    // (a frozen track's plugins and synth are locked)
+    if (!track->frozen || (a->slot && a->slot->isControls() && subsynth::laneOf(a->param) < 0)) {
         Timeline* tl = &timeline;
         std::weak_ptr<bool> alive = alive_;
         Kind kind = track->kind;

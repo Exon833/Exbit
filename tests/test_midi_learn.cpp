@@ -13,6 +13,7 @@
 #include "audio/modulation.h"
 #include "audio/automation.h"
 #include "audio/automation_write.h"
+#include "audio/synth/synth_lanes.h"
 #include "check.h"
 #include "core/util.h"
 #include "effects/effects.h"
@@ -351,6 +352,40 @@ void testWritingAutomation() {
     }
 }
 
+// a knob of the built-in synth: listed under the track's own while it plays its patch; a controller turned
+// sets it, and writes its armed lane; a frozen track's stays as it is
+void testSynthKnob() {
+    using namespace subsynth;
+    Project project;
+    TrackPtr t = project.addTrack(Kind::Midi);
+    t->name = "Lead";
+    CHECK((midi_learn::parameterNames(*t->controls, t.get()) == std::vector<std::string>{"Volume", "Pan"}));
+    std::atomic_store(&t->synth, PatchPtr(std::make_shared<const Patch>()));
+    std::vector<std::string> names = midi_learn::parameterNames(*t->controls, t.get());
+    CHECK((int)names.size() == 2 + PARAMS && std::count(names.begin(), names.end(), "Filter 1 Cutoff") == 1);
+    midi_learn::Learner learner(project);
+    learner.learn(t, t->controls, "Filter 1 Cutoff");
+    CHECK(learner.waitingFor() == "Lead \xe2\x80\xba Filter 1 Cutoff");
+    learner.handle(cc(74, 0), "Knobs");
+    CHECK(project.midiLinks.size() == 1);
+    auto lane = std::make_shared<Automation>();
+    lane->slot = t->controls, lane->param = "Filter 1 Cutoff", lane->armed = true;
+    t->automation = std::vector<AutomationPtr>{lane};
+    automation::recorder().songTime = [](double& seconds) { return seconds = 2.0, true; };
+    CHECK(learner.handle(cc(74, 127)));
+    CHECK(std::atomic_load(&t->synth)->v[CUTOFF] == fromNorm(CUTOFF, 1.0));
+    CHECK(automation::recorder().touching(*lane));
+    CHECK(learner.handle(cc(74, 0)));
+    CHECK_NEAR(std::atomic_load(&t->synth)->v[CUTOFF], fromNorm(CUTOFF, 0.0), 1e-9);
+    automation::recorder().releaseAll();
+    automation::recorder().songTime = nullptr;
+    CHECK(!lane->points.empty());
+    PatchPtr before = std::atomic_load(&t->synth);
+    std::atomic_store(&t->frozen, std::make_shared<Clip>());
+    learner.handle(cc(74, 90));
+    CHECK(std::atomic_load(&t->synth) == before);
+}
+
 int main() {
     scratch = util::absolutePath("build/tests/midi-learn-scratch");
     util::makeDirs(scratch);
@@ -360,5 +395,6 @@ int main() {
     testSaving();
     testPluginAndInput();
     testWritingAutomation();
+    testSynthKnob();
     TEST_MAIN_END();
 }

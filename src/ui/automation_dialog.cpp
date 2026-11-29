@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "audio/automation.h"
+#include "audio/synth/synth_lanes.h"
 #include "core/util.h"
 #include "ui/toolkit/layout.h"
 
@@ -31,7 +32,8 @@ ParameterDialog::ParameterDialog(ui::Window* parent, const TrackPtr& track_, con
                      owners.end());
     for (auto& slot : owners) {
         if (slot == track->controls) {
-            plugins->addItem("Track: volume and pan", (int)slots.size());
+            plugins->addItem(subsynth::plays(*track) ? "Track: volume, pan and synth" : "Track: volume and pan",
+                             (int)slots.size());
             slots.push_back(slot);
             continue;
         }
@@ -76,10 +78,13 @@ void ParameterDialog::fill() {
     }
     if (!params_.count(slot.get())) params_[slot.get()] = automation::parameters(*slot);
     const auto& all = params_[slot.get()];
-    if (slot->isControls() && all.empty()) {  // (Volume and Pan by name, when automation lists none for them)
+    if (slot->isControls() && all.empty()) {  // (Volume and Pan by name, and the synth's controls when it plays one)
         std::vector<std::string> words = util::splitWords(util::lower(search->text()));
+        std::vector<std::string> names{automation::VOLUME, automation::PAN};
+        if (subsynth::plays(*track))
+            for (int what = 0; what < subsynth::LANES; what++) names.push_back(subsynth::laneName(what));
         int shown = 0;
-        for (const char* name : {"Volume", "Pan"}) {
+        for (const std::string& name : names) {
             std::string low = util::lower(name);
             bool ok = true;
             for (auto& w : words) ok = ok && low.find(w) != std::string::npos;
@@ -94,7 +99,7 @@ void ParameterDialog::fill() {
             list->addItem(item);
             ++shown;
         }
-        count->setText(util::format("%d of 2 parameters", shown));
+        count->setText(util::format("%d of %d parameters", shown, (int)names.size()));
         for (int i = 0; i < list->count(); ++i)
             if (list->item(i).enabled) {
                 list->setCurrentRow(i);

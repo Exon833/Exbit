@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "audio/synth/synth_lanes.h"
 #include "audio/automation.h"
 #include "audio/automation_write.h"
 #include "core/util.h"
@@ -146,7 +147,7 @@ void Timeline::fillAutomationMenu(ui::Menu& menu, const Lane& lane, PointF pos) 
     AutomationPtr a = lane.automation;
     bool frozen = lane.owner->frozen != nullptr;
     // --- curved segments and shapes (automation_write.h) ---
-    bool locked = frozen && !(a->slot && a->slot->isControls());
+    bool locked = frozen && !(a->slot && a->slot->isControls() && subsynth::laneOf(a->param) < 0);
     int segment = segmentAt(lane, pos.x);
     if (segment >= 0 && !automation::stepsOf(*a)) {
         ui::Menu* curve = menu.addMenu("Curve this segment");

@@ -10,7 +10,9 @@
 #include <string>
 #include <vector>
 
+#include "audio/automation_write.h"
 #include "audio/engine.h"
+#include "audio/synth/synth_lanes.h"
 #include "check.h"
 #include "core/util.h"
 #include "model/history.h"
@@ -18,6 +20,7 @@
 #include "platform/platform.h"
 #include "tui/app.h"
 #include "tui/screen.h"
+#include "ui/automation_dialog.h"
 #include "ui/instrument_menu.h"
 #include "ui/main_window.h"
 #include "ui/plugin_host.h"
@@ -379,8 +382,84 @@ static void testTerminal() {
     CHECK(seen.find("The built-in synth") != std::string::npos && seen.find("Modulate") != std::string::npos &&
           seen.find("its section's actions") != std::string::npos);
     d.keys({key(plat::Key_Escape), key(plat::Key_F12), key('W', plat::ModCtrl)});
+    // U on its row (no lanes yet): the chooser, the synth's knobs under the track's own; "cutoff", Enter: a lane
+    bool sawChooser = false;
+    app.nestedLoop = [&](const std::function<bool()>& done) {
+        d.f->draw(d.screen);
+        if (!sawChooser && d.shows("Track: volume, pan and synth")) {
+            sawChooser = true;
+            d.picture("automate");
+        }
+        d.step(done);
+    };
+    f.setCurrent(midi);
+    d.keys({key('U', 0, "u"), key('c', 0, "c"), key('u', 0, "u"), key('t', 0, "t"), key(plat::Key_Return)});
+    app.nestedLoop = [&d](const std::function<bool()>& done) { d.step(done); };
+    CHECK(sawChooser);
+    CHECK(midi->automation.size() == 1 && midi->automation[0]->param == "Filter 1 Cutoff");
+    d.picture("automated-lane");
+    CHECK(d.shows("Filter 1 Cutoff"));
+    // armed for writing: its row keeps "[W]" whole, however long its name and value
+    if (!midi->automation.empty()) midi->automation[0]->armed = true;
+    d.keys({});
+    CHECK(d.shows("[W]"));
     w->close();
     app.collectGarbage();
+}
+
+// the synth's knobs automated: the chooser lists them under the track's own controls; moving one writes its armed lane
+static void testAutomation() {
+    ui::App::get().paintWindows = true;  // (the terminal's test turned painting off)
+    Project project;
+    audio::Engine engine{project};
+    ui::Window main;
+    main.resizeWindow(1000, 700);
+    sampler_dialog::Host h;
+    h.window = &main;
+    h.project = &project;
+    h.engine = &engine;
+    sampler_dialog::setHost(h);
+    TrackPtr track = project.addTrack(Kind::Midi);
+    track->needsInstrument = false;
+    std::atomic_store(&track->synth, PatchPtr(std::make_shared<const Patch>()));
+    {
+        ParameterDialog d(&main, track);
+        CHECK(d.plugins->itemText(0) == "Track: volume, pan and synth");
+        d.search->setText("cutoff");
+        savePicture(d, "automate-cutoff");
+        std::vector<std::string> shown;
+        for (int i = 0; i < d.list->count(); ++i) shown.push_back(d.list->item(i).data);
+        CHECK(shown == (std::vector<std::string>{"Filter 1 Cutoff", "Filter 2 Cutoff"}) ||
+              std::count(shown.begin(), shown.end(), "Filter 1 Cutoff") == 1);
+        d.search->setText("");
+        CHECK(d.list->count() == 2 + subsynth::LANES);
+        savePicture(d, "automate-all");
+    }
+    auto lane = std::make_shared<Automation>();
+    lane->slot = track->controls, lane->param = "Filter 1 Cutoff", lane->armed = true;
+    track->automation = std::vector<AutomationPtr>{lane};
+    automation::recorder().songTime = [](double& seconds) { return seconds = 1.0, true; };
+    synth_dialog::SynthDialog* d = synth_dialog::openSynth(track);
+    CHECK(d != nullptr);
+    if (d) {
+        Patch moved;
+        moved.v[CUTOFF] = 500;
+        d->page->changed(moved, false);
+        CHECK(automation::recorder().touching(*lane));
+        d->page->changed(moved, true);
+        CHECK(!automation::recorder().touching(*lane));
+        CHECK(!lane->points.empty() && std::fabs(lane->points.get()->back().v - toNorm(CUTOFF, 500)) < 1e-6);
+        // a knob's right-click: Automate it (and, with MIDI learn on, the link); A does the same
+        ui::Menu menu;
+        d->page->knobMenu(menu, F2_CUTOFF);
+        CHECK(!menu.actions().empty() && menu.actions()[0]->text == "Automate it");
+        if (!menu.actions().empty()) menu.actions()[0]->triggered();
+        CHECK(track->automation.size() == 2 && track->automation[1]->param == "Filter 2 Cutoff" && track->showAutomation);
+        d->page->automate(F2_CUTOFF);  // (it has one: shown, not made again)
+        CHECK(track->automation.size() == 2);
+        d->close();
+    }
+    automation::recorder().songTime = nullptr;
 }
 
 int main() {
@@ -394,5 +473,6 @@ int main() {
     setShippedFolder(util::absolutePath("data/presets/synth"));
     testWindow();
     testTerminal();
+    testAutomation();
     TEST_MAIN_END();
 }

@@ -240,6 +240,11 @@ struct SynthVoice {
     int lfoSync[LFOS] = {};
     double src[SOURCES] = {};
     double outBase = OUT_GAIN;
+    // --- knobs the patch changed while it sounds (live: automation, a turn) glide there over KNOB_GLIDE_S ---
+    static constexpr double KNOB_GLIDE_S = 0.01;
+    double knobFrom[PARAMS] = {};          // (0…1) where each gliding one came from
+    int gliding[PARAMS] = {}, glidingCount = 0;
+    int64_t glideLeft = 0, glideFrames = 1;
 
     // its buffers allocated (the main thread, before it plays live)
     void reserve(double maxSampleRate) {
@@ -276,6 +281,8 @@ struct SynthVoice {
         for (int o = 0; o < OSCILLATORS; o++) waves[o] = std::clamp((int)P[OSC[o].wave], 0, customWave());
         if (P.drawn) waves[0] = DRAWN;
         if (!starting && (P.drawn ? P.drawn.get() : nullptr) != drawnFrom) makeDrawnTable(P);
+        double before[PARAMS];
+        std::copy(std::begin(base), std::end(base), std::begin(before));
         for (int p = 0; p < PARAMS; p++) base[p] = toNorm(p, P[p]);
         nRoutes = 0;
         std::fill(modded, modded + PARAMS, false);
@@ -285,11 +292,22 @@ struct SynthVoice {
                 modded[m.target] = true;
             }
         for (int p = 0; p < PARAMS; p++) val[p] = P[p];
-        // (an oscillator silent with nothing raising its level isn't worked out)
-        for (int o = 0; o < OSCILLATORS; o++) oscOn[o] = P[OSC[o].level] > 0 || modded[OSC[o].level];
-        noiseOn = P[NOISE] > 0 || modded[NOISE];
+        // a continuous knob changed while it sounds: from where it was heard (base: mid-glide too), step by step
+        bool glides[PARAMS] = {};
+        if (!starting) {
+            glidingCount = 0;
+            for (int p = 0; p < PARAMS; p++) {
+                const ParamInfo& in = info(p);
+                if (before[p] == base[p] || (in.kind != ParamInfo::Number && in.kind != ParamInfo::Log)) continue;
+                knobFrom[p] = before[p], gliding[glidingCount++] = p, glides[p] = true;
+            }
+            if (glidingCount) glideLeft = glideFrames = std::max<int64_t>(1, std::llround(KNOB_GLIDE_S * sr));
+        }
+        // (an oscillator silent with nothing raising its level isn't worked out; one gliding down still is)
+        for (int o = 0; o < OSCILLATORS; o++) oscOn[o] = P[OSC[o].level] > 0 || modded[OSC[o].level] || glides[OSC[o].level];
+        noiseOn = P[NOISE] > 0 || modded[NOISE] || glides[NOISE];
         // the sample oscillator: a sound loaded, and its level up (or raised by something)
-        sampleOn = P.sample && !P.sample->left.empty() && (P[SMP_LEVEL] > 0 || modded[SMP_LEVEL]);
+        sampleOn = P.sample && !P.sample->left.empty() && (P[SMP_LEVEL] > 0 || modded[SMP_LEVEL] || glides[SMP_LEVEL]);
         sampleDest = std::clamp((int)P[SMP_DEST], 0, 3);
         noiseColor = std::clamp((int)P[NOISE_COLOR], 0, 2);
         // where each sound goes: filter 1, filter 2, both, or past the filters (only what is used is summed: an old
@@ -466,6 +484,16 @@ struct SynthVoice {
     void step(const Patch& P, const double* live) {
         if (&P != derivedFrom) derive(P, false);
         const int m = (int)std::min<int64_t>(CONTROL, length - i0);
+        if (glideLeft > 0) {  // (the knobs changed while it sounds: a step nearer; at the end, exactly the patch's)
+            glideLeft = std::max<int64_t>(0, glideLeft - m);
+            const double left = (double)glideLeft / (double)glideFrames;
+            for (int k = 0; k < glidingCount; k++) {
+                const int p = gliding[k];
+                const double target = toNorm(p, P[p]);
+                base[p] = target + (knobFrom[p] - target) * left;
+                if (!modded[p]) val[p] = glideLeft > 0 ? fromNorm(p, base[p]) : P[p];
+            }
+        }
         float* outL = chunkL;
         float* outR = chunkR;
         // --- the notes: which part, its glide ---
@@ -961,6 +989,7 @@ std::vector<float> renderNote(const Patch& patch, int pitch, int velocity, doubl
 
 struct LiveSynth::Impl {
     static constexpr int RETIRED = 32;    // patches waiting to be let go on the main thread
+    static constexpr int MOD_ROOM = 512;  // routings an automated copy holds without allocating (more: not automated)
     std::vector<SynthVoice> pool;         // every voice, made at prepare
     int order[MAX_VOICES] = {};           // the sounding ones (indices into pool), in the order they started
     int active = 0;
@@ -969,6 +998,9 @@ struct LiveSynth::Impl {
     effects::Filters down;                // (2x oversampled: the low-pass before every other frame is kept)
     fx::Chain chain;
     PatchPtr patch;                       // the patch playing (kept: never freed here)
+    Patch automatedCopies[2];             // the patch with automation's values in, taking turns (a voice notices a new
+    int automatedNow = -1, automatedLast = 0;  // address as a change); the one playing (-1: the patch), the one last made
+    bool copiesFit = false;               // the patch's routings fit the copies (MOD_ROOM)
     std::array<PatchPtr, RETIRED> retired;
     std::atomic<int> retiredHead{0}, retiredTail{0};  // (written by the audio thread / the main thread)
     double live[4] = {0, 0, 0, 0};        // the mod wheel, bend in semitones, bend -1…1, aftertouch
@@ -982,6 +1014,45 @@ struct LiveSynth::Impl {
     int64_t clock = 0;                    // frames played (at the working rate): free-running LFOs' time
     uint64_t notes = 0;                   // notes started (each voice's seed)
     bool fxReady = false;
+
+    // the copies given the newly adopted patch's routings, tables and sound (what they hold of the patch before is
+    // still held by it, in the retired ring, so nothing is let go of here)
+    void copyAdopted() {
+        const Patch& from = *patch;
+        copiesFit = from.mods.size() <= (size_t)MOD_ROOM;
+        for (Patch& to : automatedCopies) {
+            if (copiesFit) to.mods.assign(from.mods.begin(), from.mods.end());
+            to.drawn = from.drawn, to.sample = from.sample;
+            std::copy(std::begin(from.customTables), std::end(from.customTables), std::begin(to.customTables));
+            std::copy(std::begin(from.lfoShapes), std::end(from.lfoShapes), std::begin(to.lfoShapes));
+        }
+        automatedNow = -1;  // (the next copy made is the other one: a change, whatever its values)
+    }
+
+    // the patch to play this block: the patch, or a copy with automation's controls in; the mod wheel, bend and
+    // aftertouch automation sets taken as they come
+    const Patch& automate(const Automated* list, int count) {
+        int controls = 0;
+        for (int k = 0; k < count; k++) {
+            const double value = std::isfinite(list[k].value) ? std::clamp(list[k].value, 0.0, 1.0) : 0.0;
+            switch (list[k].what) {
+            case LANE_MODWHEEL: live[0] = value; break;
+            case LANE_BEND: bend = value * 2 - 1; break;
+            case LANE_PRESSURE: live[3] = value; break;
+            default: controls += list[k].what >= 0 && list[k].what < PARAMS; break;
+            }
+        }
+        if (controls == 0 || !copiesFit) return *patch;
+        const int next = 1 - automatedLast;
+        Patch& made = automatedCopies[next];
+        std::copy(std::begin(patch->v), std::end(patch->v), std::begin(made.v));
+        for (int k = 0; k < count; k++)
+            if (list[k].what >= 0 && list[k].what < PARAMS) made.v[list[k].what] = fromNorm(list[k].what, list[k].value);
+        if (automatedNow >= 0 && std::equal(std::begin(made.v), std::end(made.v), std::begin(automatedCopies[automatedNow].v)))
+            return automatedCopies[automatedNow];  // (unchanged: the voices go on as they are)
+        automatedNow = automatedLast = next;
+        return made;
+    }
 
     // a patch it no longer plays: handed to the main thread to let go (false: no room yet, so it isn't let go of)
     bool retire(PatchPtr old) {
@@ -1163,6 +1234,7 @@ void LiveSynth::prepare(int sampleRate, int maxBlock) {
     s.sampleRate = sampleRate_, s.maxBlock = std::max(1, maxBlock);
     s.pool.resize(MAX_VOICES);
     for (SynthVoice& sv : s.pool) sv.reserve(2.0 * sampleRate_);
+    for (Patch& copy : s.automatedCopies) copy.mods.reserve(Impl::MOD_ROOM);
     s.mixL.assign((size_t)s.maxBlock * 2, 0.0f), s.mixR.assign((size_t)s.maxBlock * 2, 0.0f);
     s.down.set(effects::OVERSAMPLING_SOS, 4);
     s.chain.prepareAll(sampleRate_, s.maxBlock);
@@ -1172,13 +1244,16 @@ void LiveSynth::prepare(int sampleRate, int maxBlock) {
 }
 
 void LiveSynth::render(const PatchPtr& patch, const NoteEvent* events, int count, float* left, float* right, int frames,
-                       double beatSeconds, double bendRange) {
+                       double beatSeconds, double bendRange, const Automated* automated, int automatedCount) {
     Impl& s = *impl_;
     if (frames <= 0 || s.pool.empty()) return;
     frames = std::min(frames, s.maxBlock);  // (never past what it was prepared for)
-    if (patch && patch.get() != s.patch.get() && (!s.patch || s.retire(s.patch))) s.patch = patch;  // (adopted)
+    if (patch && patch.get() != s.patch.get() && (!s.patch || s.retire(s.patch))) {  // (adopted)
+        s.patch = patch;
+        s.copyAdopted();
+    }
     if (!s.patch) return;
-    const Patch& P = *s.patch;
+    const Patch& P = s.automate(automated, automatedCount);
     s.beatS = beatSeconds > 0 ? beatSeconds : 0.5;
     const int factor = P[QUALITY] >= 0.5 ? 2 : 1;
     if (factor != s.factor) {  // (Quality changed: the voices at the old rate stop; the new rate from here)
