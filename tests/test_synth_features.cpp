@@ -223,6 +223,41 @@ void testModulators() {
     CHECK(stats(play(base, 48, 0.5, 20)).rms < stats(play(base, 48, 0.5, 127)).rms * 0.5);
 }
 
+// Env 4–6 and LFO 4–8: each sounds as Env 2 / LFO 1 set the same (sample for sample) does, named and saved as the
+// others (a drawn shape too)
+void testMoreModulators() {
+    CHECK(ENVELOPES == 6 && LFOS == 8);
+    Patch base;
+    base.v[CUTOFF] = 300;
+    const std::vector<float> plain = play(base);
+    for (int e = 3; e < ENVELOPES; e++) {
+        Patch a = base, b = base;
+        for (int k : {1, e}) a.v[ENV[k].attack] = b.v[ENV[k].attack] = 0.05, a.v[ENV[k].sustain] = b.v[ENV[k].sustain] = 0.3;
+        a.setMod(ENV2, CUTOFF, 0.7), b.setMod(ENV_SOURCE[e], CUTOFF, 0.7);
+        std::vector<float> moved = play(b);
+        CHECK(difference(play(a), moved) == 0 && difference(moved, plain) > 1e-4);
+    }
+    for (int l = 3; l < LFOS; l++) {
+        Patch a = base, b = base;
+        for (int k : {0, l}) a.v[LFO_PARAMS[k].rate] = b.v[LFO_PARAMS[k].rate] = 7, a.v[LFO_PARAMS[k].shape] = b.v[LFO_PARAMS[k].shape] = 1;
+        a.setMod(LFO, CUTOFF, 0.5), b.setMod(LFO_SOURCE[l], CUTOFF, 0.5);
+        std::vector<float> moved = play(b);
+        CHECK(difference(play(a), moved) == 0 && difference(moved, plain) > 1e-4);
+    }
+    CHECK(std::string(sourceName(ENV_SOURCE[5])) == "Env 6" && std::string(sourceKey(LFO_SOURCE[7])) == "lfo8");
+    CHECK(std::string(info(LFO_PARAMS[7].rate).section) == "LFO 8" && std::string(info(ENV[5].release).section) == "Env 6");
+    CHECK(paramOf("env6_attack") == ENV[5].attack && paramOf("lfo8_loop_point") == LFO_PARAMS[7].loopPoint);
+    // saved: a routing from LFO 8 and its drawn shape, Env 6's knobs
+    Patch saved = base;
+    saved.v[ENV[5].decay] = 1.5;
+    saved.setMod(LFO_SOURCE[7], CUTOFF, -0.4);
+    LineShape shape = defaultLineShape();
+    shape.points[1].y = 0.25;
+    saved.lfoShapes[7] = std::make_shared<const LineShape>(shape);
+    Json j = toJson(saved);
+    CHECK(j.has("lfo8_drawn") && fromJson(Json::parse(j.dump())) == saved);
+}
+
 void testEffects() {
     Patch dry;
     dry.v[E1_R] = 0.05;
@@ -447,6 +482,7 @@ int main() {
     testRouting();
     testUnison();
     testModulators();
+    testMoreModulators();
     testEffects();
     testFiles();
     testVoiceHandling();

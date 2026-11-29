@@ -373,12 +373,12 @@ struct SynthVoice {
         stereo = unison > 1 || oscPanned || toFilter2 || toDirect || sampleOn;
         if (!starting && stereo && !wasStereo)  // (the right side taken up while it sounds: from where the left is)
             for (auto& channels : filterUnit) channels[1] = channels[0];
-        envUsed[0] = envUsed[1] = true, envUsed[2] = false;  // (Env 3 only stepped when something listens)
-        lfoUsed[0] = true, lfoUsed[1] = lfoUsed[2] = false;
+        // (Env 3 on and the LFOs after the first: only stepped when something listens)
+        for (int e = 0; e < ENVELOPES; e++) envUsed[e] = e < 2;
+        for (int l = 0; l < LFOS; l++) lfoUsed[l] = l == 0;
         for (int r = 0; r < nRoutes; r++) {
-            if (routes[r].source == ENV3) envUsed[2] = true;
-            if (routes[r].source == LFO2) lfoUsed[1] = true;
-            if (routes[r].source == LFO3) lfoUsed[2] = true;
+            for (int e = 2; e < ENVELOPES; e++) envUsed[e] = envUsed[e] || routes[r].source == ENV_SOURCE[e];
+            for (int l = 1; l < LFOS; l++) lfoUsed[l] = lfoUsed[l] || routes[r].source == LFO_SOURCE[l];
         }
         for (int l = 0; l < LFOS; l++) {
             const LfoParams& lp = LFO_PARAMS[l];

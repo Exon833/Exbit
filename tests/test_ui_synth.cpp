@@ -195,8 +195,9 @@ static void testWindow() {
         ui::MouseEvent click = mouse(page->actionsOf("Sample").center());
         page->mousePress(click);
         CHECK(asked == "Sample");
-        d->showPage(2);
-        CHECK(!page->actionsOf("LFO 3").empty() && page->actionsOf("Osc 1").empty());
+        d->showPage(page->pageOf(LFO_PARAMS[7].shape));  // (the LFOs' page: LFO 8 among them)
+        CHECK(!page->actionsOf("LFO 3").empty() && !page->actionsOf("LFO 8").empty() && page->actionsOf("Osc 1").empty());
+        CHECK(page->page() == 3 && !page->actionsOf("LFO 1").empty());
         page->sectionAction = keep;
     }
     // every page, drawn (its sections all there, none past the window)

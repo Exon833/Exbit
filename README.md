@@ -44,8 +44,8 @@ extends; that program is in the repository's history.
   humanize and velocity shapes before applying them; a knife (K), join (Ctrl+J), a pitch's row selected
   (Shift-click its key), overlaps removed; a Steps view of the same clip; notes with their own chance, repeats (rolls),
   slide, pan and fine pitch; linked clips (edit one, every linked copy changes); the built-in synth (three
-  wavetable oscillators with warps and spectral morphs, a sample oscillator and noise, unison, two filters, three
-  envelopes, three LFOs (drawn shapes too), four macros, effects; it plays in real time, so a knob turned is heard
+  wavetable oscillators with warps and spectral morphs, a sample oscillator and noise, unison, two filters, six
+  envelopes, eight LFOs (drawn shapes too), four macros, effects; it plays in real time, so a knob turned is heard
   at once, and its knobs, the mod wheel, pitch bend, aftertouch and timbre can be automated; MPE (Voice: MPE on):
   each note's own bend, pressure and timbre from an MPE controller; drag a source onto a knob to modulate it; Scala tunings: a .scl scale and .kbm keyboard map from the Voice section's ▾; 48 presets by
   category), the Drawn synth (nothing to set: draw one cycle of its wave on a canvas,

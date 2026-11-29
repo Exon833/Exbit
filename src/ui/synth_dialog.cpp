@@ -35,16 +35,19 @@ constexpr int ROW_CELLS = 9;                    // a section's knobs per row, at
 constexpr int PAGE_W = 1064;                    // sections flow left to right, wrapping at this width
 constexpr int CHIP_W = 76, CHIP_H = 22, CHIP_GAP = 4, MAX_RINGS = 4;
 // the sources' colours (CSS: SynthPage::<source key>), each distinct around the colour wheel
-const Color SOURCE_COLOR[SOURCES] = {Color(240, 180, 60),  Color(90, 200, 120),  Color(90, 160, 240),  Color(230, 120, 70),
-                                     Color(150, 120, 240), Color(70, 200, 210),  Color(240, 110, 160), Color(200, 200, 90),
-                                     Color(170, 170, 170), Color(170, 220, 50),  Color(220, 80, 80),   Color(110, 120, 255),
-                                     Color(60, 150, 120),  Color(255, 120, 60),  Color(120, 220, 255),
-                                     Color(230, 90, 230),  Color(210, 170, 110)};
+const Color SOURCE_COLOR[SOURCES] = {
+    Color(240, 180, 60),  Color(90, 200, 120),  Color(230, 120, 70),  Color(153, 54, 120),  Color(110, 38, 255),   // Env 1–5
+    Color(23, 88, 153),   Color(90, 160, 240),  Color(150, 120, 240), Color(70, 200, 210),  Color(153, 88, 23),   // Env 6, LFO 1–4
+    Color(23, 131, 153), Color(153, 131, 23),  Color(107, 84, 153), Color(119, 153, 84),                        // LFO 5–8
+    Color(240, 110, 160), Color(200, 200, 90),  Color(170, 170, 170), Color(170, 220, 50),  Color(220, 80, 80),    // velocity…
+    Color(110, 120, 255), Color(60, 150, 120),  Color(153, 96, 84),   Color(120, 220, 255), Color(230, 90, 230),
+    Color(210, 170, 110)};
 // which sections each page shows, by their title (the table's sections)
 const std::vector<std::vector<std::string>> PAGE_SECTIONS = {
     {"Osc 1", "Osc 2", "Osc 3", "Noise", "Sample", "Unison"},
     {"Filter 1", "Filter 2", "Voice"},
-    {"Env 1", "Env 2", "Env 3", "LFO 1", "LFO 2", "LFO 3", "Macro 1", "Macro 2", "Macro 3", "Macro 4"},
+    {"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6", "Macro 1", "Macro 2", "Macro 3", "Macro 4"},
+    {"LFO 1", "LFO 2", "LFO 3", "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8"},
     {"Distortion", "Compressor", "EQ", "Chorus", "Phaser", "Flanger", "Delay", "Reverb", "Filter FX"}};
 
 bool isChoice(int p) { return info(p).kind == ParamInfo::Choice || info(p).kind == ParamInfo::Toggle; }
@@ -100,7 +103,7 @@ SynthPage::SynthPage() {
 }
 
 const std::vector<const char*>& SynthPage::pageTitles() {
-    static const std::vector<const char*> titles = {"Oscillators", "Filters", "Modulators", "Effects"};
+    static const std::vector<const char*> titles = {"Oscillators", "Filters", "Envelopes", "LFOs", "Effects"};
     return titles;
 }
 

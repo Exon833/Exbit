@@ -16,8 +16,8 @@
 //   FILTERS (2): a model (digital SVF, analog, ladder, diode, comb, formant, phaser: synth/filter_unit.h), low- /
 //     high- / band-pass or notch, 12 or 24 dB, cutoff, resonance, drive, key tracking, Env 2's amount, morph, mix;
 //     filter 2 switched on, in parallel or in series after filter 1.
-//   ENVELOPES (3; Env 1 the level): delay, attack (its curve), hold, decay, sustain, release (their curve).
-//   LFOS (3): nine shapes (smooth random, Lorenz chaos, and one drawn as points and curves), free in Hz or synced to
+//   ENVELOPES (6; Env 1 the level): delay, attack (its curve), hold, decay, sustain, release (their curve).
+//   LFOS (8): nine shapes (smooth random, Lorenz chaos, and one drawn as points and curves), free in Hz or synced to
 //     the song's beats, retriggered or free-running, phase, fade-in, and a mode: repeat, one shot, sustain (held at
 //     the loop point while the key is), loop point, loop hold. MACROS (4): knobs that are only sources.
 //   VOICE: glide (its curve; per octave; legato only), mono or poly, a polyphony limit (a new note takes over the
@@ -91,9 +91,11 @@ enum Param : int {
     E1_A, E1_D, E1_S, E1_R, E1_DELAY, E1_HOLD, E1_ATTACK_CURVE, E1_CURVE,
     E2_A, E2_D, E2_S, E2_R, E2_DELAY, E2_HOLD, E2_ATTACK_CURVE, E2_CURVE,
     E3_A, E3_D, E3_S, E3_R, E3_DELAY, E3_HOLD, E3_ATTACK_CURVE, E3_CURVE,
+    E4_FIRST, E6_LAST = E4_FIRST + 3 * 8 - 1,  // Env 4–6's controls, as Env 1's (ENV names them)
     LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_MODE, LFO_LOOP_POINT,
     LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_MODE, LFO2_LOOP_POINT,
     LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_MODE, LFO3_LOOP_POINT,
+    LFO4_FIRST, LFO8_LAST = LFO4_FIRST + 5 * 8 - 1,  // LFO 4–8's controls, as LFO 1's (LFO_PARAMS names them)
     MACRO1, MACRO2, MACRO3, MACRO4,
     GLIDE, MONO, DRIFT, OUTPUT, VELOCITY_TRACK, POLYPHONY, STEAL, GLIDE_CURVE, GLIDE_SCALE, GLIDE_LEGATO, QUALITY, MPE, MPE_BEND,
     FX_FIRST,  // the effects' controls (synth/synth_effects.h's FxParam, in its order)
@@ -105,15 +107,17 @@ enum Wave : int { SINE, TRIANGLE, SAW, PULSE, TABLE_WAVES };
 int customWave();
 enum FilterType : int { LOWPASS, HIGHPASS, BANDPASS, NOTCH };
 enum Destination : int { TO_FILTER1, TO_FILTER2, TO_BOTH, TO_DIRECT };  // where an oscillator (or the noise) goes
+// (their order: the window's strip of sources; files name them by key, so the order is free to change)
 enum Source : int {
-    ENV1, ENV2, LFO, ENV3, LFO2, LFO3, VELOCITY, KEY, RANDOM, MACRO1_SOURCE, MACRO2_SOURCE, MACRO3_SOURCE,
+    ENV1, ENV2, ENV3, ENV4, ENV5, ENV6, LFO, LFO2, LFO3, LFO4, LFO5, LFO6, LFO7, LFO8,
+    VELOCITY, KEY, RANDOM, MACRO1_SOURCE, MACRO2_SOURCE, MACRO3_SOURCE,
     MACRO4_SOURCE, MODWHEEL, BEND, PRESSURE,  // (these three: played live, synth/live_synth.h; 0 when rendered)
     TIMBRE,  // (CC 74, each note's own with MPE; 0.5 at rest and when rendered)
     SOURCES
 };
 enum Steal : int { STEAL_OLDEST, STEAL_LOWEST, STEAL_HIGHEST };  // which held voice a new note takes over
 extern const int POLYPHONY_VOICES[];  // POLYPHONY's choices as counts (0: unlimited)
-constexpr int OSCILLATORS = 3, FILTERS = 2, ENVELOPES = 3, LFOS = 3, MACROS = 4;
+constexpr int OSCILLATORS = 3, FILTERS = 2, ENVELOPES = 6, LFOS = 8, MACROS = 4;
 constexpr int MAX_UNISON = 16;
 constexpr int CONTROL = 16;            // frames between modulation updates
 constexpr double MAX_TAIL_S = 30.0;    // a release never rings longer
@@ -131,17 +135,24 @@ struct FilterParams { int on, type, cutoff, reso, drive, keytrack, env, model, s
 constexpr FilterParams FILTER[FILTERS] = {
     {-1, F_TYPE, CUTOFF, RESO, DRIVE, KEYTRACK, F_ENV, F_MODEL, F_SLOPE, F_MORPH, F_MIX},  // (filter 1 is always on)
     {F2_ON, F2_TYPE, F2_CUTOFF, F2_RESO, F2_DRIVE, F2_KEYTRACK, F2_ENV, F2_MODEL, F2_SLOPE, F2_MORPH, F2_MIX}};
+// (an envelope's or LFO's eight controls follow one another in the enum, in the order of its struct)
 struct EnvParams { int attack, decay, sustain, release, delay, hold, attackCurve, curve; };
-constexpr EnvParams ENV[ENVELOPES] = {{E1_A, E1_D, E1_S, E1_R, E1_DELAY, E1_HOLD, E1_ATTACK_CURVE, E1_CURVE},
-                                      {E2_A, E2_D, E2_S, E2_R, E2_DELAY, E2_HOLD, E2_ATTACK_CURVE, E2_CURVE},
-                                      {E3_A, E3_D, E3_S, E3_R, E3_DELAY, E3_HOLD, E3_ATTACK_CURVE, E3_CURVE}};
+constexpr EnvParams envParams(int e) {
+    const int a = e < 3 ? E1_A + 8 * e : E4_FIRST + 8 * (e - 3);
+    return {a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7};
+}
+constexpr EnvParams ENV[ENVELOPES] = {envParams(0), envParams(1), envParams(2), envParams(3), envParams(4), envParams(5)};
 struct LfoParams { int shape, rate, sync, retrigger, phase, fade, mode, loopPoint; };
-constexpr LfoParams LFO_PARAMS[LFOS] = {
-    {LFO_SHAPE, LFO_RATE, LFO_SYNC, LFO_RETRIG, LFO_PHASE, LFO_FADE, LFO_MODE, LFO_LOOP_POINT},
-    {LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_MODE, LFO2_LOOP_POINT},
-    {LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_MODE, LFO3_LOOP_POINT}};
-constexpr int ENV_SOURCE[ENVELOPES] = {ENV1, ENV2, ENV3};  // each envelope's and LFO's place among the sources
-constexpr int LFO_SOURCE[LFOS] = {LFO, LFO2, LFO3};
+constexpr LfoParams lfoParams(int l) {
+    const int a = l < 3 ? LFO_SHAPE + 8 * l : LFO4_FIRST + 8 * (l - 3);
+    return {a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7};
+}
+constexpr LfoParams LFO_PARAMS[LFOS] = {lfoParams(0), lfoParams(1), lfoParams(2), lfoParams(3),
+                                        lfoParams(4), lfoParams(5), lfoParams(6), lfoParams(7)};
+static_assert(ENV[2].curve == E3_CURVE && LFO_PARAMS[2].loopPoint == LFO3_LOOP_POINT && ENV[5].curve == E6_LAST &&
+              LFO_PARAMS[7].loopPoint == LFO8_LAST, "each envelope's and LFO's controls, in the enum's order");
+constexpr int ENV_SOURCE[ENVELOPES] = {ENV1, ENV2, ENV3, ENV4, ENV5, ENV6};  // each one's place among the sources
+constexpr int LFO_SOURCE[LFOS] = {LFO, LFO2, LFO3, LFO4, LFO5, LFO6, LFO7, LFO8};
 
 const ParamInfo& info(int p);
 int paramOf(const std::string& key);  // -1: none

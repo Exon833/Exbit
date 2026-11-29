@@ -4,9 +4,9 @@
 // it doesn't block anything; one per track. It uses sampler_dialog's Host (the main window sets it).
 //
 // THE PAGE (SynthPage): every control as a knob (a choice as a box: click it for its list; an on/off: click it),
-// in sections (from the patch's table: a section is the controls sharing its name), on four pages (the window's
+// in sections (from the patch's table: a section is the controls sharing its name), on five pages (the window's
 // buttons, or [ and ] on the page): OSCILLATORS (Osc 1–3, Noise, Unison), FILTERS (Filter 1, Filter 2, Voice),
-// MODULATORS (Env 1–3, LFO 1–3, Macro 1–4) and EFFECTS (Distortion … Reverb). Drag a knob up or down (Shift:
+// ENVELOPES (Env 1–6, Macro 1–4), LFOS (LFO 1–8) and EFFECTS (Distortion … Reverb). Drag a knob up or down (Shift:
 // finer), the wheel steps it, double-click puts it back to its default. MODULATION BY DRAGGING: the strip of
 // sources along every page's top (Env 1 … Macro 4, each a chip with its ⊕) — a chip dragged onto a knob that
 // can be modulated routes that source to it (at MOD_START depth); a ring around the knob, one per routing in its
@@ -78,7 +78,7 @@ public:
 
     int current = 0;  // the control with the keyboard (an index into order())
     const std::vector<int>& order() const;  // the page's controls, as it shows them
-    static const std::vector<const char*>& pageTitles();  // "Oscillators", "Filters", "Modulators", "Effects"
+    static const std::vector<const char*>& pageTitles();  // "Oscillators", "Filters", "Envelopes", "LFOs", "Effects"
     int page() const { return page_; }
     void showPage(int page);  // (the keyboard's control: the page's first)
     int pageOf(int param) const;  // the page a control is on

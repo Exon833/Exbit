@@ -127,7 +127,8 @@ std::vector<ParamInfo> makeTable() {
         t.push_back({key("mix"), "Mix", sec, K::Number, 0, 1, 1, "%", {}, true});
     }
     t.push_back({"filter_routing", "Routing", "Filter 2", K::Choice, 0, 1, 0, "", {"Parallel", "Serial"}, false});
-    const double envDefaults[ENVELOPES][4] = {{0.005, 0.3, 1, 0.15}, {0.005, 0.4, 0, 0.2}, {0.005, 0.4, 0, 0.2}};
+    const double envDefaults[ENVELOPES][4] = {{0.005, 0.3, 1, 0.15}, {0.005, 0.4, 0, 0.2}, {0.005, 0.4, 0, 0.2},
+                                              {0.005, 0.4, 0, 0.2},  {0.005, 0.4, 0, 0.2}, {0.005, 0.4, 0, 0.2}};
     for (int e = 0; e < ENVELOPES; e++) {
         std::string k = "env" + std::to_string(e + 1) + "_";
         const char* sec = kept("Env " + std::to_string(e + 1));
@@ -142,7 +143,7 @@ std::vector<ParamInfo> makeTable() {
         t.push_back({key("attack_curve"), "Att. curve", sec, K::Number, -1, 1, 0, "%", {}, false});
         t.push_back({key("curve"), "Curve", sec, K::Number, 1, 10, 5, "", {}, false});
     }
-    const double lfoRates[LFOS] = {2, 0.5, 6};
+    const double lfoRates[LFOS] = {2, 0.5, 6, 1, 3, 0.25, 4, 8};
     for (int l = 0; l < LFOS; l++) {
         std::string k = l == 0 ? "lfo_" : "lfo" + std::to_string(l + 1) + "_";
         const char* sec = kept("LFO " + std::to_string(l + 1));
@@ -197,13 +198,14 @@ int paramOf(const std::string& key) {
 }
 
 namespace {
-const char* const SOURCE_NAMES[SOURCES] = {"Env 1",   "Env 2",   "LFO 1",     "Env 3",      "LFO 2",
-                                           "LFO 3",   "Velocity", "Key",      "Random",     "Macro 1",
-                                           "Macro 2", "Macro 3", "Macro 4",   "Mod wheel",  "Pitch bend",
-                                           "Aftertouch", "Timbre"};
-const char* const SOURCE_KEYS[SOURCES] = {"env1",   "env2",   "lfo",    "env3",     "lfo2", "lfo3",
-                                          "velocity", "key",  "random", "macro1",   "macro2", "macro3",
-                                          "macro4", "modwheel", "bend",   "pressure", "timbre"};
+const char* const SOURCE_NAMES[SOURCES] = {"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6", "LFO 1", "LFO 2",
+                                           "LFO 3", "LFO 4", "LFO 5", "LFO 6", "LFO 7", "LFO 8", "Velocity", "Key",
+                                           "Random", "Macro 1", "Macro 2", "Macro 3", "Macro 4", "Mod wheel",
+                                           "Pitch bend", "Aftertouch", "Timbre"};
+const char* const SOURCE_KEYS[SOURCES] = {"env1", "env2", "env3", "env4", "env5", "env6", "lfo", "lfo2", "lfo3",
+                                          "lfo4", "lfo5", "lfo6", "lfo7", "lfo8", "velocity", "key", "random",
+                                          "macro1", "macro2", "macro3", "macro4", "modwheel", "bend", "pressure",
+                                          "timbre"};
 }  // namespace
 const char* sourceName(int s) { return SOURCE_NAMES[std::clamp(s, 0, SOURCES - 1)]; }
 const char* sourceKey(int s) { return SOURCE_KEYS[std::clamp(s, 0, SOURCES - 1)]; }
@@ -323,7 +325,7 @@ std::shared_ptr<const SampleSource> sampleSourceOf(const std::shared_ptr<Clip>& 
     return silent;
 }
 
-bool isBipolarSource(int source) { return source == LFO || source == LFO2 || source == LFO3 || source == BEND; }
+bool isBipolarSource(int source) { return (source >= LFO && source <= LFO8) || source == BEND; }
 
 double routedValue(const Mod& mod, double v) {
     if (mod.flipped) v = isBipolarSource(mod.source) ? 0.5 + 0.5 * v : 2 * v - 1;
