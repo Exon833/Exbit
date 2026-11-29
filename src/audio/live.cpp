@@ -160,17 +160,19 @@ bool LiveNotes::push(const Item& item) {
     return true;
 }
 
-bool LiveNotes::pitchBend(int value, double semitones) {
+bool LiveNotes::pitchBend(int value, double semitones, int channel) {
     Item it;
+    it.channel = channel & 15;
     it.kind = Item::BendItem;
     it.value = std::max(-8192, std::min(8191, value));
     it.semitones = std::isfinite(semitones) ? std::max(-48.0, std::min(48.0, semitones)) : 0.0;
     return push(it);
 }
 
-bool LiveNotes::control(int number, int value) {
+bool LiveNotes::control(int number, int value, int channel) {
     if (number < 0 || number > 127) return false;
     Item it;
+    it.channel = channel & 15;
     it.kind = Item::ControlItem;
     it.pitch = number;
     it.value = std::max(0, std::min(127, value));
@@ -178,14 +180,16 @@ bool LiveNotes::control(int number, int value) {
 }
 
 // channel aftertouch into the hand-over ring
-bool LiveNotes::pressure(int value) {
+bool LiveNotes::pressure(int value, int channel) {
     Item it;
+    it.channel = channel & 15;
     it.kind = Item::PressureItem;
     it.value = std::max(0, std::min(127, value));
     return push(it);
 }
 
-bool LiveNotes::noteOn(int pitch, int velocity, int sr, bool builtin, double lengthS, const NoteRender* render) {
+bool LiveNotes::noteOn(int pitch, int velocity, int sr, bool builtin, double lengthS, const NoteRender* render,
+                       int channel) {
     collect();
     uint64_t head = inHead_.load(std::memory_order_relaxed);
     if (head - inTail_.load(std::memory_order_acquire) >= inbox_.size()) return false;
@@ -211,7 +215,7 @@ bool LiveNotes::noteOn(int pitch, int velocity, int sr, bool builtin, double len
     Item& it = inbox_[head % inbox_.size()];
     it.kind = Item::NoteItem;
     it.on = true;
-    it.pitch = pitch, it.velocity = velocity;
+    it.pitch = pitch, it.velocity = velocity, it.channel = channel & 15;
     it.audio = nullptr;
     it.channels = r.render ? std::max(1, r.channels) : 1;
     it.loopStart = -1;
@@ -235,7 +239,7 @@ bool LiveNotes::noteOn(int pitch, int velocity, int sr, bool builtin, double len
     return true;
 }
 
-bool LiveNotes::noteOff(int pitch) {
+bool LiveNotes::noteOff(int pitch, int channel) {
     collect();
     if (pitch >= 0 && pitch < 128 && timedKeys_[pitch] > 0) {  // (a key into the chain: let go there)
         Item it;
@@ -257,7 +261,7 @@ bool LiveNotes::noteOff(int pitch) {
     Item& it = inbox_[head % inbox_.size()];
     it.kind = Item::NoteItem;
     it.on = false;
-    it.pitch = pitch, it.velocity = 0;
+    it.pitch = pitch, it.velocity = 0, it.channel = channel & 15;
     it.audio = nullptr;
     it.length = -1;
     inHead_.store(head + 1, std::memory_order_release);
@@ -352,7 +356,7 @@ void LiveNotes::take(int frames, int sr, plugin_audio::Messages& out, const Cloc
             m.type = item.kind == Item::BendItem      ? plugin_audio::MidiMsg::PitchBend
                      : item.kind == Item::PressureItem ? plugin_audio::MidiMsg::Pressure
                                                        : plugin_audio::MidiMsg::Control;
-            m.frame = 0, m.pitch = p, m.velocity = 0, m.value = item.value;
+            m.frame = 0, m.pitch = p, m.velocity = 0, m.value = item.value, m.channel = item.channel;
             out.push_back(m);
             if (item.kind == Item::BendItem) {
                 bendTarget_ = item.semitones;
@@ -380,7 +384,7 @@ void LiveNotes::take(int frames, int sr, plugin_audio::Messages& out, const Cloc
             } else {
                 plugin_audio::MidiMsg m;
                 m.type = plugin_audio::MidiMsg::NoteOn;
-                m.frame = 0, m.pitch = item.pitch, m.velocity = std::max(1, item.velocity);
+                m.frame = 0, m.pitch = item.pitch, m.velocity = std::max(1, item.velocity), m.channel = item.channel;
                 out.push_back(m);
                 if (item.length < 0) held_[p]++, heldTotal_++;
             }
@@ -388,6 +392,7 @@ void LiveNotes::take(int frames, int sr, plugin_audio::Messages& out, const Cloc
             handBack(true, item.pitch, item.velocity, 0);
         } else {
             out.push_back(release(item.pitch, 0));
+            out.back().channel = item.channel;
             if (held_[p] > 0) held_[p]--, heldTotal_--;
             handBack(false, item.pitch, 0, 0);
         }

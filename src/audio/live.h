@@ -153,16 +153,18 @@ public:
     // Start a note; it stops at noteOff, or after lengthS (>= 0) if given. builtin: the track plays
     // the built-in synth or sampler (else its VST instrument), rendered by `render` (null: the one
     // setRenderer() gave; Engine::liveNotes sets the track's). False if the hand-over ring is full.
-    bool noteOn(int pitch, int velocity, int sr, bool builtin, double lengthS = -1, const NoteRender* render = nullptr);
-    bool noteOff(int pitch);  // (a one-shot sampler note goes on to its end: no note-off for it)
+    // `channel` (0…15): the MIDI channel it came on (the synth played in real time with MPE: whose expression)
+    bool noteOn(int pitch, int velocity, int sr, bool builtin, double lengthS = -1, const NoteRender* render = nullptr,
+                int channel = 0);
+    bool noteOff(int pitch, int channel = 0);  // (a one-shot sampler note goes on to its end: no note-off for it)
     // the bend wheel: value -8192..8191 (to a VST instrument), bending the built-in voices by `semitones`
     // (bendSemitones(value, the track's range)). False if the hand-over ring is full.
-    bool pitchBend(int value, double semitones);
+    bool pitchBend(int value, double semitones, int channel = 0);
     // a control change (number 0..127, value 0..127) for a VST instrument or the synth played in real time (its
     // mod wheel; the instruments rendered ahead have none)
-    bool control(int number, int value);
+    bool control(int number, int value, int channel = 0);
     // channel aftertouch (0..127), for the synth played in real time (as MIDI: MidiMsg::Pressure)
-    bool pressure(int value);
+    bool pressure(int value, int channel = 0);
     void setRenderer(NoteRender render) { renderer_ = std::move(render); }
     void collect();  // free the audio of notes that have finished
     // --- MIDI effects that change timing (live_fx; see the top) ---
@@ -202,6 +204,7 @@ private:
         int64_t loopStart = -1;
         int64_t length = -1;  // frames; -1 = until noteOff
         int choke = 0;        // NoteRender::choke
+        int channel = 0;      // the MIDI channel it came on (0…15)
         int fade = 0;         // NoteRender::releaseS in frames (0: the usual)
     };
     plugin_audio::MidiMsg release(int pitch, int64_t atFrame);

@@ -37,8 +37,8 @@
 // ::pointer and ::arc (the value: color, stroke-width), ::choice (a choice's box, color), ::current (the
 // control with the keyboard: color), ::handle (a source's ⊕: background-color, color), ::target (a knob that
 // can take the dragged source: color), ::chip (a source's chip in the strip: background-color, color), ::env1,
-// ::env2, ::lfo, ::env3, ::lfo2, ::lfo3, ::velocity, ::key, ::random, ::macro1 … ::macro4 (each source's ring:
-// color, stroke-width).
+// ::env2, ::lfo, ::env3, ::lfo2, ::lfo3, ::velocity, ::key, ::random, ::macro1 … ::macro4, ::modwheel, ::bend,
+// ::pressure, ::timbre (each source's ring: color, stroke-width).
 #pragma once
 #include <functional>
 #include <map>

@@ -74,8 +74,9 @@ constexpr size_t LOG_NOTES = 20000;  // note messages kept for Capture at most (
 // A note played live into `track` (the MIDI editor's keys, a MIDI keyboard): through the track's MIDI
 // effects that work live (midi_effects.live), then its instrument (VST, built-in synth or sampler).
 // lengthS >= 0: it stops by itself after that long. Returns the pitches it sounds (let go with
-// engine.liveNotes(track)->noteOff(pitch) each).
-std::vector<int> playLive(audio::Engine& engine, const TrackPtr& track, int pitch, int velocity, double lengthS = -1);
+// engine.liveNotes(track)->noteOff(pitch) each). channel: the MIDI channel it came on (the synth's MPE).
+std::vector<int> playLive(audio::Engine& engine, const TrackPtr& track, int pitch, int velocity, double lengthS = -1,
+                          int channel = 0);
 // [(pitch, velocity)] a note played live into the track becomes (its MIDI effects that work live)
 std::vector<std::pair<int, int>> throughEffects(const Track& track, int pitch, int velocity);
 
@@ -147,7 +148,8 @@ private:
     void play(const midi_in::Event& e);    // as played (the pedal already taken into account)
     void noteDown(const midi_in::Event& e);
     void letGo(int key);                         // (key: heldKey)
-    static int heldKey(const midi_in::Event& e) { return (e.port + 1) * 128 + e.data1; }
+    // a key held: its port, channel (the same key on two channels is two notes: MPE) and note
+    static int heldKey(const midi_in::Event& e) { return ((e.port + 1) * 16 + (e.channel & 15)) * 128 + e.data1; }
     void releasePort(int slot);                  // its notes let go (closed, unplugged)
     midi_in::Sustain& sustainOf(int slot);
     void sendExternal(const TrackPtr& track, uint8_t status, int d1, int d2);  // to its External synth now

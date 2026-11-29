@@ -1057,6 +1057,7 @@ SynthPage::macro4 { color: color-mix(in srgb, #3c9678 80%, var(--window-text)); 
 SynthPage::modwheel { color: color-mix(in srgb, #ff783c 80%, var(--window-text)); stroke-width: 2.5px; }
 SynthPage::bend { color: color-mix(in srgb, #78dcff 80%, var(--window-text)); stroke-width: 2.5px; }
 SynthPage::pressure { color: color-mix(in srgb, #e65ae6 80%, var(--window-text)); stroke-width: 2.5px; }
+SynthPage::timbre { color: color-mix(in srgb, #d2aa6e 72%, var(--window-text)); stroke-width: 2.5px; }
 /* the Drawn synth's canvas (ui/wave_canvas.h): its background, the wave (color); ::grid the centre line and
    quarters, ::cursor the keyboard's point */
 WaveCanvas { background-color: var(--base); color: var(--accent); }

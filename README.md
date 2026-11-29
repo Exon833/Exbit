@@ -46,8 +46,8 @@ extends; that program is in the repository's history.
   slide, pan and fine pitch; linked clips (edit one, every linked copy changes); the built-in synth (three
   wavetable oscillators with warps and spectral morphs, a sample oscillator and noise, unison, two filters, three
   envelopes, three LFOs (drawn shapes too), four macros, effects; it plays in real time, so a knob turned is heard
-  at once, and its knobs, the mod wheel, pitch bend and aftertouch can be automated; drag a source onto a knob to
-  modulate it; Scala tunings: a .scl scale and .kbm keyboard map from the Voice section's ▾; 48 presets by
+  at once, and its knobs, the mod wheel, pitch bend, aftertouch and timbre can be automated; MPE (Voice: MPE on):
+  each note's own bend, pressure and timbre from an MPE controller; drag a source onto a knob to modulate it; Scala tunings: a .scl scale and .kbm keyboard map from the Voice section's ▾; 48 presets by
   category), the Drawn synth (nothing to set: draw one cycle of its wave on a canvas,
   and every key plays it), the sampler (Classic, One-shot or Slice; a filter with its envelope, an
   LFO, glide, warp, reverse, normalise) and Pad Kit (a sample per pad, choke groups; any pad on its own track, or Pads to tracks; slice a
@@ -66,7 +66,7 @@ extends; that program is in the repository's history.
   utility, tuner), Linux VST3 and VST2 plugins,
   Windows VST3 and VST2 plugins through Wine (Exbit's own bridge, no yabridge needed), each
   placed and wired by hand in a patch space with sidechains and a Mix (dry/wet) control;
-  instrument patch panels; automation of any parameter, volume and pan (the built-in synth's knobs under "Track": its mod wheel, pitch bend and aftertouch too); plugin delay compensation.
+  instrument patch panels; automation of any parameter, volume and pan (the built-in synth's knobs under "Track": its mod wheel, pitch bend, aftertouch and timbre too); plugin delay compensation.
 - **Audio**: ALSA, PulseAudio (PipeWire through either) and JACK; tracks worked out on every
   processor core at once, with each track's CPU use shown; several armed tracks recorded at once (each from its own input), input monitoring
   (In / Auto / Off, a low-latency mode), punch in and out, MIDI round the loop (Merge or Takes); recording with count-in and a

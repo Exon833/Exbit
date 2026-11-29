@@ -171,6 +171,8 @@ std::vector<ParamInfo> makeTable() {
     t.push_back({"glide_per_octave", "Per octave", "Voice", K::Toggle, 0, 1, 0, "", {}, false});
     t.push_back({"glide_legato", "Legato glide", "Voice", K::Toggle, 0, 1, 0, "", {}, false});
     t.push_back({"quality", "Quality", "Voice", K::Choice, 0, 1, 0, "", {"Normal", "2x oversampled"}, false});
+    t.push_back({"mpe", "MPE", "Voice", K::Toggle, 0, 1, 0, "", {}, false});
+    t.push_back({"mpe_bend", "MPE bend", "Voice", K::Int, 1, 96, 48, "st", {}, false});
     for (int i = 0; i < fx::FX_PARAMS; i++) t.push_back(fx::fxInfo(i));
     if ((int)t.size() != PARAMS)  // (fail-safe: the enum and the table out of step would mislabel every control)
         util::debugf("synth: the parameter table has %zu controls, the enum %d: fix synth_patch.h\n", t.size(), PARAMS);
@@ -198,10 +200,10 @@ namespace {
 const char* const SOURCE_NAMES[SOURCES] = {"Env 1",   "Env 2",   "LFO 1",     "Env 3",      "LFO 2",
                                            "LFO 3",   "Velocity", "Key",      "Random",     "Macro 1",
                                            "Macro 2", "Macro 3", "Macro 4",   "Mod wheel",  "Pitch bend",
-                                           "Aftertouch"};
+                                           "Aftertouch", "Timbre"};
 const char* const SOURCE_KEYS[SOURCES] = {"env1",   "env2",   "lfo",    "env3",     "lfo2", "lfo3",
                                           "velocity", "key",  "random", "macro1",   "macro2", "macro3",
-                                          "macro4", "modwheel", "bend",   "pressure"};
+                                          "macro4", "modwheel", "bend",   "pressure", "timbre"};
 }  // namespace
 const char* sourceName(int s) { return SOURCE_NAMES[std::clamp(s, 0, SOURCES - 1)]; }
 const char* sourceKey(int s) { return SOURCE_KEYS[std::clamp(s, 0, SOURCES - 1)]; }

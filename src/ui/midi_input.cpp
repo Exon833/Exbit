@@ -16,11 +16,16 @@
 
 namespace midi_input {
 
+namespace {
+// the channel a track is told (the synth played in real time: as it came, for MPE; others: 0, as always)
+int channelFor(const Track& track, const midi_in::Event& e) { return live_synth::playsLive(track) ? e.channel & 15 : 0; }
+}  // namespace
+
 std::vector<std::pair<int, int>> throughEffects(const Track& track, int pitch, int velocity) {
     return midi_effects::live(track, pitch, velocity);
 }
 
-std::vector<int> playLive(audio::Engine& engine, const TrackPtr& track, int pitch, int velocity, double lengthS) {
+std::vector<int> playLive(audio::Engine& engine, const TrackPtr& track, int pitch, int velocity, double lengthS, int channel) {
     std::vector<int> pitches;
     if (!track) return pitches;
     auto live = engine.liveNotes(track.get());
@@ -33,7 +38,7 @@ std::vector<int> playLive(audio::Engine& engine, const TrackPtr& track, int pitc
         return pitches;
     }
     for (auto& pv : throughEffects(*track, pitch, velocity)) {
-        live->noteOn(pv.first, pv.second, engine.sr, builtin, lengthS, how);
+        live->noteOn(pv.first, pv.second, engine.sr, builtin, lengthS, how, channel);
         pitches.push_back(pv.first);
     }
     return pitches;
@@ -177,7 +182,8 @@ void MidiInput::play(const midi_in::Event& e) {
                 sendExternal(track, 0x90, e.data1, e.data2);
                 held.push_back({track, {e.data1}});
             } else {
-                held.push_back({track, playLive(engine, track, e.data1, e.data2)});  // (through its MIDI effects)
+                // (through its MIDI effects; the synth played in real time is told the channel: MPE)
+                held.push_back({track, playLive(engine, track, e.data1, e.data2, -1, channelFor(*track, e))});
             }
         }
     } else if (e.isNote()) {
@@ -208,16 +214,19 @@ void MidiInput::controllers(const midi_in::Event& e) {
         unbend(tracks);  // (those bent before that it no longer plays go straight)
         for (const TrackPtr& t : tracks) {
             int range = std::max(1, std::min(24, t->bendRange));
-            engine.liveNotes(t.get())->pitchBend(e.bend, live::bendSemitones(e.bend, range));
+            engine.liveNotes(t.get())->pitchBend(e.bend, live::bendSemitones(e.bend, range), channelFor(*t, e));
         }
         if (e.bend) bent_ = tracks;
         else bent_.clear();
     } else if (e.type == midi_in::Event::Pressure) {  // (channel aftertouch: the synth played in real time only)
         for (const TrackPtr& t : tracks)
-            if (live_synth::playsLive(*t)) engine.liveNotes(t.get())->pressure(e.data2);
+            if (live_synth::playsLive(*t)) engine.liveNotes(t.get())->pressure(e.data2, e.channel);
     } else if (e.data1 == midi_cc::MOD_WHEEL) {  // (its plugins, or its synth, use it themselves)
         for (const TrackPtr& t : tracks)
-            if (t->playsPlugins() || live_synth::playsLive(*t)) engine.liveNotes(t.get())->control(e.data1, e.data2);
+            if (t->playsPlugins() || live_synth::playsLive(*t)) engine.liveNotes(t.get())->control(e.data1, e.data2, channelFor(*t, e));
+    } else if (e.data1 == 74 || e.data1 == 6 || e.data1 == 100 || e.data1 == 101) {  // (timbre; MPE's RPNs: the synth's)
+        for (const TrackPtr& t : tracks)
+            if (live_synth::playsLive(*t)) engine.liveNotes(t.get())->control(e.data1, e.data2, e.channel);
     }
 }
 
@@ -253,7 +262,7 @@ void MidiInput::letGo(int key) {
             continue;
         }
         auto live = engine.liveNotes(track.get());
-        for (int p : pitches) live->noteOff(p);
+        for (int p : pitches) live->noteOff(p, live_synth::playsLive(*track) ? key / 128 % 16 : 0);
     }
 }
 
@@ -267,7 +276,7 @@ void MidiInput::releasePort(int slot) {
     }
     std::vector<int> keys;  // (anything left from that port: let go without a message)
     for (auto& kv : held_)
-        if (kv.first / 128 - 1 == slot) keys.push_back(kv.first);
+        if (kv.first / 2048 - 1 == slot) keys.push_back(kv.first);
     for (int k : keys) letGo(k);
 }
 

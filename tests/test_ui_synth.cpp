@@ -521,8 +521,9 @@ static void testTuning() {
     CHECK(now && now->tuning && now->tuning->name == "meantone (a415)" && now->tuning->referenceHz == 415.0);
     CHECK(now && now->tuning && now->tuning->cents.size() == 12 && now->tuning->cents[0] > 76);  // (the scale kept)
     CHECK(d->presetName->text().find("tuned to meantone (a415)") != std::string::npos);
-    d->showPage(1);  // (Filters: the Voice section)
+    d->showPage(1);  // (Filters: the Voice section, with MPE and its bend; Timbre among the sources)
     savePicture(*d, "tuned");
+    CHECK(!d->page->cellOf(MPE).empty() && !d->page->cellOf(MPE_BEND).empty() && !d->page->handleOf(TIMBRE).empty());
     // a long name: the heading keeps the window's width, shortened with …
     const int wide = d->minimumSizeHint().x;
     const std::string longMap = TMP + "/a-keyboard-map-with-a-very-long-name-for-a-historical-temperament.kbm";

@@ -21,7 +21,8 @@
 //     the song's beats, retriggered or free-running, phase, fade-in, and a mode: repeat, one shot, sustain (held at
 //     the loop point while the key is), loop point, loop hold. MACROS (4): knobs that are only sources.
 //   VOICE: glide (its curve; per octave; legato only), mono or poly, a polyphony limit (a new note takes over the
-//     oldest, lowest or highest), drift, output, velocity tracking, 2x oversampling. EFFECTS after the voices
+//     oldest, lowest or highest), drift, output, velocity tracking, 2x oversampling, MPE (each note's own pitch
+//     bend, by MPE bend, pressure and timbre from an MPE controller: synth/live_synth.h). EFFECTS after the voices
 //     (synth/synth_effects.h, Exbit's own built-in effects): distortion, compressor, EQ, chorus, phaser, flanger,
 //     delay, reverb and a filter, each with its place in the chain (Order). TUNING: a Scala scale and keyboard
 //     map (synth/tuning.h) giving each key its pitch; none: equal temperament.
@@ -94,7 +95,7 @@ enum Param : int {
     LFO2_SHAPE, LFO2_RATE, LFO2_SYNC, LFO2_RETRIG, LFO2_PHASE, LFO2_FADE, LFO2_MODE, LFO2_LOOP_POINT,
     LFO3_SHAPE, LFO3_RATE, LFO3_SYNC, LFO3_RETRIG, LFO3_PHASE, LFO3_FADE, LFO3_MODE, LFO3_LOOP_POINT,
     MACRO1, MACRO2, MACRO3, MACRO4,
-    GLIDE, MONO, DRIFT, OUTPUT, VELOCITY_TRACK, POLYPHONY, STEAL, GLIDE_CURVE, GLIDE_SCALE, GLIDE_LEGATO, QUALITY,
+    GLIDE, MONO, DRIFT, OUTPUT, VELOCITY_TRACK, POLYPHONY, STEAL, GLIDE_CURVE, GLIDE_SCALE, GLIDE_LEGATO, QUALITY, MPE, MPE_BEND,
     FX_FIRST,  // the effects' controls (synth/synth_effects.h's FxParam, in its order)
     PARAMS = FX_FIRST + fx::FX_PARAMS
 };
@@ -106,7 +107,8 @@ enum FilterType : int { LOWPASS, HIGHPASS, BANDPASS, NOTCH };
 enum Destination : int { TO_FILTER1, TO_FILTER2, TO_BOTH, TO_DIRECT };  // where an oscillator (or the noise) goes
 enum Source : int {
     ENV1, ENV2, LFO, ENV3, LFO2, LFO3, VELOCITY, KEY, RANDOM, MACRO1_SOURCE, MACRO2_SOURCE, MACRO3_SOURCE,
-    MACRO4_SOURCE, MODWHEEL, BEND, PRESSURE,  // (the last three: played live, synth/live_synth.h; 0 when rendered)
+    MACRO4_SOURCE, MODWHEEL, BEND, PRESSURE,  // (these three: played live, synth/live_synth.h; 0 when rendered)
+    TIMBRE,  // (CC 74, each note's own with MPE; 0.5 at rest and when rendered)
     SOURCES
 };
 enum Steal : int { STEAL_OLDEST, STEAL_LOWEST, STEAL_HIGHEST };  // which held voice a new note takes over

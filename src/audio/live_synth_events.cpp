@@ -17,6 +17,7 @@ void toEvents(const plugin_audio::MidiMsg* messages, size_t count, int frames, s
         NoteEvent e;
         e.frame = (int)std::min<int64_t>(std::max(0, frames - 1), std::max<int64_t>(0, m.frame));
         e.key = std::min(127, std::max(0, m.pitch));
+        e.channel = m.channel & 15;
         switch (m.type) {
             case MidiMsg::NoteOn:
                 e.kind = m.velocity > 0 ? NoteEvent::On : NoteEvent::Off;
@@ -28,8 +29,13 @@ void toEvents(const plugin_audio::MidiMsg* messages, size_t count, int frames, s
             case MidiMsg::PitchBend: e.kind = NoteEvent::Bend, e.value = m.value < 0 ? m.value / 8192.0 : m.value / 8191.0; break;
             case MidiMsg::Pressure: e.kind = NoteEvent::Pressure, e.value = std::min(127, std::max(0, m.value)) / 127.0; break;
             case MidiMsg::Control:
-                if (m.pitch != midi_cc::MOD_WHEEL) continue;
-                e.kind = NoteEvent::ModWheel, e.value = std::min(127, std::max(0, m.value)) / 127.0;
+                if (m.pitch == midi_cc::MOD_WHEEL) {
+                    e.kind = NoteEvent::ModWheel, e.value = std::min(127, std::max(0, m.value)) / 127.0;
+                } else if (m.pitch == 74 || m.pitch == 6 || m.pitch == 100 || m.pitch == 101) {  // (timbre; MPE's RPNs)
+                    e.kind = NoteEvent::Control, e.value = std::min(127, std::max(0, m.value));
+                } else {
+                    continue;
+                }
                 break;
         }
         if (out.size() == out.capacity()) break;  // (full: never grown here)

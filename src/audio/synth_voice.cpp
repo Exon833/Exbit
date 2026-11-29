@@ -190,7 +190,8 @@ double glideShape(double along, double curve) {
 }
 
 constexpr int64_t NEVER = INT64_MAX / 4;  // a gate not known yet (a note still held, played live)
-constexpr int MAX_PARTS = 64;             // a voice's notes kept at once (a long legato run: its oldest dropped)
+constexpr int MAX_PARTS = 64;
+constexpr int TIMBRE_CC = 74;             // MPE's third dimension (timbre): control change 74             // a voice's notes kept at once (a long legato run: its oldest dropped)
 
 // A VOICE, worked out a CONTROL step at a time from its own start (the same steps however its frames are asked
 // for: offline all at once, live a block at a time). What comes from the patch (derive) is worked out again
@@ -199,6 +200,8 @@ constexpr int MAX_PARTS = 64;             // a voice's notes kept at once (a lon
 struct SynthVoice {
     Voice v;                     // its notes (parts), gate (NEVER while held), cut, the pitch it glides from, seed
     int key = -1;                // (live) the key its latest note plays: the one that lets it go
+    int channel = -1;            // (live, MPE) the member channel its latest note came on (-1: none of its own)
+    double note[3] = {0, 0, 0.5};  // (live, MPE) its own bend (semitones), pressure and timbre (at rest: 0.5)
     int sr = 48000;
     double beatS = 0.5;
     int64_t length = NEVER;      // frames it lasts (known once its gate is)
@@ -513,7 +516,8 @@ struct SynthVoice {
         pitch = pitchFrom + (pt.pitch - pitchFrom) * along;
         gain = gainFrom + (pt.gain - gainFrom) * along;
         pan = panFrom + (pt.pan - panFrom) * along;
-        const double heard = live[1] != 0 ? pitch + live[1] : pitch;  // (bent: live[1], semitones)
+        const double bent = live[1] + note[0];  // (the wheel's semitones, and the note's own)
+        const double heard = bent != 0 ? pitch + bent : pitch;
 
         // --- the modulation sources (Env 1 as it is now, the other envelopes stepped a block, the LFOs) ---
         src[ENV1] = env[0].level;
@@ -527,7 +531,9 @@ struct SynthVoice {
         }
         src[VELOCITY] = pt.gain;
         src[KEY] = pt.pitch / 127;
-        src[MODWHEEL] = live[0], src[BEND] = live[2], src[PRESSURE] = live[3];
+        src[MODWHEEL] = live[0], src[BEND] = live[2];
+        src[PRESSURE] = channel >= 0 ? std::max(live[3], note[1]) : live[3];  // (MPE: its own, or the zone's)
+        src[TIMBRE] = channel >= 0 ? std::clamp(note[2] + live[4] - 0.5, 0.0, 1.0) : live[4];
         for (int l = 0; l < LFOS; l++) {
             if (!lfoUsed[l]) continue;
             const int rateParam = LFO_PARAMS[l].rate;
@@ -760,7 +766,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
     sv->reserve(sr);
     sv->start(P, voice, sr, beatS);
     sv->v.gate = voice.gate, sv->v.cut = voice.cut, sv->length = n;
-    const double live[4] = {0, 0, 0, 0};
+    const double live[5] = {0, 0, 0, 0, 0.5};
     sv->render(P, live, outL.data(), outR.data(), (int)n, false);
 }
 
@@ -1013,7 +1019,13 @@ struct LiveSynth::Impl {
     bool copiesFit = false;               // the patch's routings fit the copies (MOD_ROOM)
     std::array<PatchPtr, RETIRED> retired;
     std::atomic<int> retiredHead{0}, retiredTail{0};  // (written by the audio thread / the main thread)
-    double live[4] = {0, 0, 0, 0};        // the mod wheel, bend in semitones, bend -1…1, aftertouch
+    double live[5] = {0, 0, 0, 0, 0.5};   // the mod wheel, bend in semitones, bend -1…1, aftertouch, timbre
+    // MPE (the patch's MPE on): the zones (member channels: the Lower Zone's from index 1 up, the Upper Zone's
+    // from 14 down), the bend range RPN 0 set on a member channel (-1: the patch's MPE bend), each channel's
+    // expression (kept between notes: the next note there starts from it) and the RPN each channel chose
+    int lowerMembers = 15, upperMembers = 0, memberRange = -1;
+    double channelBend[16] = {}, channelPressure[16] = {}, channelTimbre[16] = {};
+    int rpnMsb[16] = {}, rpnLsb[16] = {};
     double bend = 0;                      // -1…1 as it came
     int held[128] = {};                   // keys held, in the order they were pressed (mono's newest last)
     int heldCount = 0;
@@ -1049,6 +1061,7 @@ struct LiveSynth::Impl {
             case LANE_MODWHEEL: live[0] = value; break;
             case LANE_BEND: bend = value * 2 - 1; break;
             case LANE_PRESSURE: live[3] = value; break;
+            case LANE_TIMBRE: live[4] = value; break;
             default: controls += list[k].what >= 0 && list[k].what < PARAMS; break;
             }
         }
@@ -1131,7 +1144,7 @@ struct LiveSynth::Impl {
         meta.fromPitch = from, meta.startS = (double)clock / (sampleRate * factor);
         meta.seed = mix64(++notes * 0x9e3779b97f4a7c15ULL ^ (uint64_t)key), meta.gate = NEVER, meta.cut = -1;
         sv.start(P, meta, &first, 1, sampleRate * factor, beatS);
-        sv.key = key;
+        sv.key = key, sv.channel = -1;
         order[active++] = index;
     }
     double beatS = 0.5;
@@ -1145,18 +1158,19 @@ struct LiveSynth::Impl {
         const bool legatoOnly = P[GLIDE_LEGATO] >= 0.5;
         const bool lastHeld = lastKey >= 0 && isHeld(lastKey);
         keyPitch[key] = pitch, keyGain[key] = gain, keyPan[key] = pan;
+        SynthVoice* playing = nullptr;  // (the voice that plays it)
         if (P[MONO] >= 0.5) {
             SynthVoice* sv = mono >= 0 ? &pool[(size_t)mono] : nullptr;
             if (sv && heldCount > 0 && sv->v.gate == NEVER && sv->v.cut < 0) {  // legato: the voice glides on
                 double g = glide > 0 || e.slide ? std::max(glide, e.slide ? note_props::GLIDE_S : 0.0) : 0.0;
                 sv->addPart(pitch, gain, pan, glideTime(P, g, lastPitch, pitch));
-                sv->key = key;
+                sv->key = key, playing = sv;
             } else {
                 if (sv && !sv->finished()) sv->cutAt(sv->produced);
                 bool glides = lastPitch >= 0 && ((glide > 0 && !legatoOnly) || e.slide);
                 double g = glides ? std::max(glide, e.slide ? note_props::GLIDE_S : 0.0) : 0.0;
                 startVoice(P, key, pitch, gain, pan, glides ? lastPitch : pitch, glideTime(P, g, lastPitch, pitch));
-                mono = order[active - 1];
+                mono = order[active - 1], playing = &pool[(size_t)mono];
             }
         } else {
             SynthVoice* takeOver = nullptr;
@@ -1168,13 +1182,22 @@ struct LiveSynth::Impl {
             if (takeOver) {
                 takeOver->addPart(pitch, gain, pan,
                                   glideTime(P, std::max(glide, note_props::GLIDE_S), takeOver->v.parts.back().pitch, pitch));
-                takeOver->key = key;
+                takeOver->key = key, playing = takeOver;
             } else {
                 makeRoom(P);
                 bool glides = glide > 0 && lastPitch >= 0 && (!legatoOnly || lastHeld);
                 startVoice(P, key, pitch, gain, pan, glides ? lastPitch : pitch,
                            glides ? glideTime(P, glide, lastPitch, pitch) : 0.0);
+                playing = &pool[(size_t)order[active - 1]];
             }
+        }
+        if (playing && isMember(P, e.channel)) {  // (MPE: its channel's expression as it was left)
+            const int ch = e.channel;
+            playing->channel = ch;
+            playing->note[0] = channelBend[ch] * memberBend(P), playing->note[1] = channelPressure[ch];
+            playing->note[2] = channelTimbre[ch];
+        } else if (playing) {
+            playing->channel = -1, playing->note[0] = 0, playing->note[1] = 0, playing->note[2] = 0.5;
         }
         if (!isHeld(key) && heldCount < 128) held[heldCount++] = key;
         lastPitch = pitch, lastKey = key;
@@ -1186,7 +1209,7 @@ struct LiveSynth::Impl {
     }
 
     // a key let go (mono: back to the newest key still held, gliding; or the voice let go with the last one)
-    void noteOff(const Patch& P, int key) {
+    void noteOff(const Patch& P, int key, int channel) {
         int at = -1;
         for (int k = 0; k < heldCount; k++)
             if (held[k] == key) at = k;
@@ -1208,7 +1231,76 @@ struct LiveSynth::Impl {
         }
         for (int k = 0; k < active; k++) {
             SynthVoice& sv = pool[(size_t)order[k]];
-            if (sv.key == key && sv.v.gate == NEVER) sv.release(P, sv.produced);
+            if (sv.key == key && sv.v.gate == NEVER && (sv.channel < 0 || sv.channel == channel)) sv.release(P, sv.produced);
+        }
+    }
+
+    // --- MPE ---
+    // is the channel a member channel of a zone (the patch's MPE on)?
+    bool isMember(const Patch& P, int ch) const {
+        if (P[MPE] < 0.5 || ch < 0 || ch > 15) return false;
+        return (ch >= 1 && ch <= lowerMembers) || (upperMembers > 0 && ch <= 14 && ch >= 15 - upperMembers);
+    }
+    // a member channel's full bend in semitones (RPN 0's, else the patch's MPE bend)
+    double memberBend(const Patch& P) const { return memberRange >= 0 ? memberRange : P[MPE_BEND]; }
+    // every channel's expression at rest, the bend range the patch's again
+    void resetExpression() {
+        std::fill(std::begin(channelBend), std::end(channelBend), 0.0);
+        std::fill(std::begin(channelPressure), std::end(channelPressure), 0.0);
+        std::fill(std::begin(channelTimbre), std::end(channelTimbre), 0.5);
+        std::fill(std::begin(rpnMsb), std::end(rpnMsb), 127);
+        std::fill(std::begin(rpnLsb), std::end(rpnLsb), 127);
+        memberRange = -1;
+    }
+    // the held notes of a member channel given its new bend, pressure or timbre (`which`: 0, 1, 2)
+    void express(int ch, int which, double value) {
+        for (int k = 0; k < active; k++) {
+            SynthVoice& sv = pool[(size_t)order[k]];
+            if (sv.channel == ch && sv.v.gate == NEVER) sv.note[which] = value;
+        }
+    }
+    // a bend, pressure, the mod wheel or a control: a member channel's to its notes (MPE), else to every note
+    void expression(const Patch& P, const NoteEvent& e, double bendRange) {
+        const double value = std::isfinite(e.value) ? e.value : 0.0;
+        const int ch = std::clamp(e.channel, 0, 15);
+        const bool member = isMember(P, ch);
+        switch (e.kind) {
+        case NoteEvent::Bend:
+            if (member) channelBend[ch] = std::clamp(value, -1.0, 1.0), express(ch, 0, channelBend[ch] * memberBend(P));
+            else bend = std::clamp(value, -1.0, 1.0), live[1] = bend * bendRange, live[2] = bend;
+            break;
+        case NoteEvent::Pressure:
+            if (member) channelPressure[ch] = std::clamp(value, 0.0, 1.0), express(ch, 1, channelPressure[ch]);
+            else live[3] = std::clamp(value, 0.0, 1.0);
+            break;
+        case NoteEvent::ModWheel: live[0] = std::clamp(value, 0.0, 1.0); break;
+        case NoteEvent::Control:
+            if (e.key == TIMBRE_CC) {
+                if (member) channelTimbre[ch] = std::clamp(value / 127, 0.0, 1.0), express(ch, 2, channelTimbre[ch]);
+                else live[4] = std::clamp(value / 127, 0.0, 1.0);
+            } else if (P[MPE] >= 0.5) {
+                registered(P, ch, e.key, (int)std::clamp(value, 0.0, 127.0));
+            }
+            break;
+        default: break;
+        }
+    }
+    // RPN 101 / 100 choose a parameter, data entry (6) sets it: 6 on a manager channel the zones (the MPE
+    // Configuration Message), 0 on a member channel their bend range
+    void registered(const Patch& P, int ch, int number, int value) {
+        if (number == 101) rpnMsb[ch] = value;
+        else if (number == 100) rpnLsb[ch] = value;
+        else if (number == 6 && rpnMsb[ch] == 0 && rpnLsb[ch] == 6 && (ch == 0 || ch == 15)) {
+            const int members = std::min(value, 15);
+            int& zone = ch == 0 ? lowerMembers : upperMembers;
+            int& other = ch == 0 ? upperMembers : lowerMembers;
+            zone = members;
+            if (members > 0) other = std::max(0, std::min(other, 14 - members));  // (the newer zone's channels win)
+            releaseAll(&P);  // (the spec: notes stop, controls back to rest, whenever the zones change)
+            resetExpression();
+            bend = 0, live[1] = live[2] = live[3] = 0, live[4] = 0.5;
+        } else if (number == 6 && rpnMsb[ch] == 0 && rpnLsb[ch] == 0 && isMember(P, ch)) {
+            memberRange = std::min(value, 96);
         }
     }
 
@@ -1251,6 +1343,7 @@ void LiveSynth::prepare(int sampleRate, int maxBlock) {
     s.chain.prepareAll(sampleRate_, s.maxBlock);
     s.fxReady = true;
     s.active = 0, s.mono = -1, s.heldCount = 0;
+    s.resetExpression();
     util::debugf("synth: live synth ready at %d Hz, blocks of %d, %d voices\n", sampleRate_, s.maxBlock, MAX_VOICES);
 }
 
@@ -1283,14 +1376,9 @@ void LiveSynth::render(const PatchPtr& patch, const NoteEvent* events, int count
         at = std::max(at, frame);
         switch (e.kind) {
         case NoteEvent::On: s.noteOn(P, e); break;
-        case NoteEvent::Off: s.noteOff(P, e.key); break;
+        case NoteEvent::Off: s.noteOff(P, e.key, e.channel); break;
         case NoteEvent::AllOff: s.releaseAll(&P); break;
-        case NoteEvent::Bend:
-            s.bend = std::clamp(std::isfinite(e.value) ? e.value : 0.0, -1.0, 1.0);
-            s.live[1] = s.bend * bendRange, s.live[2] = s.bend;
-            break;
-        case NoteEvent::ModWheel: s.live[0] = std::clamp(std::isfinite(e.value) ? e.value : 0.0, 0.0, 1.0); break;
-        case NoteEvent::Pressure: s.live[3] = std::clamp(std::isfinite(e.value) ? e.value : 0.0, 0.0, 1.0); break;
+        default: s.expression(P, e, bendRange); break;
         }
     }
     s.renderVoices(P, at, frames * factor);

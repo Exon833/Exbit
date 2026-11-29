@@ -9,7 +9,7 @@
 namespace subsynth {
 
 namespace {
-const char* const EXPRESSION_NAMES[LANES - PARAMS] = {"Mod wheel", "Pitch bend", "Aftertouch"};
+const char* const EXPRESSION_NAMES[LANES - PARAMS] = {"Mod wheel", "Pitch bend", "Aftertouch", "Timbre"};
 }  // namespace
 
 // the control's section and name, as the window's modulation list names it
@@ -36,7 +36,7 @@ int laneOf(const std::string& name) {
 // the patch's value, 0…1; the expression ones at rest (the bend centred)
 double laneValue(const Patch& patch, int what) {
     if (what >= 0 && what < PARAMS) return toNorm(what, patch[what]);
-    return what == LANE_BEND ? 0.5 : 0.0;
+    return what == LANE_BEND || what == LANE_TIMBRE ? 0.5 : 0.0;
 }
 
 // the window's readout of the value, or the bend's -1…1 and the wheels' percentage

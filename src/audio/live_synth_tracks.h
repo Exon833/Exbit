@@ -32,7 +32,8 @@ std::shared_ptr<subsynth::LiveSynth> make(int sr);
 // time, no longer in the project) let go; each replaced one handed to `keep`
 void update(Project& project, int sr, std::vector<std::weak_ptr<Track>>& given, const Keep& keep);
 // (audio thread) MIDI messages as the synth's events into `out` (cleared; reserved: no allocation), sorted by frame
-// (kept within 0…frames-1, equal frames in their order); controls other than the mod wheel left out
+// (kept within 0…frames-1, equal frames in their order), each with its channel; controls other than the mod wheel,
+// timbre (CC 74) and the RPN ones (101, 100, 6: MPE's configuration) left out
 void toEvents(const plugin_audio::MidiMsg* messages, size_t count, int frames, std::vector<subsynth::NoteEvent>& out);
 // (audio thread) the controls the track's synth lanes (synth/synth_lanes.h) set at timeline frame `start` into
 // `out` (at most `room`), returning how many: none while stopped (hasStart false); a lane without points, or being

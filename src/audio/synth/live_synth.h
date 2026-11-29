@@ -8,8 +8,13 @@
 // note before, a sliding note taking over the voice it slides from), mono (one voice, legato while keys are held,
 // the note before coming back when its key is let go), the polyphony limit (a new note takes over a sounding
 // voice, faded out over CUT_FADE). The effects run over the voices summed, and keep ringing after the last note.
-// Pitch bend (by the track's bend range), the mod wheel and aftertouch reach every voice (also as modulation
-// sources). Automation (synth_lanes.h) sets controls, the mod wheel, bend and aftertouch for a block: the patch is
+// Pitch bend (by the track's bend range), the mod wheel, aftertouch and timbre (CC 74) reach every voice (also as
+// modulation sources). MPE (the patch's MPE on; the MPE spec, MMA RP-053): a Lower Zone of member channels 2–16
+// with manager channel 1 until an MPE Configuration Message (RPN 6 on channel 1 or 16) sets the zones (stopping the
+// notes, the spec's rule); a note on a member channel has its own bend (by MPE bend, or what RPN 0 on a member
+// channel sets), pressure (the larger of its own and the zone's) and timbre (its own, moved by the zone's from 64),
+// each channel's last values starting its next note, and none moving it after its Note Off; the manager channel's,
+// and any other channel's, reach every note as without MPE. A Note Off lets go of the note on its own channel. Automation (synth_lanes.h) sets controls, the mod wheel, bend and aftertouch for a block: the patch is
 // then played from a copy of it with those values in (two copies, made at prepare(), taking turns).
 //
 // THREADS. prepare() (main thread) allocates everything: the voices, their buffers, the effects. render() (audio
@@ -29,7 +34,7 @@ namespace subsynth {
 
 // one thing that happens in a block, at its frame (from the block's start)
 struct NoteEvent {
-    enum Kind : uint8_t { On, Off, AllOff, Bend, ModWheel, Pressure };
+    enum Kind : uint8_t { On, Off, AllOff, Bend, ModWheel, Pressure, Control };
     Kind kind = On;
     int frame = 0;
     int key = 60;           // On / Off: the MIDI note (Off lets go of the voice playing it)
@@ -37,7 +42,8 @@ struct NoteEvent {
     double velocity = 100;  // On: 1…127
     double pan = 0;         // On: the note's own pan, -1…1
     bool slide = false;     // On: glides from the note before (poly: taking over its voice)
-    double value = 0;       // Bend: -1…1; ModWheel, Pressure: 0…1
+    double value = 0;       // Bend: -1…1; ModWheel, Pressure: 0…1; Control: 0…127 (`key`: its number)
+    int channel = 0;        // its MIDI channel, 0…15 (with MPE: which note's, or the zone's; else unused)
 };
 
 // a control an automation lane sets for a block: `what` a parameter or LANE_MODWHEEL / LANE_BEND / LANE_PRESSURE,
