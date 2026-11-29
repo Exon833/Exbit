@@ -44,7 +44,7 @@ void SamplePlayer::start(double startFrame) {
 
 // n frames added into l and r: per frame, read at the position (in the chosen mipmap's frames), then step and wrap
 void SamplePlayer::render(const SampleSource& source, double rate, bool loop, bool bounce, float gainL, float gainR,
-                          float* l, float* r, int n) {
+                          float* l, float* r, int n, double loopStart, double loopEnd) {
     if (source.left.empty() || source.left[0].empty() || n <= 0) return;
     double step = std::isfinite(rate) ? std::min(std::fabs(rate), FASTEST_RATE) : 0.0;
     int level = step * PASSBAND_EDGE > 1 ? (int)std::ceil(std::log2(step * PASSBAND_EDGE)) : 0;
@@ -52,7 +52,13 @@ void SamplePlayer::render(const SampleSource& source, double rate, bool loop, bo
     const std::vector<float>& left = source.left[(size_t)level];
     const std::vector<float>& right = source.right.empty() ? left : source.right[(size_t)std::min(level, (int)source.right.size() - 1)];
     double scale = std::ldexp(1.0, -level);  // (source frames to the level's)
-    double length = (double)source.left[0].size(), lastFrame = length - 1;
+    double length = (double)source.left[0].size();
+    // the loop's region (fractions of the sound; the whole of it by default): looped or bounced within it
+    double from = std::clamp(std::isfinite(loopStart) ? loopStart : 0.0, 0.0, 1.0) * length;
+    double to = std::clamp(std::isfinite(loopEnd) ? loopEnd : 1.0, 0.0, 1.0) * length;
+    if (to - from < 2) from = 0, to = length;  // (a region too short to loop: the whole sound)
+    const bool whole = from == 0 && to == length;
+    double lastFrame = whole ? length - 1 : to - from;
     if (!std::isfinite(position)) start(0);
     for (int i = 0; i < n; i++) {
         if (!loop && !bounce && (position >= length || position < 0)) return;  // (past the end: silent)
@@ -60,17 +66,20 @@ void SamplePlayer::render(const SampleSource& source, double rate, bool loop, bo
         l[i] += gainL * levelAt(left, index, loop, bounce);
         r[i] += gainR * levelAt(right, index, loop, bounce);
         position += step * direction;
-        if (loop && (position >= length || position < 0)) {
+        if (loop && whole && (position >= length || position < 0)) {
             position = std::fmod(position, length);
             if (position < 0) position += length;
-        } else if (bounce && (position > lastFrame || position < 0)) {
-            if (lastFrame <= 0) { position = 0; continue; }
+        } else if (loop && position >= to) {  // (a region: back to its start once past its end)
+            position = from + std::fmod(position - from, to - from);
+        } else if (bounce && (whole ? position > lastFrame || position < 0 : position > to || (direction < 0 && position < from))) {
+            if (lastFrame <= 0) { position = from; continue; }
             // unfolded onto a forwards-then-backwards period of 2 * lastFrame (backwards: its second half)
-            double unfolded = direction > 0 ? position : 2 * lastFrame - position;
+            double offset = whole ? 0.0 : from, local = position - offset;
+            double unfolded = direction > 0 ? local : 2 * lastFrame - local;
             double folded = std::fmod(unfolded, 2 * lastFrame);
             if (folded < 0) folded += 2 * lastFrame;
             direction = folded <= lastFrame ? 1 : -1;
-            position = folded <= lastFrame ? folded : 2 * lastFrame - folded;
+            position = offset + (folded <= lastFrame ? folded : 2 * lastFrame - folded);
         }
     }
 }

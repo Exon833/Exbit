@@ -156,7 +156,7 @@ bool playInstrument(PluginSlot& slot, const MidiMsg* messages, size_t count, flo
             const MidiMsg& m = messages[i];
             if (m.type == MidiMsg::AllOff) {
                 inst->notesOff();
-            } else {
+            } else if (m.type != MidiMsg::Pressure) {  // (aftertouch: the built-in synth's only)
                 plug::NoteMessage n;
                 n.frame = (int)std::min<int64_t>(frames - 1, std::max<int64_t>(0, m.frame));
                 n.on = m.type == MidiMsg::NoteOn && m.velocity > 0;
@@ -233,7 +233,8 @@ void noteMessages(const Clip* const* clips, size_t count, bool hasStart, int64_t
             if (!(e.on >= lo && e.on < hi)) continue;  // notes that start within the clip's window
             int64_t tOn = clip.start + e.on - lo;
             int64_t tOff = clip.start + std::min(e.off, hi) - lo;
-            if (tOn >= start && tOn < end) events.push_back({tOn - start, 1, e.pitch, std::max(1, e.velocity)});
+            if (tOn >= start && tOn < end)
+                events.push_back({tOn - start, 1, e.pitch, std::max(1, e.velocity), e.pan, e.fine, e.slide});
             if (tOff >= start && tOff < end) events.push_back({tOff - start, 0, e.pitch, 0});
         }
     }
@@ -248,6 +249,7 @@ void noteMessages(const Clip* const* clips, size_t count, bool hasStart, int64_t
         MidiMsg m;
         m.type = e.on ? MidiMsg::NoteOn : MidiMsg::NoteOff;
         m.frame = e.t, m.pitch = e.pitch, m.velocity = e.velocity;
+        m.pan = e.pan, m.fine = e.fine, m.slide = e.slide;
         out.push_back(m);
         if (held && e.pitch >= 0 && e.pitch < 128) {
             if (e.on)

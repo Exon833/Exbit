@@ -32,15 +32,19 @@ constexpr const char* EFFECT = "effect";
 // A MIDI message for an instrument, timed in frames from the buffer's start (the Python program's
 // mido messages timed in seconds). AllOff stands for its ALL_NOTES_OFF control changes: every note
 // held ends. PitchBend and Control come from a MIDI keyboard played live (live.h): the bend wheel
-// (value -8192..8191) and a control change (pitch: the control number, value 0..127).
+// (value -8192..8191) and a control change (pitch: the control number, value 0..127); Pressure is channel
+// aftertouch (value 0..127), for the built-in synth only (VST instruments aren't sent it). A note-on also carries
+// the note's own pan, fine tuning and slide, which the built-in synth played in real time takes (plugins don't).
 struct MidiMsg {
-    enum Type { NoteOn, NoteOff, AllOff, PitchBend, Control };
+    enum Type { NoteOn, NoteOff, AllOff, PitchBend, Control, Pressure };
     Type type = NoteOn;
     int64_t frame = 0;
     int pitch = 0;
     int velocity = 0;
     int channel = 0;
-    int value = 0;  // PitchBend, Control
+    int value = 0;  // PitchBend, Control, Pressure
+    double pan = 0, fine = 0;  // NoteOn: -1…1, cents
+    bool slide = false;        // NoteOn: glides from the note before
 };
 using Messages = std::vector<MidiMsg>;
 
@@ -150,6 +154,8 @@ struct NoteEvent {
     int64_t t;
     int on;
     int pitch, velocity;
+    double pan = 0, fine = 0;  // (a note-on's own: MidiMsg)
+    bool slide = false;
 };
 // held (128 counts, or null; kept by the caller between buffers while playing): the notes the clips turned
 // on and haven't turned off yet. One that no clip plays on through this buffer's start any more (its clip

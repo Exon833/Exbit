@@ -5,6 +5,7 @@
 #include <exception>
 #include <thread>
 
+#include "audio/live_synth_tracks.h"
 #include "audio/midi_effects.h"
 #include "audio/patch.h"
 #include "audio/sampler.h"
@@ -173,9 +174,15 @@ void Engine::keep(std::shared_ptr<const void> p) {
     if (p) kept_.emplace_back(std::chrono::steady_clock::now(), std::move(p));
 }
 
+// every track playing the synth given its LiveSynth at the engine's rate (the old ones kept a while)
+void Engine::updateSynths() {
+    live_synth::update(project, sr, synthTracks_, [this](std::shared_ptr<const void> p) { keep(std::move(p)); });
+}
+
 void Engine::idle() {
     auto limit = std::chrono::steady_clock::now() - std::chrono::seconds(2);
     kept_.erase(std::remove_if(kept_.begin(), kept_.end(), [&](const auto& k) { return k.first < limit; }), kept_.end());
+    updateSynths();
     project.timing.publish();  // (the audio thread hears a change of tempo at once)
     outLatency_ = outputLatency();  // (for MIDI out, read by the audio thread: never asked of the driver there)
     if (auto set = recorders())
@@ -270,6 +277,7 @@ bool Engine::open(const std::string& type, const std::string& device, int bs, bo
     mix_.pool = pool_.get();
     mix_.reserve(std::max(block, 1024), (int)project.tracks.size() + 16);
     patch::ensureStates(project);
+    updateSynths();  // (at the new rate before the first buffer)
     cpu.reset();
     clockReset_ = true;
     lastUnderflows_ = 0;

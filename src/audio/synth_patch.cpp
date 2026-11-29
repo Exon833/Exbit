@@ -96,6 +96,8 @@ std::vector<ParamInfo> makeTable() {
     t.push_back({"sample_pan", "Pan", "Sample", K::Number, -1, 1, 0, "%", {}, true});
     t.push_back({"sample_loop", "Loop", "Sample", K::Toggle, 0, 1, 1, "", {}, false});
     t.push_back({"sample_bounce", "Bounce", "Sample", K::Toggle, 0, 1, 0, "", {}, false});
+    t.push_back({"sample_loop_start", "Loop from", "Sample", K::Number, 0, 1, 0, "%", {}, false});
+    t.push_back({"sample_loop_end", "Loop to", "Sample", K::Number, 0, 1, 1, "%", {}, false});
     t.push_back({"sample_keytrack", "Key track", "Sample", K::Toggle, 0, 1, 1, "", {}, false});
     t.push_back({"sample_start", "Start", "Sample", K::Number, 0, 1, 0, "%", {}, false});
     t.push_back({"sample_random_start", "Random start", "Sample", K::Toggle, 0, 1, 0, "", {}, false});
@@ -192,10 +194,13 @@ int paramOf(const std::string& key) {
 }
 
 namespace {
-const char* const SOURCE_NAMES[SOURCES] = {"Env 1", "Env 2", "LFO 1", "Env 3", "LFO 2", "LFO 3", "Velocity",
-                                           "Key", "Random", "Macro 1", "Macro 2", "Macro 3", "Macro 4"};
-const char* const SOURCE_KEYS[SOURCES] = {"env1", "env2", "lfo", "env3", "lfo2", "lfo3", "velocity",
-                                          "key", "random", "macro1", "macro2", "macro3", "macro4"};
+const char* const SOURCE_NAMES[SOURCES] = {"Env 1",   "Env 2",   "LFO 1",     "Env 3",      "LFO 2",
+                                           "LFO 3",   "Velocity", "Key",      "Random",     "Macro 1",
+                                           "Macro 2", "Macro 3", "Macro 4",   "Mod wheel",  "Pitch bend",
+                                           "Aftertouch"};
+const char* const SOURCE_KEYS[SOURCES] = {"env1",   "env2",   "lfo",    "env3",     "lfo2", "lfo3",
+                                          "velocity", "key",  "random", "macro1",   "macro2", "macro3",
+                                          "macro4", "modwheel", "bend",   "pressure"};
 }  // namespace
 const char* sourceName(int s) { return SOURCE_NAMES[std::clamp(s, 0, SOURCES - 1)]; }
 const char* sourceKey(int s) { return SOURCE_KEYS[std::clamp(s, 0, SOURCES - 1)]; }
@@ -312,7 +317,7 @@ std::shared_ptr<const SampleSource> sampleSourceOf(const std::shared_ptr<Clip>& 
     return silent;
 }
 
-bool isBipolarSource(int source) { return source == LFO || source == LFO2 || source == LFO3; }
+bool isBipolarSource(int source) { return source == LFO || source == LFO2 || source == LFO3 || source == BEND; }
 
 double routedValue(const Mod& mod, double v) {
     if (mod.flipped) v = isBipolarSource(mod.source) ? 0.5 + 0.5 * v : 2 * v - 1;

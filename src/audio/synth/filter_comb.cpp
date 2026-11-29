@@ -16,17 +16,19 @@ constexpr double DELAY_SMOOTHING_SECONDS = 0.003;  // the delay glides to a new 
 constexpr double MIN_DELAY = 2;  // (the interpolation reads one sample nearer than the delay)
 }  // namespace
 
+// the line long enough for 20 Hz at this rate: a power of two, allocated only if the one held is shorter
+void CombFilter::reserve(double sampleRate) {
+    size_t needed = 4;
+    while (needed < (size_t)(sampleRate / LOWEST_HZ) + 8) needed *= 2;
+    if (line.size() >= needed) return;
+    line.assign(needed, 0.0f);
+    mask = (int)needed - 1, writeIndex = 0;
+}
+
 // the delay for this cutoff (a period, half of one for negative feedback), its feedback, tone and level
 void CombFilter::configure(const FilterSettings& settings) {
     double sampleRate = settings.sampleRate > 0 && std::isfinite(settings.sampleRate) ? settings.sampleRate : 48000;
-    // a power of two that holds 20 Hz; allocated on the first configure (and only again for a higher rate)
-    // shortcut: allocates on the audio thread once per unit, preallocate in the voice if that ever matters
-    size_t needed = 4;
-    while (needed < (size_t)(sampleRate / LOWEST_HZ) + 8) needed *= 2;
-    if (line.size() < needed) {
-        line.assign(needed, 0.0f);
-        mask = (int)needed - 1, writeIndex = 0;
-    }
+    reserve(sampleRate);  // (allocates only on the first configure of a unit not reserved, or for a higher rate)
     double cutoff = std::isfinite(settings.cutoffHz) ? settings.cutoffHz : 1000;
     cutoff = std::clamp(cutoff, LOWEST_HZ, 0.45 * sampleRate);
     double resonance = std::clamp(std::isfinite(settings.resonance) ? settings.resonance : 0.0, 0.0, 1.0);

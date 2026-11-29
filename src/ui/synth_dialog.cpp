@@ -12,6 +12,7 @@
 #include "audio/synth/sample_oscillator.h"
 #include "core/util.h"
 #include "ui/colors.h"
+#include "ui/midi_input.h"
 #include "ui/sampler_dialog.h"
 #include "ui/theme.h"
 #include "ui/toolkit/layout.h"
@@ -33,7 +34,8 @@ constexpr int CHIP_W = 76, CHIP_H = 22, CHIP_GAP = 4, MAX_RINGS = 4;
 const Color SOURCE_COLOR[SOURCES] = {Color(240, 180, 60),  Color(90, 200, 120),  Color(90, 160, 240),  Color(230, 120, 70),
                                      Color(150, 120, 240), Color(70, 200, 210),  Color(240, 110, 160), Color(200, 200, 90),
                                      Color(170, 170, 170), Color(170, 220, 50),  Color(220, 80, 80),   Color(110, 120, 255),
-                                     Color(60, 150, 120)};
+                                     Color(60, 150, 120),  Color(255, 120, 60),  Color(120, 220, 255),
+                                     Color(230, 90, 230)};
 // which sections each page shows, by their title (the table's sections)
 const std::vector<std::vector<std::string>> PAGE_SECTIONS = {
     {"Osc 1", "Osc 2", "Osc 3", "Noise", "Sample", "Unison"},
@@ -119,10 +121,17 @@ void SynthPage::showPage(int page) {
 void SynthPage::layoutCells() {
     // the sources' strip along the top, then the page's sections flowing left to right, wrapping at PAGE_W
     chips_.clear();
-    for (int s = 0; s < SOURCES; s++) chips_[s] = Rect(PAD + s * (CHIP_W + CHIP_GAP), PAD, CHIP_W, CHIP_H);
+    // (each as wide as its name needs, at least CHIP_W; as many to a row as the page is wide: the strip wraps)
+    int chipX = PAD, stripRows = 1;
+    for (int s = 0; s < SOURCES; s++) {
+        int w = std::max(CHIP_W, HANDLE + 14 + 8 * (int)std::string(sourceName(s)).size());
+        if (chipX > PAD && chipX + w > PAGE_W - PAD) chipX = PAD, stripRows++;
+        chips_[s] = Rect(chipX, PAD + (stripRows - 1) * (CHIP_H + CHIP_GAP), w, CHIP_H);
+        chipX += w + CHIP_GAP;
+    }
     // (every page laid out, so the page is as big as its biggest: the window keeps its size between pages)
     for (size_t pg = 0; pg < pages_.size(); pg++) {
-        int x = PAD, y = PAD + CHIP_H + GAP, rowH = 0;
+        int x = PAD, y = PAD + stripRows * (CHIP_H + CHIP_GAP) - CHIP_GAP + GAP, rowH = 0;
         for (Section& sec : pages_[pg].sections) {
             int count = std::max(1, (int)sec.params.size());
             int rows = (count + ROW_CELLS - 1) / ROW_CELLS, cols = (count + rows - 1) / rows;
@@ -142,7 +151,8 @@ void SynthPage::layoutCells() {
 }
 
 Point SynthPage::sizeHint() const {
-    int w = PAD + SOURCES * (CHIP_W + CHIP_GAP), h = 0;
+    int w = 0, h = 0;
+    for (auto& kv : chips_) w = std::max(w, kv.second.x + kv.second.w);
     for (auto& page : pages_)
         for (auto& s : page.sections) w = std::max(w, s.box.x + s.box.w), h = std::max(h, s.box.y + s.box.h);
     return Point(w + PAD, h + PAD);
@@ -970,8 +980,7 @@ void SynthDialog::renderClips() { sampler_dialog::renderTrackClips(track); }
 void SynthDialog::playNote() {
     const sampler_dialog::Host& h = sampler_dialog::host();
     if (!h.engine) return;
-    live::NoteRender render = noteRenderer(*track);
-    h.engine->liveNotes(track.get())->noteOn(60, 100, h.engine->sr, true, 1.0, render.render ? &render : nullptr);
+    midi_input::playLive(*h.engine, track, 60, 100, 1.0);  // (in real time, as every live note: its sound as it is now)
 }
 
 void SynthDialog::done(int result) {

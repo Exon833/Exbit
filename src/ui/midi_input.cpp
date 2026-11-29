@@ -6,6 +6,7 @@
 
 #include "audio/midi_cc.h"
 #include "audio/live_fx.h"
+#include "audio/live_synth_tracks.h"
 #include "audio/midi_effects.h"
 #include "audio/sampler.h"
 #include "core/json.h"
@@ -23,7 +24,7 @@ std::vector<int> playLive(audio::Engine& engine, const TrackPtr& track, int pitc
     std::vector<int> pitches;
     if (!track) return pitches;
     auto live = engine.liveNotes(track.get());
-    bool builtin = !track->playsPlugins();
+    bool builtin = !track->playsPlugins() && !live_synth::playsLive(*track);  // (the synth patch: as MIDI, in real time)
     live::NoteRender render = subsynth::noteRenderer(*track);  // (its synth patch or sampler; empty: the classic synth)
     const live::NoteRender* how = builtin && render.render ? &render : nullptr;
     if (live_fx::timed(*track)) {  // (an arpeggiator, a groove…: the audio thread runs the whole chain, in time)
@@ -184,7 +185,8 @@ void MidiInput::play(const midi_in::Event& e) {
     } else if (e.type == midi_in::Event::Control &&
                (e.data1 == midi_in::ALL_SOUND_OFF || e.data1 == midi_in::ALL_NOTES_OFF)) {
         releasePort(e.port);
-    } else if (e.type == midi_in::Event::PitchBend || e.type == midi_in::Event::Control) {
+    } else if (e.type == midi_in::Event::PitchBend || e.type == midi_in::Event::Control ||
+               e.type == midi_in::Event::Pressure) {
         controllers(e);
     }
 }
@@ -200,7 +202,7 @@ void MidiInput::controllers(const midi_in::Event& e) {
         }
         // (External synths: every control and bend, as played)
         if (e.type == midi_in::Event::PitchBend) sendExternal(t, 0xE0, (e.bend + 8192) & 127, (e.bend + 8192) >> 7);
-        else sendExternal(t, 0xB0, e.data1, e.data2);
+        else if (e.type == midi_in::Event::Control) sendExternal(t, 0xB0, e.data1, e.data2);  // (aftertouch: not sent)
     }
     if (e.type == midi_in::Event::PitchBend) {
         unbend(tracks);  // (those bent before that it no longer plays go straight)
@@ -210,9 +212,12 @@ void MidiInput::controllers(const midi_in::Event& e) {
         }
         if (e.bend) bent_ = tracks;
         else bent_.clear();
-    } else if (e.data1 == midi_cc::MOD_WHEEL) {
+    } else if (e.type == midi_in::Event::Pressure) {  // (channel aftertouch: the synth played in real time only)
         for (const TrackPtr& t : tracks)
-            if (t->playsPlugins()) engine.liveNotes(t.get())->control(e.data1, e.data2);  // (its plugins use it themselves)
+            if (live_synth::playsLive(*t)) engine.liveNotes(t.get())->pressure(e.data2);
+    } else if (e.data1 == midi_cc::MOD_WHEEL) {  // (its plugins, or its synth, use it themselves)
+        for (const TrackPtr& t : tracks)
+            if (t->playsPlugins() || live_synth::playsLive(*t)) engine.liveNotes(t.get())->control(e.data1, e.data2);
     }
 }
 

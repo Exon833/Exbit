@@ -22,6 +22,9 @@ struct Envelope {
     // and decay curve (1…10: how steep the decay and release fall, e^-curve left at their time) and starts it
     void start(double delaySeconds, double attackSeconds, double holdSeconds, double decaySeconds,
                double sustainLevel, double releaseSeconds, double attackCurve, double decayCurve, int sampleRate);
+    // the same settings as start's for the rest of it, its stage and level kept (a knob turned while it sounds)
+    void retime(double delaySeconds, double attackSeconds, double holdSeconds, double decaySeconds,
+                double sustainLevel, double releaseSeconds, double attackCurve, double decayCurve, int sampleRate);
     // the note is let go: release from wherever the level is now (in any stage before the release)
     void letGo();
     // true once the release has reached 0

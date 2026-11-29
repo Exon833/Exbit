@@ -3,6 +3,7 @@
 // drawing with the mouse and the keys, undo, back to the built-in synth; every skin pictured) and in the
 // terminal; and the worst case: every key at once on the harshest drawings, many tracks drawn on at once.
 // Pictures go to build/ui-samples/drawn-synth/.
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -321,7 +322,9 @@ static void testWindow() {
     bool down = true;
     for (size_t i = 1; i < w.size(); i++) down = down && w[i] <= w[i - 1] + 1e-6f;
     CHECK(down);
-    CHECK(clip->data != sine && clip->data->samples != sine->samples);  // (rendered again at the release)
+    // (played in real time from the patch as it is now: live_synth_tracks.h; its clip silent, prepared again at the
+    // release all the same)
+    CHECK(clip->data != sine && std::all_of(clip->data->samples.begin(), clip->data->samples.end(), [](float v) { return v == 0.0f; }));
     CHECK(hist.check(SR));
     savePicture(*d, "ramp");
     // the keyboard: Home, Right ×3, Up: that point a 32nd higher; Shift+Down a 256th lower

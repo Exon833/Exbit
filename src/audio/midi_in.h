@@ -26,11 +26,12 @@ constexpr int ALL_NOTES_OFF = 123;
 
 struct Event {
     // (Clock … SongPos: the system real-time messages a MIDI clock sends: midi_sync.h)
-    enum Type : uint8_t { NoteOn, NoteOff, Control, PitchBend, Clock, Start, Continue, Stop, SongPos };
+    // (Pressure: channel aftertouch, its value in data2)
+    enum Type : uint8_t { NoteOn, NoteOff, Control, PitchBend, Pressure, Clock, Start, Continue, Stop, SongPos };
     Type type = NoteOn;
     uint8_t channel = 0;   // 0-15
     uint8_t data1 = 0;     // note / control number
-    uint8_t data2 = 0;     // velocity (NoteOn: 1-127; a note-on of velocity 0 arrives as NoteOff) / control value
+    uint8_t data2 = 0;     // velocity (NoteOn: 1-127; a note-on of velocity 0 arrives as NoteOff) / control / pressure value
     int16_t bend = 0;      // PitchBend: -8192..8191; SongPos: the song position in 16ths (0..16383)
     int16_t port = -1;     // the port it came from (midi_ports::Hub's slot); -1: the computer keyboard, a test
     double time = 0;       // when it arrived: monotonic seconds, plat::now()'s clock (CLOCK_MONOTONIC)

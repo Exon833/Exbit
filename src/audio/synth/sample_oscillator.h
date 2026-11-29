@@ -25,8 +25,10 @@ struct SamplePlayer {
     void start(double startFrame);
     // n frames added into l and r at the gains, at `rate` source frames per output frame (the pitch) from the
     // mipmap that keeps it under Nyquist; loop: wraps at the end; bounce: back and forth; neither: silent past the end
+    // (loopStart / loopEnd: the region looped or bounced, fractions of the sound: the whole by default)
     void render(const SampleSource& source, double rate, bool loop, bool bounce, float gainL, float gainR, float* l,
-                float* r, int n);
+                float* r, int n,
+                double loopStart = 0, double loopEnd = 1);
     double position = 0;  // frames into the source
     int direction = 1;    // 1 forwards, -1 backwards (bounce)
 };

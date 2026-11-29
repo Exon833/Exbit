@@ -10,8 +10,12 @@ struct FilterStage {
     double mix = 1;  // 0..1
     FilterUnit units[2];
     int framesUntilConfigure = 0;  // (the units are configured every 16 frames, counted across calls)
-    // the settings from the controls, both units configured once (the comb's line allocated here, not in process)
-    FilterStage(const double* fxValues, int sampleRate);
+    // (main thread) for this rate: both units' buffers allocated (the comb's line: never in process)
+    explicit FilterStage(int sampleRate);
+    // the settings and mix from the controls (no allocation)
+    void set(const double* fxValues);
+    // both units cleared and configured from the settings (no allocation)
+    void restart();
     // in place, any frame count
     void process(float* const* rows, int frames);
 };

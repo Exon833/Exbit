@@ -592,7 +592,43 @@ void testLfoLoopHold() {
 
 }  // namespace
 
+// settings changed while it runs (a knob turned as the note sounds): the envelope's level carries on from where it
+// is, at the new rate; the LFO's phase carries on in its new shape
+void testChangedWhileRunning() {
+    Envelope a, b;
+    a.start(0, 0.01, 0, 1.0, 0.2, 0.3, 0, 5, 48000);
+    for (int i = 0; i < 2000; i++) a.next();  // (into the decay)
+    double before = a.level;
+    a.retime(0, 0.01, 0, 0.05, 0.2, 0.3, 0, 5, 48000);  // (a much faster decay from here)
+    double next = a.next();
+    CHECK(std::fabs(next - before) < 0.01);  // (no jump)
+    for (int i = 0; i < 9600; i++) a.next();
+    CHECK(std::fabs(a.level - 0.2) < 0.01);  // (reached the sustain at the new speed)
+    b.start(0, 0.01, 0, 1.0, 0.2, 0.3, 0, 5, 48000);
+    for (int i = 0; i < 11600; i++) b.next();
+    CHECK(b.level > 0.25);  // (the old speed: not there yet)
+    // a release under way keeps its length: exactly 0 at its time
+    Envelope r;
+    r.start(0, 0.001, 0, 0.1, 1, 0.1, 0, 5, 48000);
+    for (int i = 0; i < 1000; i++) r.next();
+    r.letGo();
+    for (int i = 0; i < 100; i++) r.next();
+    r.retime(0, 0.001, 0, 0.1, 1, 5.0, 0, 5, 48000);
+    int frames = 100;
+    while (!r.finished() && frames < 100000) r.next(), frames++;
+    CHECK(frames == 4800);
+    // the LFO: a sine made a square mid-cycle keeps its phase
+    LfoState l;
+    l.start(LFO_SINE, 0, 0, LFO_MODE_REPEAT, 1, 0, 0);
+    for (int i = 0; i < 10; i++) l.advance(0.01, 0.001);  // (phase 0.1)
+    l.reshape(LFO_SQUARE, 0, 0, LFO_MODE_REPEAT, 0.5, nullptr);
+    CHECK(l.advance(0.01, 0.001) == 1);  // (a square's first half: phase 0.1 kept)
+    for (int i = 0; i < 45; i++) l.advance(0.01, 0.001);
+    CHECK(l.advance(0.01, 0.001) == -1);  // (past the half: its second)
+}
+
 int main() {
+    testChangedWhileRunning();
     testRandomBitIdentical();
     testEnvelopeBitIdentical();
     testEnvelopeDelayHoldAndCurves();

@@ -35,6 +35,22 @@ void Envelope::start(double delaySeconds, double attackSeconds, double holdSecon
     stage = delayFrames > 0 ? ENVELOPE_DELAY : ENVELOPE_ATTACK;
 }
 
+// new settings for the rest of the envelope (a knob turned while the note sounds): its stage and level kept, the
+// stage it is in going on at the new rate (a release keeps its own length: it ends at 0 as it was set to)
+void Envelope::retime(double delaySeconds, double attackSeconds, double holdSeconds, double decaySeconds,
+                      double sustain, double releaseSeconds, double attackCurve, double decayCurve, int sampleRate) {
+    const int keptStage = stage;
+    const double keptLevel = level, keptAttack = attackPosition, keptCurve = releaseCurve, keptFrom = releaseFrom;
+    const double keptReleaseFrames = releaseFrames, keptReleaseFactor = releaseFactor, keptFloor = releaseFloor;
+    const int64_t keptFrame = stageFrame;
+    start(delaySeconds, attackSeconds, holdSeconds, decaySeconds, sustain, releaseSeconds, attackCurve, decayCurve,
+          sampleRate);
+    stage = keptStage, level = keptLevel, attackPosition = keptAttack, releaseCurve = keptCurve, releaseFrom = keptFrom;
+    stageFrame = keptFrame;
+    if (stage == ENVELOPE_RELEASE)  // (a release under way: as it began, so it still ends at exactly 0)
+        releaseFrames = keptReleaseFrames, releaseFactor = keptReleaseFactor, releaseFloor = keptFloor;
+}
+
 // starts the release from the current level, unless it is already releasing or done
 void Envelope::letGo() {
     if (stage >= ENVELOPE_RELEASE) return;

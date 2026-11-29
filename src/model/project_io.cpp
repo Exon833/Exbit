@@ -213,7 +213,7 @@ void prepareSafely(Clip& clip, int sr) {
         if (clip.notes)
             for (auto& n : *clip.notes)
                 ev->push_back({(int64_t)std::nearbyint(n.start * sr), (int64_t)std::nearbyint(n.end * sr), (int)n.pitch,
-                               (int)n.velocity});
+                               (int)n.velocity, n.pan, n.fine, n.slide});
         std::atomic_store(&clip.events, std::shared_ptr<const std::vector<Clip::Event>>(ev));
     }
     clip.fitWindow();

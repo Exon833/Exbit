@@ -1,9 +1,13 @@
 // The built-in synth's multi-model filter (audio/synth/filter_unit.h): Digital bit for bit what the voice did before,
-// every model bounded at every setting, each model's frequency behaviour, no clicks at control rate, and its speed.
+// every model bounded at every setting, each model's frequency behaviour, no clicks at control rate, its speed, and
+// reserve(): nothing allocated after it, whatever model and rate.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -11,6 +15,23 @@
 #include "check.h"
 
 using namespace subsynth;
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"  // (GCC sees the replaced new's malloc meet delete's free)
+#endif
+// every operator new and delete counted while countAllocations is set (this program's replace the library's)
+static std::atomic<bool> countAllocations{false};
+static std::atomic<long> allocationsCounted{0};
+void* operator new(std::size_t size) {
+    if (countAllocations.load(std::memory_order_relaxed)) allocationsCounted++;
+    if (void* memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept {
+    if (memory && countAllocations.load(std::memory_order_relaxed)) allocationsCounted++;
+    std::free(memory);
+}
+void operator delete(void* memory, std::size_t) noexcept { operator delete(memory); }
 
 namespace {
 constexpr double PI = 3.14159265358979323846;
@@ -295,6 +316,47 @@ void testSpeed() {
         CHECK(nanoseconds < 100);  // (target under 40; the margin keeps a busy machine from failing it)
     }
 }
+
+// reserve(96 kHz), then every model and response in turn at 44.1 and 96 kHz, configured every 16 frames: nothing
+// allocated or freed; the comb after it bit for bit the comb that allocated its own line (configure alone); and a
+// unit never reserved allocates in configure (as before: offline)
+void testReserveAllocatesNothing() {
+    FilterUnit reserved;
+    reserved.reserve(96000);
+    Noise noise;
+    allocationsCounted = 0;
+    double sink = 0;
+    for (double sampleRate : {44100.0, 96000.0})
+        for (int model = 0; model < FILTER_MODELS; model++)
+            for (int response = 0; response < RESPONSES; response++) {
+                FilterSettings settings = settingsOf(model, response, response % 2, 300, 0.9, 0.5, 0.5, sampleRate);
+                countAllocations = true;
+                for (int frame = 0; frame < 2048; frame++) {
+                    if (frame % CONTROL_FRAMES == 0) reserved.configure(settings);
+                    sink += reserved.process(noise.next());
+                }
+                reserved.reset();
+                countAllocations = false;
+            }
+    printf("  after reserve(96 kHz), every model at 44.1 and 96 kHz: %ld allocations%s\n", allocationsCounted.load(),
+           std::isfinite(sink) ? "" : " (!)");
+    CHECK(allocationsCounted == 0 && std::isfinite(sink));
+    FilterUnit combReserved, combAlone;
+    combReserved.reserve(96000);
+    FilterSettings comb = settingsOf(COMB, RESPONSE_LOWPASS, false, 55, 0.95, 0.3, 0.4, 44100);
+    bool same = true;
+    allocationsCounted = 0;
+    countAllocations = true;
+    combAlone.configure(comb);
+    countAllocations = false;
+    CHECK(allocationsCounted > 0);
+    for (int frame = 0; frame < 44100; frame++) {
+        if (frame % CONTROL_FRAMES == 0) combReserved.configure(comb), combAlone.configure(comb);
+        double input = noise.next();
+        same = combReserved.process(input) == combAlone.process(input) && same;
+    }
+    CHECK(same);
+}
 }  // namespace
 
 int main() {
@@ -307,5 +369,6 @@ int main() {
     testControlRateSweepIsSmooth();
     testFailSafe();
     testSpeed();
+    testReserveAllocatesNothing();
     TEST_MAIN_END();
 }

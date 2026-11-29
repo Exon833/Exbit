@@ -177,6 +177,14 @@ bool LiveNotes::control(int number, int value) {
     return push(it);
 }
 
+// channel aftertouch into the hand-over ring
+bool LiveNotes::pressure(int value) {
+    Item it;
+    it.kind = Item::PressureItem;
+    it.value = std::max(0, std::min(127, value));
+    return push(it);
+}
+
 bool LiveNotes::noteOn(int pitch, int velocity, int sr, bool builtin, double lengthS, const NoteRender* render) {
     collect();
     uint64_t head = inHead_.load(std::memory_order_relaxed);
@@ -339,9 +347,11 @@ void LiveNotes::take(int frames, int sr, plugin_audio::Messages& out, const Cloc
                 runner_.key(item.on, item.pitch, item.velocity, now_, item.length >= 0 ? now_ + item.length : -1);
             continue;
         }
-        if (item.kind != Item::NoteItem) {  // the bend wheel, a control: to a VST instrument as MIDI
+        if (item.kind != Item::NoteItem) {  // the bend wheel, a control, aftertouch: to the instrument as MIDI
             plugin_audio::MidiMsg m;
-            m.type = item.kind == Item::BendItem ? plugin_audio::MidiMsg::PitchBend : plugin_audio::MidiMsg::Control;
+            m.type = item.kind == Item::BendItem      ? plugin_audio::MidiMsg::PitchBend
+                     : item.kind == Item::PressureItem ? plugin_audio::MidiMsg::Pressure
+                                                       : plugin_audio::MidiMsg::Control;
             m.frame = 0, m.pitch = p, m.velocity = 0, m.value = item.value;
             out.push_back(m);
             if (item.kind == Item::BendItem) {

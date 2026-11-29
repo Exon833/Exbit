@@ -45,6 +45,11 @@ void Backend::deliverBytes(int slot, const uint8_t* b, int n, double time) {
         case 0x90: e = Event::noteOn(d1, d2, ch, time); break;  // (velocity 0: a note-off)
         case 0x80: e = Event::noteOff(d1, ch, time); break;
         case 0xB0: e = Event::control(d1, d2, ch, time); break;
+        case 0xD0:  // (channel aftertouch: one data byte)
+            e.type = Event::Pressure;
+            e.channel = (uint8_t)ch;
+            e.data2 = (uint8_t)d1;
+            break;
         case 0xE0:
             e.type = Event::PitchBend;
             e.channel = (uint8_t)ch;

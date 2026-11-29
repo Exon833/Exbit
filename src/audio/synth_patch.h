@@ -34,11 +34,13 @@
 // (Simper's trapezoidal SVF: stable at any cutoff and resonance; drive saturates its input, so it stays
 // stable), modulation worked out every CONTROL frames. Wavetables, warps and morphs play from band-limited cycles
 // rebuilt from their spectra every SPECTRAL_BLOCK frames by an inverse FFT (no harmonic past Nyquist at the voice's
-// pitch and the warp's speed-up) and crossfaded; the effects run over the voices summed (a live note: its own). Notes are rendered ahead of time, as the
-// classic voice's are: a clip's on the worker pool (one job per voice, summed in note order: the same,
-// bit for bit, however many threads), a live note on the GUI thread (noteRenderer) — nothing is ever
-// worked out or allocated on the audio thread. Everything random (unison phases, drift, noise, S&H) is
-// seeded by the note, so a clip renders the same every time.
+// pitch and the warp's speed-up) and crossfaded; the effects run over the voices summed (a live note: its own).
+// PLAYED IN REAL TIME (synth/live_synth.h): a track playing the synth has a LiveSynth its clips' notes and the live
+// notes (with bend, the mod wheel and aftertouch) reach on the audio thread, block by block, from the patch as it
+// is then — a knob turned while a note sounds is heard in it at once. Its voices are the same code as the offline
+// render(), which tests, the old renders and anything wanting the sound of notes ahead of time use: each voice
+// works in CONTROL steps from its own start, so the sound is the same whatever the blocks. Everything random
+// (unison phases, drift, noise, S&H) is seeded by the note, so a render is the same every time.
 //
 // Patches are replaced whole on every change (never changed in place), as SamplerSettings is: undo and
 // the audio thread see whole ones. Saved in projects (project_io: "synth", only when set) and as preset
@@ -78,7 +80,8 @@ enum Param : int {
     O3_WAVE, O3_OCT, O3_SEMI, O3_FINE, O3_LEVEL, O3_WIDTH, O3_FRAME, O3_WARP, O3_WARP_AMOUNT, O3_MORPH,
     O3_MORPH_AMOUNT, O3_PAN, O3_DEST,
     NOISE, NOISE_COLOR, NOISE_DEST,
-    SMP_LEVEL, SMP_TRANSPOSE, SMP_TUNE, SMP_PAN, SMP_LOOP, SMP_BOUNCE, SMP_KEYTRACK, SMP_START, SMP_RANDOM_START, SMP_DEST,
+    SMP_LEVEL, SMP_TRANSPOSE, SMP_TUNE, SMP_PAN, SMP_LOOP, SMP_BOUNCE, SMP_LOOP_START, SMP_LOOP_END, SMP_KEYTRACK,
+    SMP_START, SMP_RANDOM_START, SMP_DEST,
     UNISON, SPREAD, UNISON_SHAPE, UNISON_STACK, UNISON_BLEND, UNISON_WIDTH, UNISON_PHASE,
     F_TYPE, CUTOFF, RESO, DRIVE, KEYTRACK, F_ENV, F_MODEL, F_SLOPE, F_MORPH, F_MIX,
     F2_ON, F2_TYPE, F2_CUTOFF, F2_RESO, F2_DRIVE, F2_KEYTRACK, F2_ENV, F2_MODEL, F2_SLOPE, F2_MORPH, F2_MIX, F_ROUTING,
@@ -101,7 +104,8 @@ enum FilterType : int { LOWPASS, HIGHPASS, BANDPASS, NOTCH };
 enum Destination : int { TO_FILTER1, TO_FILTER2, TO_BOTH, TO_DIRECT };  // where an oscillator (or the noise) goes
 enum Source : int {
     ENV1, ENV2, LFO, ENV3, LFO2, LFO3, VELOCITY, KEY, RANDOM, MACRO1_SOURCE, MACRO2_SOURCE, MACRO3_SOURCE,
-    MACRO4_SOURCE, SOURCES
+    MACRO4_SOURCE, MODWHEEL, BEND, PRESSURE,  // (the last three: played live, synth/live_synth.h; 0 when rendered)
+    SOURCES
 };
 enum Steal : int { STEAL_OLDEST, STEAL_LOWEST, STEAL_HIGHEST };  // which held voice a new note takes over
 extern const int POLYPHONY_VOICES[];  // POLYPHONY's choices as counts (0: unlimited)

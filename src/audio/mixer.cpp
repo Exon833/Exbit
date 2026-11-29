@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 #include "audio/automation.h"
+#include "audio/live_synth_tracks.h"
 #include "audio/modulation.h"
 #include "model/routing.h"
 #include "model/clip_envelope.h"
@@ -74,6 +75,7 @@ void MixState::reserve(int frames, int tracks) {
         auto s = std::make_unique<Scratch>();
         s->messages.reserve(2048);
         s->events.reserve(2048);
+        s->synthEvents.reserve(2048);
         scratch.push_back(std::move(s));
     }
     for (auto& s : scratch) {
@@ -417,6 +419,14 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
         automation::apply(track, start - st.inLate[ti], sr, &tracks);
     bool vstInstrument = playsPlugins(track);
     bool instrument = vstInstrument && plugins;  // its instrument plugins play the notes
+    // or its synth patch, in real time (live_synth_tracks.h): its LiveSynth (a render's own; null: none made yet)
+    std::shared_ptr<subsynth::LiveSynth> synth;
+    if (!frozen && live_synth::playsLive(track)) {
+        if (!st.ownSynths) synth = aload(track.liveSynth);
+        else
+            for (auto& own : st.synths)
+                if (own.first == &track) synth = own.second;
+    }
     // an External synth: its sound from the device's inputs (EXTERNAL SYNTHS)
     const bool external = track.kind == Kind::Midi && track.ext.on && !track.needsInstrument && st.input &&
                           track.ext.input >= 0 && track.ext.input < st.inputChannels;
@@ -487,7 +497,7 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
     // (an instrument chosen this very moment, after the buffer's preparation: it starts with the next one, so
     // no note is sent it without its held notes being kept: instrument && !heldOf)
     if (!(audible || feeds || padsOut) || !(clipCount || (padsOut && ownCount) || hasPlugins || playingLive || into || padIn || heard ||
-                                            (external && !frozen) ||
+                                            (external && !frozen) || (synth && synth->sounding()) ||
                                             (line && line->sounding) || (sendLine && sendLine->sounding)) ||
         (vstInstrument && !plugins) || (instrument && !st.heldOf[ti])) {
         res.seconds = secondsSince(t0);
@@ -543,6 +553,17 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
                 letGo(aload(track.instrument));
             }
         }
+    } else if (synth) {  // its clips' notes and the live ones, played on its synth now (keeps playing: tails ring out)
+        noteMessages(clips, clipCount, hasStart, start, frames, b.restart, scratch.messages, scratch.events,
+                     st.heldOf[ti]);
+        if (notes) notes->take(frames, sr, scratch.messages, &liveClock);
+        live_synth::toEvents(scratch.messages.data(), scratch.messages.size(), frames, scratch.synthEvents);
+        live_synth::play(*synth, aload(track.synth), scratch.synthEvents, sig[0], sig[1], frames,
+                         b.tempoMap->beatSAt(std::max(0.0, (double)start / sr)), track.bendRange);
+        // stopped, nothing played live, yet a note may be on: let it go (a voice already let go stays as it is)
+        if (!hasStart && !(notes && notes->holding()) && synth->sounding()) synth->allNotesOff(false);
+        if (notes) notes->addVoices(sig, channels, frames, sr);  // (a note rendered ahead all the same: none, as a rule)
+        addInput();
     } else if (external && !frozen) {  // (EXTERNAL SYNTHS: what its synth played, on the inputs it names)
         const float* in = st.input;
         int ic = st.inputChannels, left = track.ext.input;
@@ -998,15 +1019,16 @@ int mixClips(Project& project, float* out, int outChannels, int frames, bool has
         }
     }
     st.heldOf.assign(n, nullptr);
-    if (plugins) {  // the notes each instrument track holds: an entry made for each, then pointers taken
+    {  // the notes each instrument (or synth) track holds: an entry made for each, then pointers taken
         for (size_t ti = 0; ti < n; ti++) {
             Track& track = *tracks[ti];
-            if (!playsPlugins(track)) continue;
+            bool vst = plugins && playsPlugins(track);
+            if (!vst && !live_synth::playsLive(track)) continue;
             bool known = false;
             for (auto& h : st.held)
                 if (h.first == &track) known = true;
             if (!known) st.held.emplace_back(&track, std::array<uint16_t, 128>{});
-            patch::rackStateOf(track.rackState);  // (made here if the GUI didn't)
+            if (vst) patch::rackStateOf(track.rackState);  // (made here if the GUI didn't)
         }
         for (size_t ti = 0; ti < n; ti++)  // (once `held` stops growing)
             for (auto& h : st.held)

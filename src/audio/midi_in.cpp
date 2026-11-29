@@ -311,6 +311,10 @@ private:
                         b[0] = (uint8_t)(0xB0 | (ev->data.control.channel & 15)),
                         b[1] = (uint8_t)(ev->data.control.param & 127), b[2] = (uint8_t)(ev->data.control.value & 127);
                         break;
+                    case SND_SEQ_EVENT_CHANPRESS:
+                        b[0] = (uint8_t)(0xD0 | (ev->data.control.channel & 15)), b[1] = ev->data.control.value & 127;
+                        len = 2;
+                        break;
                     case SND_SEQ_EVENT_PITCHBEND: {
                         int v = std::max(0, std::min(16383, (int)ev->data.control.value + 8192));
                         b[0] = (uint8_t)(0xE0 | (ev->data.control.channel & 15)), b[1] = v & 127, b[2] = (uint8_t)(v >> 7);

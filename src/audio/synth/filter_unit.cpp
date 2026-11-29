@@ -13,6 +13,9 @@ const char* filterModelName(int model) {
     return NAMES[model >= 0 && model < FILTER_MODELS ? model : DIGITAL];
 }
 
+// every model's buffers allocated for rates up to this one (only the comb has any)
+void FilterUnit::reserve(double maxSampleRate) { comb.reserve(maxSampleRate); }
+
 // takes a model's settings for the next 16 frames; a new model starts from silence
 void FilterUnit::configure(const FilterSettings& settings) {
     int nextModel = settings.model >= 0 && settings.model < FILTER_MODELS ? settings.model : DIGITAL;

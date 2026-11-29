@@ -258,8 +258,13 @@ void Clip::prepare(int sr, int64_t reach) {
     } else if (t && (t->playsSampler() || t->playsPadKit()) && clip_hooks::renderSampler) {
         rendered = clip_hooks::renderSampler(*t, notesPlayed, sr, len);
     } else if (subsynth::PatchPtr patch = t ? std::atomic_load(&t->synth) : nullptr; patch && subsynth::plays(*t)) {
-        TempoMapPtr map = clip_hooks::currentTempoMap();  // (a synced LFO: the song's beat where the clip begins)
-        rendered = subsynth::render(*patch, notesPlayed, sr, len, map ? map->beatSAt(std::max(0.0, (double)(start - offset) / sr)) : 0.5);
+        // (played in real time from its events: audio/live_synth_tracks.h) silent, as long as its rendering would be
+        TempoMapPtr map = clip_hooks::currentTempoMap();  // (a synced effect: the song's beat where the clip begins)
+        double beatS = map ? map->beatSAt(std::max(0.0, (double)(start - offset) / sr)) : 0.5;
+        double tail = std::max(synth::RELEASE_S, subsynth::tailS(*patch)) + subsynth::fxTailS(*patch, beatS);
+        auto silent = std::make_shared<AudioBuffer>();
+        silent->samples.assign((size_t)((int64_t)((len + tail) * sr) + 1) * 2, 0.0f);
+        rendered = silent;
     } else {
         rendered = synth::render(notesPlayed, sr, len);
     }
@@ -270,11 +275,11 @@ void Clip::prepare(int sr, int64_t reach) {
         int64_t on = (int64_t)std::nearbyint(n.start * sr), off = (int64_t)std::nearbyint(n.end * sr);
         // every note at least a frame long: a note-off at its note-on's very frame would be sent first
         // (offs go before ons at the same moment), leaving the instrument's note on
-        ev->push_back({on, std::max(off, on + 1), (int)n.pitch, (int)n.velocity});
+        ev->push_back({on, std::max(off, on + 1), (int)n.pitch, (int)n.velocity, n.pan, n.fine, n.slide});
     }
     // A sliding note on a VST instrument: its note-on comes before the note it slides from lets go (legato),
     // so a mono synth with portamento glides as the built-in instruments do. (Its pan and fine tuning
-    // can't be sent per note: plugins ignore them.)
+    // can't be sent per note: plugins ignore them; the synth played in real time takes them, and the slide.)
     std::vector<note_props::Slide> slid = note_props::slides(notesPlayed);
     for (size_t i = 0; i < slid.size(); i++) {
         if (!slid[i].legato) continue;

@@ -1,8 +1,9 @@
 // Rendering offline, on the GUI thread (render.py): a track, for freezing and bouncing it
 // (renderTrack), and the whole mix, for File → Render selection / Render project (renderMix).
 //
-// A track renders the way it plays: its clips, through its VST instrument on a MIDI track (else
-// the built-in synth's audio), then its effects, with their automation. Not included: mute, solo,
+// A track renders the way it plays: its clips, through its VST instrument on a MIDI track, or its
+// synth patch on a LiveSynth of the render's own (live_synth_tracks.h; else the built-in instruments'
+// audio), then its effects, with their automation. Not included: mute, solo,
 // its group, the master volume and master effects. The rendering runs from the track's first clip
 // to its last clip's end, plus up to RENDER_TAIL_S while plugins may still ring out (cut once the
 // sound has died away).

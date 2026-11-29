@@ -914,6 +914,36 @@ void testSaved() {
 
 }  // namespace
 
+// ================================================================ channel aftertouch: to the synth played in real time only
+void testAftertouch() {
+    Project project;
+    audio::Engine engine(project);
+    TrackPtr synth = project.addTrack(Kind::Midi);
+    synth->needsInstrument = false;
+    std::atomic_store(&synth->synth, subsynth::PatchPtr(std::make_shared<const subsynth::Patch>()));
+    TrackPtr classic = project.addTrack(Kind::Midi);  // (no patch: the classic voice, rendered ahead)
+    classic->needsInstrument = false;
+    TrackPtr current = synth;
+    midi_input::MidiInput input(engine, project, [&] { return current; }, nullptr);
+    auto fake = std::make_unique<Fake>();
+    Fake* f = fake.get();
+    f->add("Fake in 0", true);
+    input.hub.addBackend(std::move(fake));
+    input.hub.start(false);
+    int in0 = input.hub.find("Fake in 0", true)->slot;
+    std::vector<Event> seen;
+    f->play(in0, {0xD5, 80}, monoNow());  // (two bytes, channel 6)
+    input.hub.poll(seen);
+    CHECK(seen.size() == 1 && seen[0].type == Event::Pressure && seen[0].channel == 5 && seen[0].data2 == 80);
+    input.handle(seen[0]);
+    plugin_audio::Messages taken;
+    engine.liveNotes(synth.get())->take(256, engine.sr, taken);
+    CHECK(taken.size() == 1 && taken[0].type == plugin_audio::MidiMsg::Pressure && taken[0].value == 80);
+    current = classic;
+    input.handle(seen[0]);
+    CHECK(!engine.liveNotes(classic.get())->active());  // (nothing there to take it)
+}
+
 int main() {
     util::setDebug(false);
     testDense();
@@ -925,5 +955,6 @@ int main() {
     testJack();
     testClockIn();
     testSaved();
+    testAftertouch();
     TEST_MAIN_END();
 }

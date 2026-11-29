@@ -1,11 +1,15 @@
 // The built-in synth's effects chain (audio/synth/synth_effects.h): its controls' table, all Off a bit-exact
 // passthrough, each effect changing the sound, the delay's synced echoes and ping-pong, the tail's length,
 // the whole chain at its most for 5 s of noise, any frame count, the effects' Order (default: today's order, bit
-// for bit; reversed; ties), the Filter FX, the 1.1.0 keys kept, and how long 10 s of audio takes.
+// for bit; reversed; ties), the Filter FX, the 1.1.0 keys kept, how long 10 s of audio takes, and the real-time
+// mode (prepareAll + update: the same sound as prepare, nothing allocated on the audio thread, clear(), ringing()).
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <random>
 #include <set>
 #include <string>
@@ -17,6 +21,24 @@
 
 using namespace subsynth;
 using namespace subsynth::fx;
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmismatched-new-delete"  // (GCC sees the replaced new's malloc meet delete's free)
+#endif
+// every operator new and delete counted while countAllocations is set (this program's replace the library's; aligned
+// new is left out: nothing in the chain asks for it)
+static std::atomic<bool> countAllocations{false};
+static std::atomic<long> allocationsCounted{0};
+void* operator new(std::size_t size) {
+    if (countAllocations.load(std::memory_order_relaxed)) allocationsCounted++;
+    if (void* memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept {
+    if (memory && countAllocations.load(std::memory_order_relaxed)) allocationsCounted++;
+    std::free(memory);
+}
+void operator delete(void* memory, std::size_t) noexcept { operator delete(memory); }
 
 namespace {
 
@@ -504,6 +526,144 @@ void testTiming() {
     }
 }
 
+
+// the controls of test set `config`: 0 every effect On at its defaults, 1 every control at its highest, else every
+// control at random with some effects On (6..11: also the distortion On, of type config - 6)
+std::vector<double> configValues(int config, std::mt19937& random) {
+    std::vector<double> values = defaults();
+    for (int p = 0; p < FX_PARAMS; p++) {
+        const ParamInfo& info = fxInfo(p);
+        if (config == 1) values[p] = info.hi;
+        else if (config >= 2) values[p] = std::uniform_real_distribution<double>(info.lo, info.hi)(random);
+    }
+    for (auto& pair : ON_AND_ORDER)
+        if (config == 0 || config >= 2) values[pair[0]] = config == 0 || (config + pair[0]) % 3 != 0;
+    if (config >= 6) values[FX_DISTORTION_ON] = 1, values[FX_DISTORTION_TYPE] = config - 6;
+    return values;
+}
+
+// prepareAll, then update before every block of 512: bit for bit what prepare gives, at 48 and 96 kHz
+void testRealtimeMatchesPrepare() {
+    std::mt19937 random(11);
+    int same = 0;
+    for (int config = 0; config < 12; config++) {
+        std::vector<double> values = configValues(config, random);
+        int sampleRate = config % 2 ? 96000 : 48000;
+        std::vector<float> left, right;
+        testSignal(left, right);
+        std::vector<float> liveLeft = left, liveRight = right;
+        Chain offline, live;
+        offline.prepare(values.data(), sampleRate, 0.4);
+        live.prepareAll(sampleRate, 512);
+        for (int done = 0; done < (int)left.size(); done += 512) {
+            int count = std::min(512, (int)left.size() - done);
+            offline.process(left.data() + done, right.data() + done, count);
+            live.update(values.data(), 0.4);
+            live.process(liveLeft.data() + done, liveRight.data() + done, count);
+        }
+        bool identical = left == liveLeft && right == liveRight;
+        if (!identical) printf("  real time differs from prepare in set %d: largest %.3g\n", config,
+                               std::max(maxDifference(left, liveLeft), maxDifference(right, liveRight)));
+        same += identical;
+        CHECK(identical);
+    }
+    printf("  real time (prepareAll + update) as prepare, bit for bit: %d of 12 sets\n", same);
+}
+
+// prepareAll, then 10 s in blocks of 256 with every control (On toggles, Orders, types, the filter's model) set at
+// random before each block (the last 5 s every effect On), clear() now and then and ringing() each block: nothing
+// allocated or freed in update, process, clear or ringing; every sample finite
+void testRealtimeAllocatesNothing() {
+    const int sampleRate = 48000, block = 256;
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> noise(-0.5f, 0.5f);
+    Chain chain;
+    allocationsCounted = 0;
+    countAllocations = true;
+    chain.prepareAll(sampleRate, block);
+    countAllocations = false;
+    CHECK(allocationsCounted > 0);  // (the counting works: prepareAll allocates)
+    std::vector<double> values(FX_PARAMS);
+    std::vector<float> left(block), right(block);
+    bool finite = true;
+    double peak = 0;
+    int ringingBlocks = 0, blocks = 0;
+    allocationsCounted = 0;
+    for (int done = 0; done < sampleRate * 10; done += block, blocks++) {
+        for (int p = 0; p < FX_PARAMS; p++)
+            values[p] = std::uniform_real_distribution<double>(fxInfo(p).lo, fxInfo(p).hi)(random);
+        if (done >= sampleRate * 5)
+            for (auto& pair : ON_AND_ORDER) values[pair[0]] = 1;
+        for (int i = 0; i < block; i++) left[i] = noise(random), right[i] = noise(random);
+        countAllocations = true;
+        chain.update(values.data(), 0.2 + blocks % 7 * 0.1);
+        chain.process(left.data(), right.data(), block);
+        if (blocks % 100 == 99) chain.clear();
+        ringingBlocks += chain.ringing();
+        countAllocations = false;
+        double blockPeak = 0;
+        finite = allFinite(left, blockPeak) && allFinite(right, blockPeak) && finite;
+        peak = std::max(peak, blockPeak);
+    }
+    printf("  real time, every control at random each block for 10 s: %ld allocations, peak %.2f, ringing in %d of "
+           "%d blocks\n", allocationsCounted.load(), peak, ringingBlocks, blocks);
+    CHECK(allocationsCounted == 0);
+    CHECK(finite && peak < 1000);
+    CHECK(ringingBlocks > blocks / 2);
+}
+
+// ringing(): never with every effect Off; after sound, until the tail's seconds of silence (fxTailSeconds) have
+// passed; clear(): the delay's and reverb's tails silenced at once, not ringing; an effect switched Off and On again
+// starts from silence
+void testClearAndRinging() {
+    const int sampleRate = 48000, block = 512;
+    std::vector<double> values = defaults();
+    Chain chain;
+    chain.prepareAll(sampleRate, block);
+    std::vector<float> left(block), right(block);
+    // `blocks` blocks of a sine (sound) or of silence through the chain: the last block's peak
+    auto run = [&](int blocks, bool sound) {
+        double peak = 0;
+        for (int b = 0; b < blocks; b++) {
+            for (int i = 0; i < block; i++) left[i] = right[i] = sound ? (float)(0.5 * std::sin(i * 0.05)) : 0.0f;
+            chain.update(values.data(), 0.5);
+            chain.process(left.data(), right.data(), block);
+            allFinite(left, peak);
+        }
+        return peak;
+    };
+    run(10, true);
+    CHECK(!chain.ringing() && !chain.active());
+    values[FX_DELAY_ON] = values[FX_REVERB_ON] = 1, values[FX_DELAY_FEEDBACK] = 80;
+    run(20, true);
+    CHECK(chain.ringing() && chain.active());
+    double tailPeak = run(10, false);
+    CHECK(tailPeak > 1e-3 && chain.ringing());
+    chain.clear();
+    CHECK(!chain.ringing());
+    double clearedPeak = run(1, false);
+    printf("  clear(): the tail's peak %.4f before, %.3g after\n", tailPeak, clearedPeak);
+    CHECK(clearedPeak < 1e-9);
+    run(20, true);
+    int tailBlocks = (int)std::ceil(fxTailSeconds(values.data(), 0.5) * sampleRate / block);
+    run(tailBlocks - 2, false);
+    CHECK(chain.ringing());
+    run(3, false);
+    CHECK(!chain.ringing());
+    printf("  ringing(): %d blocks of silence (fxTailSeconds %.2f s)\n", tailBlocks, fxTailSeconds(values.data(), 0.5));
+    run(20, true);
+    values[FX_DELAY_ON] = values[FX_REVERB_ON] = 0;
+    run(1, false);
+    CHECK(!chain.ringing());
+    values[FX_DELAY_ON] = values[FX_REVERB_ON] = 1;
+    CHECK(run(1, false) < 1e-9);
+    Chain unprepared;  // (update and process before prepareAll: nothing, no harm)
+    unprepared.update(values.data(), 0.5);
+    unprepared.process(left.data(), right.data(), block);
+    unprepared.clear();
+    CHECK(!unprepared.active() && !unprepared.ringing());
+}
+
 }  // namespace
 
 int main() {
@@ -522,5 +682,8 @@ int main() {
     testReorder();
     testFilterEffect();
     testTiming();
+    testRealtimeMatchesPrepare();
+    testRealtimeAllocatesNothing();
+    testClearAndRinging();
     TEST_MAIN_END();
 }

@@ -4,8 +4,9 @@
 //
 // The GUI thread calls noteOn / noteOff; the audio thread (mixer) takes what arrived once per
 // buffer. A lock-free single-producer/single-consumer ring hands them over, so no lock is needed.
-// For the built-in synth and sampler the GUI thread renders the note (synth::renderNote, or the
-// track's NoteRender: sampler::noteRenderer) and the audio thread only copies it in, fading it out
+// A track playing a synth patch gets its notes as MIDI messages, as a VST instrument does (its LiveSynth plays them
+// in real time: live_synth_tracks.h). For the built-in synth's classic voice and the sampler the GUI thread renders
+// the note (synth::renderNote, or the track's NoteRender: sampler::noteRenderer) and the audio thread only copies it in, fading it out
 // quickly when the note is let go. A note held down (no length given) is rendered HOLD_S long and its
 // last LOOP_S repeat seamlessly until it is let go (loopable()); a sampler that doesn't loop plays the
 // sample to its end instead, and a one-shot sampler note plays to its end whether the key is let go or
@@ -157,8 +158,11 @@ public:
     // the bend wheel: value -8192..8191 (to a VST instrument), bending the built-in voices by `semitones`
     // (bendSemitones(value, the track's range)). False if the hand-over ring is full.
     bool pitchBend(int value, double semitones);
-    // a control change (number 0..127, value 0..127) for a VST instrument (the built-in ones have none)
+    // a control change (number 0..127, value 0..127) for a VST instrument or the synth played in real time (its
+    // mod wheel; the instruments rendered ahead have none)
     bool control(int number, int value);
+    // channel aftertouch (0..127), for the synth played in real time (as MIDI: MidiMsg::Pressure)
+    bool pressure(int value);
     void setRenderer(NoteRender render) { renderer_ = std::move(render); }
     void collect();  // free the audio of notes that have finished
     // --- MIDI effects that change timing (live_fx; see the top) ---
@@ -187,9 +191,9 @@ public:
 
 private:
     struct Item {
-        enum Kind { NoteItem, BendItem, ControlItem, KeyItem };
+        enum Kind { NoteItem, BendItem, ControlItem, KeyItem, PressureItem };
         Kind kind = NoteItem;
-        int value = 0;           // BendItem: -8192..8191; ControlItem: 0..127 (pitch: its number)
+        int value = 0;           // BendItem: -8192..8191; ControlItem: 0..127 (pitch: its number); PressureItem: 0..127
         double semitones = 0;    // BendItem
         bool on = false;
         int pitch = 0, velocity = 0;

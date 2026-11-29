@@ -3,8 +3,13 @@
 // the filter: the synth's own FilterUnit) set from a few of the patch's controls (fxInfo). Each effect's Order
 // (1..9) moves it in the chain (ties: the order above). Every effect is Off by default, so an old patch sounds
 // exactly as before.
-// Rendering is offline: prepare() makes and sets the effects that are On, process() never allocates.
+// Offline (a render): prepare() makes and sets the effects that are On, process() never allocates.
+// Real time (LiveSynth): prepareAll() (main thread) makes and allocates every effect; then, on the audio thread, each
+// block's update() switches them On and Off, orders and sets them, process() runs them, clear() silences them —
+// none of these allocates, locks or frees. An effect switched Off keeps its memory; one switched On starts silent.
+// The same values give the same sound, bit for bit, both ways.
 #pragma once
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -51,15 +56,31 @@ public:
 
     // makes and sets the effects that are On (nothing allocated for those Off); values indexed by FxParam
     void prepare(const double* fxValues, int sampleRate, double beatSeconds);
+    // (main thread) every effect made and allocated for this rate, all Off until update(); maxBlock: the host's
+    // largest block (any works: the effects are given at most 4096 frames at once, as in prepare)
+    void prepareAll(int sampleRate, int maxBlock);
+    // (audio thread, before each block) the effects On in these values switched on (from silence) and set, the rest
+    // off, all in their Order; no allocation
+    void update(const double* fxValues, double beatSeconds);
     // any effect On
     bool active() const;
     // in place, any frame count (in blocks the effects accept)
     void process(float* left, float* right, int frames);
+    // (audio thread) what every effect holds cleared: delay lines, reverb tails (all notes off, now)
+    void clear();
+    // anything may still be coming out: an effect On, and the last sound came in less than fxTailSeconds ago
+    // (an estimate: never shorter than the tail, so a caller may stop processing once it is false)
+    bool ringing() const;
 
 private:
     struct Stage;
+    // `running`: the stages On, in their Order (ties: the default order); no allocation (room for all reserved)
+    void orderRunning();
     std::vector<Stage> stages;
+    std::vector<Stage*> running;
     std::vector<float> dryLeft, dryRight;  // a block's input, for the effects mixed here (phaser, flanger)
+    int sampleRate = 0;
+    int64_t framesSinceSound = 0, tailFrames = 0;  // (for ringing(): frames since the input was last not silent)
 };
 
 // how long the chain rings after its input stops (delay echoes to -60 dB, reverb decay, a resonant comb filter's

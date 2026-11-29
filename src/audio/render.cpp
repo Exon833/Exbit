@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "audio/automation.h"
+#include "audio/live_synth_tracks.h"
 #include "audio/mixer.h"
 #include "audio/patch.h"
 #include "config.h"
@@ -123,6 +124,10 @@ std::optional<Rendered> renderTrack(Project& project, const TrackPtr& track, int
     std::vector<NoteEvent> events;
     std::vector<const Clip*> clipPtrs;
     for (auto& c : clips) clipPtrs.push_back(c.get());
+    // its synth patch played in real time: on a LiveSynth of its own (the track's plays on meanwhile)
+    std::shared_ptr<subsynth::LiveSynth> synth = !instrument && live_synth::playsLive(*track) ? live_synth::make(sr) : nullptr;
+    std::vector<subsynth::NoteEvent> synthEvents;
+    synthEvents.reserve(2048);
     auto cables = track->cables.get();
     auto effects = track->effects.get();
     struct Restore {  // (the audio thread starts afresh with its cables; nor does playing hear the tails)
@@ -148,6 +153,12 @@ std::optional<Rendered> renderTrack(Project& project, const TrackPtr& track, int
             patch::playInstruments(*track, messages.data(), messages.size(), buf, 2, n, sr, rackState, transport);
             for (auto& slot : instruments)
                 if (slot->failed) throw std::runtime_error(slot->name + " stopped: " + slot->error);
+        } else if (synth) {
+            noteMessages(clipPtrs.data(), clipPtrs.size(), true, pos, n, pos == start, messages, events);
+            live_synth::toEvents(messages.data(), messages.size(), n, synthEvents);
+            live_synth::play(*synth, aload(track->synth), synthEvents, buf[0], buf[1], n,
+                             tempoMap->beatSAt(std::max(0.0, (double)pos / sr)), track->bendRange);
+            if (i % 32 == 0) synth->idle();  // (the patches it stopped using: let go here, on this thread)
         } else {
             for (const Clip* c : clipPtrs) mixer::addClip(buf, 2, n, *c, pos);
             for (auto& [c, sound] : padClips) mixer::addClip(buf, 2, n, *c, pos, sound.get());
@@ -206,6 +217,9 @@ std::optional<std::vector<float>> renderMix(Project& project, int64_t start, int
     mixer::MixState st;
     st.compensate = true;
     st.pool = &pool;
+    st.ownSynths = true;  // (the synth played in real time: on LiveSynths of its own, the tracks' play on meanwhile)
+    for (auto& t : project.allTracks())
+        if (live_synth::playsLive(*t)) st.synths.emplace_back(t.get(), live_synth::make(sr));
     int64_t pos = first;
     // until the end, plus the time plugins with look-ahead hold the sound back (known as it plays)
     while (pos - first < total + latency) {

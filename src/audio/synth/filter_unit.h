@@ -92,6 +92,7 @@ struct CombFilter {
     int writeIndex = 0, mask = 0, response = RESPONSE_LOWPASS;
     double targetDelay = 2, delay = 2, smoothing = 1, feedback = 0, inputScale = 1, toneGain = 1, toneState = 0;
     bool primed = false;  // the delay jumps to its target on the first configure after a reset
+    void reserve(double sampleRate);  // the line long enough for 20 Hz at this rate (allocated only if shorter)
     void configure(const FilterSettings& settings);
     double process(double x);
     void reset();
@@ -122,6 +123,9 @@ struct PhaserFilter {
 
 class FilterUnit {  // one channel (the voice keeps one per channel)
 public:
+    // (main thread) every model's buffers allocated for rates up to this one: configure() and process() then never
+    // allocate, whatever model is switched to (without it, the comb allocates its line on its first configure)
+    void reserve(double maxSampleRate);
     void configure(const FilterSettings& settings);  // called every 16 frames (control rate): cheap
     double process(double input);                    // per sample, in double (the voice converts after its level)
     void reset();

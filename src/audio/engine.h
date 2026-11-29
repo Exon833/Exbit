@@ -40,7 +40,8 @@
 //
 // What the GUI must do:
 //   - call idle() now and then (every frame): frees what the audio thread let go of, drains a
-//     take being recorded into its Recorder, and publishes the tempo map (project.timing.publish());
+//     take being recorded into its Recorder, publishes the tempo map (project.timing.publish()), and
+//     gives the tracks playing the synth their LiveSynths (live_synth_tracks.h);
 //   - call patch::ensureStates(project) after adding tracks or changing cables, effects or racks;
 //   - replace PluginSlot::instance with std::atomic_store; process plugins on the GUI thread
 //     (renders, syncState) only inside an Engine::PluginsPaused.
@@ -313,6 +314,8 @@ private:
     void checkDropout(double now, int frames, double budget, bool underflow);
     void setError(const char* what);
     void keep(std::shared_ptr<const void> p);  // GUI thread: hold on to it a while, so the audio thread never frees it
+    void updateSynths();  // GUI thread: the tracks playing the synth given their LiveSynths (live_synth_tracks.h)
+    std::vector<std::weak_ptr<Track>> synthTracks_;  // (the tracks given one last time)
     void prepareScratch(int frames);
 
     std::unique_ptr<Stream> stream_, inputStream_;

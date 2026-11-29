@@ -38,6 +38,16 @@ void LfoState::start(int shapeToPlay, double offset, double fadeIn, int modeToRu
     seedLorenzPoint(seed, chaosX, chaosY, chaosZ);
 }
 
+// new settings while it runs (a knob turned while the note sounds): its phase, cycle, chaos point and clock kept
+void LfoState::reshape(int shapeToPlay, double offset, double fadeIn, int modeToRun, double loopAt,
+                       const LineShape* drawing) {
+    shape = shapeToPlay >= 0 && shapeToPlay < LFO_SHAPES ? shapeToPlay : LFO_SINE;
+    phaseOffset = finiteInRange(offset, 0, 1, 0);
+    fadeInSeconds = finiteInRange(fadeIn, 0, LONGEST_FADE_SECONDS, 0);
+    mode = modeToRun >= 0 && modeToRun < LFO_MODES ? modeToRun : LFO_MODE_REPEAT;
+    loopPoint = finiteInRange(loopAt, 0, LATEST_LOOP_POINT, 0.5), drawn = drawing;
+}
+
 // this block's value, then the phase (or chaos point) stepped on
 double LfoState::advance(double cyclesThisBlock, double secondsThisBlock) {
     const double cycles = finiteInRange(cyclesThisBlock, 0, MOST_CYCLES_PER_BLOCK, 0);

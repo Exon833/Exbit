@@ -22,11 +22,13 @@
 #include "audio/synth/filter_unit.h"
 #include "audio/synth/lfo.h"
 #include "audio/synth/lfo_line_shape.h"
+#include "audio/synth/live_synth.h"
 #include "audio/synth/oversampling.h"
 #include "audio/synth/random.h"
 #include "audio/synth/unison_stack.h"
 #include "audio/synth/wavetable.h"
 #include "audio/workers.h"
+#include "effects/effect.h"
 #include "core/util.h"
 
 namespace subsynth {
@@ -78,8 +80,10 @@ inline double wrap(double p) { return p - std::floor(p); }
 // sliding run keep the same top harmonic, never one past Nyquist.
 constexpr int TABLE = 2048;
 constexpr int DRAWN = -1;  // (oscillate's wave for it)
-std::vector<float> drawnTable(const std::vector<float>& drawn, double fMax, int sr) {
-    std::vector<fft::cd> x((size_t)TABLE);
+// (into out, TABLE + 1 values, and x its FFT's room: both reused, so a live voice allocates nothing)
+void drawnTableInto(const std::vector<float>& drawn, double fMax, int sr, std::vector<float>& out,
+                    std::vector<fft::cd>& x) {
+    x.resize((size_t)TABLE);  // (reserved: no allocation once it has its room)
     const size_t n = drawn.size();
     for (int i = 0; i < TABLE; i++) {
         double at = (double)i * n / TABLE;
@@ -98,10 +102,9 @@ std::vector<float> drawnTable(const std::vector<float>& drawn, double fMax, int 
     for (float v : drawn) drawnPeak = std::max(drawnPeak, (double)std::fabs(v));
     for (int i = 0; i < TABLE; i++) peak = std::max(peak, std::fabs(x[(size_t)i].real() / TABLE));
     double scale = peak > 1e-9 ? drawnPeak / peak : 0.0;  // (a flat line: silence)
-    std::vector<float> out((size_t)TABLE + 1);  // (one more: the first again, for interpolating at the end)
+    out.resize((size_t)TABLE + 1);  // (one more: the first again, for interpolating at the end)
     for (int i = 0; i < TABLE; i++) out[(size_t)i] = (float)(x[(size_t)i].real() / TABLE * scale);
     out[TABLE] = out[0];
-    return out;
 }
 
 // n frames of a wave into out (added at `gain`), its phase stepped on; `table`: a DRAWN wave's (drawnTable)
@@ -160,6 +163,7 @@ struct OscState {
     double phase[MAX_UNISON] = {};
     bool spectral = false;     // played from cycles (else the PolyBLEP shapes, as ever)
     bool modulates = false;    // another oscillator's FM or RM reads it (its mono output kept: `mono`)
+    bool cycleReady = false;   // (a cycle made since the voice started)
     std::vector<float> cycle, previous;
     wavetable::Spectrum spectrum;
     float mono[CONTROL] = {};  // its last block, mono, at full level (what FM and RM read, whatever its own level)
@@ -180,196 +184,317 @@ double glideShape(double along, double curve) {
     return (std::exp(p * along) - 1) / (std::exp(p) - 1);
 }
 
-// the voice as stereo frames into l / r (resized)
-void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::vector<float>& outL,
-                 std::vector<float>& outR) {
-    int64_t n = voice.gate + (int64_t)(tailS(P) * sr) + 1;
-    if (voice.cut >= 0) n = std::min(n, voice.cut + CUT_FADE);
-    n = std::max<int64_t>(n, 1);
-    outL.assign((size_t)n, 0.0f);
-    outR.assign((size_t)n, 0.0f);
-    const int unison = std::clamp((int)P[UNISON], 1, MAX_UNISON);  // (a patch made in code may hold anything)
-    int waves[OSCILLATORS];
-    for (int o = 0; o < OSCILLATORS; o++)
-        waves[o] = std::clamp((int)P[OSC[o].wave], 0, customWave());
-    if (P.drawn) waves[0] = DRAWN;
-    std::vector<float> table;  // (a Drawn synth's Osc 1: band-limited for the voice's highest pitch, as tuned)
-    if (P.drawn && P.drawn->size() >= 2) {
-        double top = voice.fromPitch;
-        for (const Part& pt : voice.parts) top = std::max(top, pt.pitch);
-        top += 12 * P[O1_OCT] + P[O1_SEMI] + (P[O1_FINE] + P[SPREAD] + std::abs(DRIFT_STATIC) + DRIFT_CENTS) / 100;
-        table = drawnTable(*P.drawn, 440.0 * std::pow(2.0, (top - 69) / 12), sr);
-    }
-    uint64_t rng = mix64(voice.seed);
-    uint64_t moreRng = mix64(voice.seed ^ 0x5bd1e9955bd1e995ULL);  // (what the synth grew: apart, so old voices stay)
+constexpr int64_t NEVER = INT64_MAX / 4;  // a gate not known yet (a note still held, played live)
+constexpr int MAX_PARTS = 64;             // a voice's notes kept at once (a long legato run: its oldest dropped)
 
-    // what modulates what
-    double base[PARAMS];
-    for (int p = 0; p < PARAMS; p++) base[p] = toNorm(p, P[p]);
+// A VOICE, worked out a CONTROL step at a time from its own start (the same steps however its frames are asked
+// for: offline all at once, live a block at a time). What comes from the patch (derive) is worked out again
+// whenever the patch is another one, so a knob turned while it sounds is heard in it; its phases, envelopes, LFOs,
+// filters and randomness carry on. Its gate and cut: known ahead (offline) or set when they happen (live).
+struct SynthVoice {
+    Voice v;                     // its notes (parts), gate (NEVER while held), cut, the pitch it glides from, seed
+    int key = -1;                // (live) the key its latest note plays: the one that lets it go
+    int sr = 48000;
+    double beatS = 0.5;
+    int64_t length = NEVER;      // frames it lasts (known once its gate is)
+    int64_t i0 = 0;              // its next step's first frame
+    int64_t produced = 0;        // frames handed out
+    float chunkL[CONTROL] = {}, chunkR[CONTROL] = {};
+    int chunkFrames = 0, chunkRead = 0;  // a step's frames, and how many of them handed out
+    // --- set when it starts ---
+    int startUnison = 1;
+    uint64_t rng = 0, moreRng = 0;
+    double rawDrift[MAX_UNISON] = {}, driftRate[4] = {}, driftPhase[4] = {};
+    ColoredNoise noise;
+    uint64_t lfoSeed = 0;
+    double randomSource = 0;
+    SamplePlayer samplePlayer;
+    bool sampleStarted = false;
+    Envelope env[ENVELOPES];
+    LfoState lfo[LFOS];
+    FilterUnit filterUnit[FILTERS][2];
+    OscState osc[OSCILLATORS];
+    size_t part = 0;
+    double pitchFrom = 0, gainFrom = 0, panFrom = 0, pitch = 0, gain = 0, pan = 0;
+    std::vector<float> table;        // (a Drawn synth's Osc 1: band-limited for the voice's highest pitch)
+    std::vector<fft::cd> tableWork;  // (its FFT's room)
+    bool drawn = false;
+    const std::vector<float>* drawnFrom = nullptr;
+    // --- from the patch (derive) ---
+    const Patch* derivedFrom = nullptr;
+    int unison = 1, waves[OSCILLATORS] = {};
+    double base[PARAMS] = {}, val[PARAMS] = {};
     struct Route { int source, target; double depth; const Mod* mod; };
-    Route routes[64];
+    Route routes[64] = {};
     int nRoutes = 0;
     bool modded[PARAMS] = {};
-    for (const Mod& m : P.mods)
-        if (nRoutes < 64 && !m.bypass && m.target >= 0 && m.target < PARAMS && m.source >= 0 && m.source < SOURCES) {
-            routes[nRoutes++] = {m.source, m.target, m.depth, &m};
-            modded[m.target] = true;
-        }
-    double val[PARAMS];
-    for (int p = 0; p < PARAMS; p++) val[p] = P[p];
-    // (an oscillator silent with nothing raising its level isn't worked out)
-    bool oscOn[OSCILLATORS];
-    for (int o = 0; o < OSCILLATORS; o++) oscOn[o] = P[OSC[o].level] > 0 || modded[OSC[o].level];
-    bool noiseOn = P[NOISE] > 0 || modded[NOISE];
-    // the sample oscillator: a sound loaded, and its level up (or raised by something)
-    const bool sampleOn = P.sample && !P.sample->left.empty() && (P[SMP_LEVEL] > 0 || modded[SMP_LEVEL]);
-    const int sampleDest = std::clamp((int)P[SMP_DEST], 0, 3);
-    const int noiseColor = std::clamp((int)P[NOISE_COLOR], 0, 2);
-
-    // where each sound goes: filter 1, filter 2, both, or past the filters (only what is used is summed: an old
-    // patch's sound takes the same additions, bit for bit)
-    int dest[OSCILLATORS + 1];
-    for (int o = 0; o <= OSCILLATORS; o++) dest[o] = std::clamp((int)P[o < OSCILLATORS ? OSC[o].dest : NOISE_DEST], 0, 3);
-    const bool filter2On = P[F2_ON] >= 0.5, serial = P[F_ROUTING] >= 0.5;
-    bool toFilter2 = false, toDirect = false;
-    for (int o = 0; o <= OSCILLATORS; o++)
-        if (o == OSCILLATORS ? noiseOn : oscOn[o]) {
-            toFilter2 |= dest[o] == TO_FILTER2 || dest[o] == TO_BOTH;
-            toDirect |= dest[o] == TO_DIRECT;
-        }
-    if (sampleOn) toFilter2 |= sampleDest == TO_FILTER2 || sampleDest == TO_BOTH, toDirect |= sampleDest == TO_DIRECT;
-
-    // each oscillator's warp (a phase warp, or FM / RM from another oscillator) and whether it plays from cycles
-    OscState osc[OSCILLATORS];
-    int warpOf[OSCILLATORS], modFrom[OSCILLATORS];
-    bool ringMod[OSCILLATORS];
-    for (int o = 0; o < OSCILLATORS; o++) {
-        int w = std::clamp((int)P[OSC[o].warp], 0, wavetable::PHASE_WARPS + 2 * (OSCILLATORS - 1) - 1);
-        warpOf[o] = w < wavetable::PHASE_WARPS ? w : wavetable::WARP_NONE;
-        modFrom[o] = -1, ringMod[o] = false;
-        if (w >= wavetable::PHASE_WARPS) {  // FM / RM: from the other oscillators, in their order
-            int k = w - wavetable::PHASE_WARPS, other = k % (OSCILLATORS - 1);
-            ringMod[o] = k >= OSCILLATORS - 1;
-            modFrom[o] = other >= o ? other + 1 : other;
-            if (oscOn[o]) osc[modFrom[o]].modulates = true;  // (a modulator runs even at level 0: heard only through o)
-        }
-        osc[o].spectral = waves[o] != DRAWN &&
-                          (waves[o] >= TABLE_WAVES || warpOf[o] != wavetable::WARP_NONE || modFrom[o] >= 0 ||
-                           std::clamp((int)P[OSC[o].morph], 0, wavetable::MORPHS - 1) != wavetable::MORPH_NONE);
-    }
-    // the order they are worked out in: an oscillator another one's FM / RM reads, first (the rest as ever)
-    int oscOrder[OSCILLATORS], ordered = 0;
-    for (int pass = 0; pass < 2; pass++)
-        for (int o = 0; o < OSCILLATORS; o++)
-            if ((modFrom[o] < 0) == (pass == 0)) oscOrder[ordered++] = o;
-
-    // the unison voices: start phases, places across the stereo field, fixed drift detunes
-    double uPan[MAX_UNISON], uDrift[MAX_UNISON], uStack[MAX_UNISON];
-    float uL[MAX_UNISON], uR[MAX_UNISON];
-    double weights[MAX_UNISON], weightSum = 0;
-    for (int u = 0; u < unison; u++) {
-        double place = unison > 1 ? 2.0 * u / (unison - 1) - 1 : 0.0;
-        weights[u] = P[UNISON_BLEND] >= 1 ? 1.0 : 1 - (1 - P[UNISON_BLEND]) * std::fabs(place);
-        weightSum += weights[u] * weights[u];
-    }
-    for (int u = 0; u < unison; u++) {
-        for (int o = 0; o < 2; o++) osc[o].phase[u] = unison > 1 ? unit(rng) * P[UNISON_PHASE] : 0.0;
-        osc[2].phase[u] = unison > 1 ? unit(moreRng) * P[UNISON_PHASE] : 0.0;
-        uPan[u] = unison > 1 ? P[UNISON_WIDTH] * (2.0 * u / (unison - 1) - 1) : 0.0;
-        uDrift[u] = (unit(rng) * 2 - 1) * DRIFT_STATIC * P[DRIFT];
-        uStack[u] = unisonStackSemitones((int)P[UNISON_STACK], u, unison);
-        double l, r;
-        note_props::panGains(uPan[u], l, r);
-        double norm = P[UNISON_BLEND] >= 1 ? 1 / std::sqrt((double)unison) : weights[u] / std::sqrt(weightSum);
-        uL[u] = (float)(l * norm), uR[u] = (float)(r * norm);
-    }
-    bool oscPanned = false;
-    for (int o = 0; o < OSCILLATORS; o++) oscPanned |= oscOn[o] && (P[OSC[o].pan] != 0 || modded[OSC[o].pan]);
-    // (a voice of one unison voice, unpanned, through filter 1 alone: one channel worked out, the other a copy)
-    bool stereo = unison > 1 || oscPanned || toFilter2 || toDirect || sampleOn;
-    double driftRate[4], driftPhase[4];
-    for (int k = 0; k < 4; k++) driftRate[k] = 0.08 + 0.35 * unit(rng), driftPhase[k] = unit(rng);
-    ColoredNoise noise;
-    noise.state = (uint32_t)(rng >> 32) | 1u;
-    uint64_t lfoSeed = mix64(rng);
-    const double randomSource = unit(moreRng);
-    SamplePlayer samplePlayer;
-    if (sampleOn) {  // (where it starts: Start of its length, or anywhere after it with Random start)
-        double length = (double)P.sample->left[0].size(), from = std::clamp(P[SMP_START], 0.0, 1.0);
-        if (P[SMP_RANDOM_START] >= 0.5) from += (1 - from) * unit(moreRng);
-        samplePlayer.start(from * length);
-    }
-
-    Envelope env[ENVELOPES];
-    for (int e = 0; e < ENVELOPES; e++) {
-        const EnvParams& ep = ENV[e];
-        env[e].start(P[ep.delay], P[ep.attack], P[ep.hold], P[ep.decay], P[ep.sustain], P[ep.release],
-                     P[ep.attackCurve], P[ep.curve], sr);
-    }
-    bool envUsed[ENVELOPES] = {true, true, false};  // (Env 3 only stepped when something listens)
-    LfoState lfo[LFOS];
-    double lfoRate[LFOS];
-    int lfoSync[LFOS];
-    bool lfoUsed[LFOS] = {true, false, false};
-    for (int r = 0; r < nRoutes; r++) {
-        if (routes[r].source == ENV3) envUsed[2] = true;
-        if (routes[r].source == LFO2) lfoUsed[1] = true;
-        if (routes[r].source == LFO3) lfoUsed[2] = true;
-    }
-    for (int l = 0; l < LFOS; l++) {
-        const LfoParams& lp = LFO_PARAMS[l];
-        lfoSync[l] = std::clamp((int)P[lp.sync], 0, 11);
-        bool retrig = P[lp.retrigger] >= 0.5;
-        lfoRate[l] = lfoSync[l] > 0 ? 1.0 / (SYNC_BEATS[lfoSync[l]] * std::max(1e-3, beatS)) : P[lp.rate];
-        double startPhase = retrig ? 0.0 : wrap(voice.startS * lfoRate[l]);
-        int64_t startCycle = retrig ? 0 : (int64_t)std::floor(voice.startS * lfoRate[l]);
-        uint64_t seed = l == 0 ? lfoSeed : mix64(moreRng + (uint64_t)l);
-        lfo[l].start((int)P[lp.shape], P[lp.phase], P[lp.fade], (int)P[lp.mode], seed, startPhase, startCycle,
-                     P[lp.loopPoint], P.lfoShapes[l].get());
-    }
+    bool oscOn[OSCILLATORS] = {}, noiseOn = false, sampleOn = false, filter2On = false, serial = false;
+    bool toFilter2 = false, toDirect = false, stereo = false;
+    int sampleDest = 0, noiseColor = 0, dest[OSCILLATORS + 1] = {};
+    int warpOf[OSCILLATORS] = {}, modFrom[OSCILLATORS] = {}, oscOrder[OSCILLATORS] = {};
+    bool ringMod[OSCILLATORS] = {};
+    double uPan[MAX_UNISON] = {}, uDrift[MAX_UNISON] = {}, uStack[MAX_UNISON] = {};
+    float uL[MAX_UNISON] = {}, uR[MAX_UNISON] = {};
+    bool envUsed[ENVELOPES] = {}, lfoUsed[LFOS] = {};
+    double lfoRate[LFOS] = {};
+    int lfoSync[LFOS] = {};
     double src[SOURCES] = {};
-    for (int m = 0; m < MACROS; m++) src[MACRO1_SOURCE + m] = P[MACRO1 + m];
-    src[RANDOM] = randomSource;
+    double outBase = OUT_GAIN;
 
-    FilterUnit filterUnit[FILTERS][2];
-    size_t part = 0;
-    const Part* p0 = &voice.parts[0];
-    double pitchFrom = voice.fromPitch, gainFrom = p0->gain, panFrom = p0->pan;
-    double pitch = voice.fromPitch, gain = p0->gain, pan = p0->pan;
-    // the sound of a block, by where it goes: filter 1, filter 2, past the filters
-    float bl[CONTROL], br[CONTROL], b2l[CONTROL], b2r[CONTROL], bdl[CONTROL], bdr[CONTROL];
-    // a Drawn synth: what is drawn is what is heard: no filter, and the canvas's height full scale (its top 0 dBFS
-    // at full velocity), where the other patches leave headroom (OUT_GAIN) for their resonance and unison
-    const bool drawn = !table.empty();
-    const double outBase = drawn ? 1.0 : OUT_GAIN;
+    // its buffers allocated (the main thread, before it plays live)
+    void reserve(double maxSampleRate) {
+        for (OscState& o : osc) {
+            o.cycle.reserve(wavetable::CYCLE + 3), o.previous.reserve(wavetable::CYCLE + 3);
+            o.spectrum.reserve(wavetable::HARMONICS + 1);
+        }
+        table.reserve(TABLE + 1), tableWork.resize(TABLE);
+        v.parts.reserve(MAX_PARTS);
+        for (auto& channels : filterUnit)
+            for (FilterUnit& unit : channels) unit.reserve(maxSampleRate);
+    }
 
-    for (int64_t i0 = 0; i0 < n; i0 += CONTROL) {
-        int m = (int)std::min<int64_t>(CONTROL, n - i0);
+    // frames handed out so far that are past `frame` (a gate or cut asked for after its step was worked out moves to
+    // the next step: live only, by under CONTROL frames)
+    int64_t notBefore(int64_t frame) const { return std::max(frame, i0); }
+
+    // its Drawn synth table for its highest pitch so far (as tuned)
+    void makeDrawnTable(const Patch& P) {
+        drawnFrom = P.drawn ? P.drawn.get() : nullptr;
+        drawn = false;
+        if (!P.drawn || P.drawn->size() < 2) return;
+        double top = v.fromPitch;
+        for (const Part& pt : v.parts) top = std::max(top, pt.pitch);
+        top += 12 * P[O1_OCT] + P[O1_SEMI] + (P[O1_FINE] + P[SPREAD] + std::abs(DRIFT_STATIC) + DRIFT_CENTS) / 100;
+        drawnTableInto(*P.drawn, 440.0 * std::pow(2.0, (top - 69) / 12), sr, table, tableWork);
+        drawn = true;
+    }
+
+    // what the voice takes from the patch: worked out when it starts, and again whenever the patch is another one
+    void derive(const Patch& P, bool starting) {
+        derivedFrom = &P;
+        unison = std::clamp((int)P[UNISON], 1, MAX_UNISON);  // (a patch made in code may hold anything)
+        for (int o = 0; o < OSCILLATORS; o++) waves[o] = std::clamp((int)P[OSC[o].wave], 0, customWave());
+        if (P.drawn) waves[0] = DRAWN;
+        if (!starting && (P.drawn ? P.drawn.get() : nullptr) != drawnFrom) makeDrawnTable(P);
+        for (int p = 0; p < PARAMS; p++) base[p] = toNorm(p, P[p]);
+        nRoutes = 0;
+        std::fill(modded, modded + PARAMS, false);
+        for (const Mod& m : P.mods)
+            if (nRoutes < 64 && !m.bypass && m.target >= 0 && m.target < PARAMS && m.source >= 0 && m.source < SOURCES) {
+                routes[nRoutes++] = {m.source, m.target, m.depth, &m};
+                modded[m.target] = true;
+            }
+        for (int p = 0; p < PARAMS; p++) val[p] = P[p];
+        // (an oscillator silent with nothing raising its level isn't worked out)
+        for (int o = 0; o < OSCILLATORS; o++) oscOn[o] = P[OSC[o].level] > 0 || modded[OSC[o].level];
+        noiseOn = P[NOISE] > 0 || modded[NOISE];
+        // the sample oscillator: a sound loaded, and its level up (or raised by something)
+        sampleOn = P.sample && !P.sample->left.empty() && (P[SMP_LEVEL] > 0 || modded[SMP_LEVEL]);
+        sampleDest = std::clamp((int)P[SMP_DEST], 0, 3);
+        noiseColor = std::clamp((int)P[NOISE_COLOR], 0, 2);
+        // where each sound goes: filter 1, filter 2, both, or past the filters (only what is used is summed: an old
+        // patch's sound takes the same additions, bit for bit)
+        for (int o = 0; o <= OSCILLATORS; o++) dest[o] = std::clamp((int)P[o < OSCILLATORS ? OSC[o].dest : NOISE_DEST], 0, 3);
+        filter2On = P[F2_ON] >= 0.5, serial = P[F_ROUTING] >= 0.5;
+        toFilter2 = toDirect = false;
+        for (int o = 0; o <= OSCILLATORS; o++)
+            if (o == OSCILLATORS ? noiseOn : oscOn[o]) {
+                toFilter2 |= dest[o] == TO_FILTER2 || dest[o] == TO_BOTH;
+                toDirect |= dest[o] == TO_DIRECT;
+            }
+        if (sampleOn) toFilter2 |= sampleDest == TO_FILTER2 || sampleDest == TO_BOTH, toDirect |= sampleDest == TO_DIRECT;
+        // each oscillator's warp (a phase warp, or FM / RM from another oscillator) and whether it plays from cycles
+        for (OscState& o : osc) o.modulates = false;
+        for (int o = 0; o < OSCILLATORS; o++) {
+            int w = std::clamp((int)P[OSC[o].warp], 0, wavetable::PHASE_WARPS + 2 * (OSCILLATORS - 1) - 1);
+            warpOf[o] = w < wavetable::PHASE_WARPS ? w : wavetable::WARP_NONE;
+            modFrom[o] = -1, ringMod[o] = false;
+            if (w >= wavetable::PHASE_WARPS) {  // FM / RM: from the other oscillators, in their order
+                int k = w - wavetable::PHASE_WARPS, other = k % (OSCILLATORS - 1);
+                ringMod[o] = k >= OSCILLATORS - 1;
+                modFrom[o] = other >= o ? other + 1 : other;
+                if (oscOn[o]) osc[modFrom[o]].modulates = true;  // (a modulator runs even at level 0: heard only through o)
+            }
+            osc[o].spectral = waves[o] != DRAWN &&
+                              (waves[o] >= TABLE_WAVES || warpOf[o] != wavetable::WARP_NONE || modFrom[o] >= 0 ||
+                               std::clamp((int)P[OSC[o].morph], 0, wavetable::MORPHS - 1) != wavetable::MORPH_NONE);
+        }
+        // the order they are worked out in: an oscillator another one's FM / RM reads, first (the rest as ever)
+        int ordered = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (int o = 0; o < OSCILLATORS; o++)
+                if ((modFrom[o] < 0) == (pass == 0)) oscOrder[ordered++] = o;
+        // the unison voices' places across the stereo field, blend, stack and drift detunes
+        double weights[MAX_UNISON], weightSum = 0;
+        for (int u = 0; u < unison; u++) {
+            double place = unison > 1 ? 2.0 * u / (unison - 1) - 1 : 0.0;
+            weights[u] = P[UNISON_BLEND] >= 1 ? 1.0 : 1 - (1 - P[UNISON_BLEND]) * std::fabs(place);
+            weightSum += weights[u] * weights[u];
+        }
+        for (int u = 0; u < unison; u++) {
+            uPan[u] = unison > 1 ? P[UNISON_WIDTH] * (2.0 * u / (unison - 1) - 1) : 0.0;
+            uDrift[u] = rawDrift[u] * DRIFT_STATIC * P[DRIFT];
+            uStack[u] = unisonStackSemitones((int)P[UNISON_STACK], u, unison);
+            double l, r;
+            note_props::panGains(uPan[u], l, r);
+            double norm = P[UNISON_BLEND] >= 1 ? 1 / std::sqrt((double)unison) : weights[u] / std::sqrt(weightSum);
+            uL[u] = (float)(l * norm), uR[u] = (float)(r * norm);
+        }
+        bool oscPanned = false;
+        for (int o = 0; o < OSCILLATORS; o++) oscPanned |= oscOn[o] && (P[OSC[o].pan] != 0 || modded[OSC[o].pan]);
+        // (a voice of one unison voice, unpanned, through filter 1 alone: one channel worked out, the other a copy)
+        bool wasStereo = stereo;
+        stereo = unison > 1 || oscPanned || toFilter2 || toDirect || sampleOn;
+        if (!starting && stereo && !wasStereo)  // (the right side taken up while it sounds: from where the left is)
+            for (auto& channels : filterUnit) channels[1] = channels[0];
+        envUsed[0] = envUsed[1] = true, envUsed[2] = false;  // (Env 3 only stepped when something listens)
+        lfoUsed[0] = true, lfoUsed[1] = lfoUsed[2] = false;
+        for (int r = 0; r < nRoutes; r++) {
+            if (routes[r].source == ENV3) envUsed[2] = true;
+            if (routes[r].source == LFO2) lfoUsed[1] = true;
+            if (routes[r].source == LFO3) lfoUsed[2] = true;
+        }
+        for (int l = 0; l < LFOS; l++) {
+            const LfoParams& lp = LFO_PARAMS[l];
+            lfoSync[l] = std::clamp((int)P[lp.sync], 0, 11);
+            lfoRate[l] = lfoSync[l] > 0 ? 1.0 / (SYNC_BEATS[lfoSync[l]] * std::max(1e-3, beatS)) : P[lp.rate];
+            if (!starting)
+                lfo[l].reshape((int)P[lp.shape], P[lp.phase], P[lp.fade], (int)P[lp.mode], P[lp.loopPoint],
+                               P.lfoShapes[l].get());
+        }
+        if (!starting)
+            for (int e = 0; e < ENVELOPES; e++) {
+                const EnvParams& ep = ENV[e];
+                env[e].retime(P[ep.delay], P[ep.attack], P[ep.hold], P[ep.decay], P[ep.sustain], P[ep.release],
+                              P[ep.attackCurve], P[ep.curve], sr);
+            }
+        for (int m = 0; m < MACROS; m++) src[MACRO1_SOURCE + m] = P[MACRO1 + m];
+        drawn = drawn && P.drawn;
+        outBase = drawn ? 1.0 : OUT_GAIN;
+    }
+
+    // a new voice: its notes, and everything random from its seed (in the order the voice always drew it)
+    void start(const Patch& P, const Voice& voice, int sampleRate, double beatSeconds) {
+        start(P, voice, voice.parts.data(), voice.parts.size(), sampleRate, beatSeconds);
+    }
+    // (the notes apart from the rest: a live voice's one note, into its own reserved list: nothing allocated)
+    void start(const Patch& P, const Voice& voice, const Part* parts, size_t partCount, int sampleRate, double beatSeconds) {
+        sr = sampleRate, beatS = beatSeconds;
+        v.parts.clear();
+        for (size_t k = 0; k < partCount; k++) v.parts.push_back(parts[k]);
+        v.start = voice.start, v.gate = voice.gate, v.cut = voice.cut, v.fromPitch = voice.fromPitch;
+        v.startS = voice.startS, v.seed = voice.seed;
+        length = NEVER, i0 = 0, produced = 0, chunkFrames = chunkRead = 0;
+        stereo = false;
+        startUnison = std::clamp((int)P[UNISON], 1, MAX_UNISON);
+        drawnFrom = nullptr, drawn = false;
+        makeDrawnTable(P);
+        rng = mix64(v.seed);
+        moreRng = mix64(v.seed ^ 0x5bd1e9955bd1e995ULL);  // (what the synth grew: apart, so old voices stay)
+        uint64_t laterRng = mix64(v.seed ^ 0x2545f4914f6cdd1dULL);  // (unison voices added while it sounds)
+        for (OscState& o : osc) o.cycleReady = false;
+        for (int u = 0; u < startUnison; u++) {
+            for (int o = 0; o < 2; o++) osc[o].phase[u] = startUnison > 1 ? unit(rng) * P[UNISON_PHASE] : 0.0;
+            osc[2].phase[u] = startUnison > 1 ? unit(moreRng) * P[UNISON_PHASE] : 0.0;
+            rawDrift[u] = unit(rng) * 2 - 1;
+        }
+        for (int u = startUnison; u < MAX_UNISON; u++) {
+            for (OscState& o : osc) o.phase[u] = unit(laterRng);
+            rawDrift[u] = unit(laterRng) * 2 - 1;
+        }
+        derive(P, true);
+        for (int k = 0; k < 4; k++) driftRate[k] = 0.08 + 0.35 * unit(rng), driftPhase[k] = unit(rng);
+        noise = ColoredNoise();
+        noise.state = (uint32_t)(rng >> 32) | 1u;
+        lfoSeed = mix64(rng);
+        randomSource = unit(moreRng);
+        sampleStarted = false;
+        if (sampleOn) {  // (where it starts: Start of its length, or anywhere after it with Random start)
+            double from = std::clamp(P[SMP_START], 0.0, 1.0);
+            if (P[SMP_RANDOM_START] >= 0.5) from += (1 - from) * unit(moreRng);
+            samplePlayer.start(from * (double)P.sample->left[0].size());
+            sampleStarted = true;
+        }
+        for (int e = 0; e < ENVELOPES; e++) {
+            const EnvParams& ep = ENV[e];
+            env[e].start(P[ep.delay], P[ep.attack], P[ep.hold], P[ep.decay], P[ep.sustain], P[ep.release],
+                         P[ep.attackCurve], P[ep.curve], sr);
+        }
+        for (int l = 0; l < LFOS; l++) {
+            const LfoParams& lp = LFO_PARAMS[l];
+            bool retrig = P[lp.retrigger] >= 0.5;
+            double startPhase = retrig ? 0.0 : wrap(v.startS * lfoRate[l]);
+            int64_t startCycle = retrig ? 0 : (int64_t)std::floor(v.startS * lfoRate[l]);
+            uint64_t seed = l == 0 ? lfoSeed : mix64(moreRng + (uint64_t)l);
+            lfo[l].start((int)P[lp.shape], P[lp.phase], P[lp.fade], (int)P[lp.mode], seed, startPhase, startCycle,
+                         P[lp.loopPoint], P.lfoShapes[l].get());
+        }
+        std::fill(src, src + SOURCES, 0.0);
+        for (int m = 0; m < MACROS; m++) src[MACRO1_SOURCE + m] = P[MACRO1 + m];
+        src[RANDOM] = randomSource;
+        for (auto& channels : filterUnit)
+            for (FilterUnit& unit : channels) unit.reset();
+        part = 0;
+        const Part& p0 = v.parts[0];
+        pitchFrom = v.fromPitch, gainFrom = p0.gain, panFrom = p0.pan;
+        pitch = v.fromPitch, gain = p0.gain, pan = p0.pan;
+    }
+
+    // let go at `frame` of the voice (its envelopes' releases), its length from then on known
+    void release(const Patch& P, int64_t frame) {
+        if (v.gate != NEVER) return;
+        v.gate = notBefore(frame);
+        length = std::min(length, v.gate + (int64_t)(tailS(P) * sr) + 1);
+    }
+    // cut off from `frame` (faded out over CUT_FADE): taken over by another note
+    void cutAt(int64_t frame) {
+        if (v.cut >= 0) return;
+        v.cut = notBefore(frame);
+        length = std::min(length, v.cut + CUT_FADE);
+    }
+    bool finished() const { return produced >= length; }
+    // a note joining the voice at its present frame (legato, a slide): it glides there
+    void addPart(double newPitch, double newGain, double newPan, double glideS) {
+        if (v.parts.size() >= (size_t)MAX_PARTS) {  // (the oldest note, long done, makes room)
+            v.parts.erase(v.parts.begin());
+            if (part > 0) part--;
+        }
+        v.parts.push_back({notBefore(produced), newPitch, newGain, newPan, glideS});
+    }
+
+    // the next CONTROL frames into chunkL / chunkR (live: bend, the mod wheel and aftertouch as they are now)
+    void step(const Patch& P, const double* live) {
+        if (&P != derivedFrom) derive(P, false);
+        const int m = (int)std::min<int64_t>(CONTROL, length - i0);
+        float* outL = chunkL;
+        float* outR = chunkR;
         // --- the notes: which part, its glide ---
-        while (part + 1 < voice.parts.size() && i0 >= voice.parts[part + 1].at) {
+        while (part + 1 < v.parts.size() && i0 >= v.parts[part + 1].at) {
             part++;
             pitchFrom = pitch, gainFrom = gain, panFrom = pan;
         }
-        const Part& pt = voice.parts[part];
+        const Part& pt = v.parts[part];
         double glideF = pt.glideS * sr;
         double along = glideF >= 1 ? std::min(1.0, (double)(i0 - pt.at) / glideF) : 1.0;
         if (P[GLIDE_CURVE] != 0) along = glideShape(along, P[GLIDE_CURVE]);
         pitch = pitchFrom + (pt.pitch - pitchFrom) * along;
         gain = gainFrom + (pt.gain - gainFrom) * along;
         pan = panFrom + (pt.pan - panFrom) * along;
+        const double heard = live[1] != 0 ? pitch + live[1] : pitch;  // (bent: live[1], semitones)
 
         // --- the modulation sources (Env 1 as it is now, the other envelopes stepped a block, the LFOs) ---
         src[ENV1] = env[0].level;
         for (int e = 1; e < ENVELOPES; e++) {
             if (!envUsed[e]) continue;
             for (int k = 0; k < m; k++) {
-                if (i0 + k == voice.gate) env[e].letGo();
+                if (i0 + k == v.gate) env[e].letGo();
                 env[e].next();
             }
             src[ENV_SOURCE[e]] = env[e].level;
         }
         src[VELOCITY] = pt.gain;
         src[KEY] = pt.pitch / 127;
+        src[MODWHEEL] = live[0], src[BEND] = live[2], src[PRESSURE] = live[3];
         for (int l = 0; l < LFOS; l++) {
             if (!lfoUsed[l]) continue;
             const int rateParam = LFO_PARAMS[l].rate;
@@ -380,7 +505,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
                     if (routes[r].target == rateParam) nr += routes[r].depth * routedValue(*routes[r].mod, src[routes[r].source]);
                 rate = fromNorm(rateParam, nr);
             }
-            if (voice.gate >= i0 && voice.gate < i0 + m) lfo[l].release();  // (let go: Sustain and Loop hold play on)
+            if (v.gate >= i0 && v.gate < i0 + m) lfo[l].release();  // (let go: Sustain and Loop hold play on)
             src[LFO_SOURCE[l]] = lfo[l].advance(rate * m / sr, (double)m / sr);
         }
         if (nRoutes) {
@@ -401,10 +526,12 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         double driftOct = P[DRIFT] > 0 ? val[DRIFT] * DRIFT_OCT * (0.6 * drift(2) + 0.4 * drift(3)) : 0.0;
 
         // --- the oscillators, a block ---
+        float bl[CONTROL], br[CONTROL], b2l[CONTROL], b2r[CONTROL], bdl[CONTROL], bdr[CONTROL];
         std::fill(bl, bl + m, 0.0f);
         std::fill(br, br + m, 0.0f);
         if (toFilter2) std::fill(b2l, b2l + m, 0.0f), std::fill(b2r, b2r + m, 0.0f);
         if (toDirect) std::fill(bdl, bdl + m, 0.0f), std::fill(bdr, bdr + m, 0.0f);
+        const float* drawnTable = drawn ? table.data() : nullptr;
         for (int oi = 0; oi < OSCILLATORS; oi++) {
             const int o = oscOrder[oi];
             OscState& os = osc[o];
@@ -412,7 +539,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
             const OscParams& op = OSC[o];
             double level = std::clamp(val[op.level], 0.0, 1.0);
             if (level <= 0 && !os.modulates) continue;
-            double semis = pitch + 12 * P[op.octave] + val[op.semi] + (val[op.fine] + driftCents) / 100;
+            double semis = heard + 12 * P[op.octave] + val[op.semi] + (val[op.fine] + driftCents) / 100;
             double width = std::clamp(val[op.width], 0.05, 0.95);
             float panL = 1, panR = 1;
             if (P[op.pan] != 0 || modded[op.pan]) {
@@ -422,7 +549,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
             }
             float *toL = dest[o] == TO_FILTER2 ? b2l : dest[o] == TO_DIRECT ? bdl : bl;
             float *toR = dest[o] == TO_FILTER2 ? b2r : dest[o] == TO_DIRECT ? bdr : br;
-            if (os.spectral && (i0 % SPECTRAL_BLOCK == 0 || os.cycle.empty())) {
+            if (os.spectral && (i0 % SPECTRAL_BLOCK == 0 || !os.cycleReady)) {
                 // a new band-limited cycle for this stretch: the frame (or classic wave) as modulated now, morphed,
                 // with no harmonic past Nyquist at the highest unison voice's pitch and the warp's speed-up
                 int wave = waves[o];
@@ -440,7 +567,8 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
                 int maxHarmonic = std::clamp((int)std::floor(0.5 * sr / std::max(1.0, topHz)), 1, wavetable::HARMONICS);
                 std::swap(os.previous, os.cycle);
                 wavetable::bandLimitedCycle(os.spectrum, maxHarmonic, os.cycle);
-                if (os.previous.empty()) os.previous = os.cycle;
+                if (!os.cycleReady) os.previous = os.cycle;
+                os.cycleReady = true;
             }
             const double warpAmount = std::clamp(val[op.warpAmount], 0.0, 1.0);
             const float* fm = modFrom[o] >= 0 ? osc[modFrom[o]].mono : nullptr;
@@ -451,18 +579,18 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
                 double dt = std::min(0.45, f / sr);
                 float gl = (float)level * (stereo ? uL[u] : 1.0f), gr = (float)level * (stereo ? uR[u] : 1.0f);
                 if (panL != 1 || panR != 1) gl *= panL, gr *= panR;
-                if (waves[o] == DRAWN && table.empty()) continue;  // (a drawn wave of under 2 points: silent)
+                if (waves[o] == DRAWN && !drawn) continue;  // (a drawn wave of under 2 points: silent)
                 if (!os.spectral) {
                     if (os.modulates) {  // (its mono copy for FM / RM: the same phases, stepped separately)
                         double copy = os.phase[u];
                         float scratch[CONTROL];
-                        oscillate(waves[o], copy, dt, width, 1.0f / unison, 0.0f, os.mono, scratch, m, table.data());
+                        oscillate(waves[o], copy, dt, width, 1.0f / unison, 0.0f, os.mono, scratch, m, drawnTable);
                     }
                     if (dest[o] == TO_BOTH) {  // (the same again into filter 2: its phase stepped once)
                         double copy = os.phase[u];
-                        oscillate(waves[o], copy, dt, width, gl, gr, b2l, b2r, m, table.data());
+                        oscillate(waves[o], copy, dt, width, gl, gr, b2l, b2r, m, drawnTable);
                     }
-                    oscillate(waves[o], os.phase[u], dt, width, gl, gr, toL, toR, m, table.data());
+                    oscillate(waves[o], os.phase[u], dt, width, gl, gr, toL, toR, m, drawnTable);
                     continue;
                 }
                 double p = os.phase[u];
@@ -471,13 +599,13 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
                     if (warpOf[o] != wavetable::WARP_NONE) read = wavetable::warpPhase(warpOf[o], warpAmount, p, warpGain);
                     if (fm && !ringMod[o]) read += fm[k] * warpAmount * warpAmount * FM_DEPTH;
                     float fade = (float)((i0 % SPECTRAL_BLOCK + k) / (double)SPECTRAL_BLOCK);
-                    float v = wavetable::readCycle(os.previous.data(), read) * (1 - fade) +
+                    float s = wavetable::readCycle(os.previous.data(), read) * (1 - fade) +
                               wavetable::readCycle(os.cycle.data(), read) * fade;
-                    v *= (float)warpGain;
-                    if (fm && ringMod[o]) v *= (float)(1 - warpAmount + warpAmount * fm[k]);
-                    toL[k] += v * gl, toR[k] += v * gr;
-                    if (dest[o] == TO_BOTH) b2l[k] += v * gl, b2r[k] += v * gr;
-                    if (os.modulates) os.mono[k] += v / unison;  // (FM and RM read it at full level)
+                    s *= (float)warpGain;
+                    if (fm && ringMod[o]) s *= (float)(1 - warpAmount + warpAmount * fm[k]);
+                    toL[k] += s * gl, toR[k] += s * gr;
+                    if (dest[o] == TO_BOTH) b2l[k] += s * gl, b2r[k] += s * gr;
+                    if (os.modulates) os.mono[k] += s / unison;  // (FM and RM read it at full level)
                     p += dt;
                     if (p >= 1) p -= 1;
                 }
@@ -494,16 +622,19 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
                 if (d == TO_BOTH) b2l[k] += w, b2r[k] += w;
             }
         }
-
         if (sampleOn) {
+            if (!sampleStarted) {  // (a sound loaded, or its level raised, while the note sounds: from its Start)
+                samplePlayer.start(std::clamp(P[SMP_START], 0.0, 1.0) * (double)P.sample->left[0].size());
+                sampleStarted = true;
+            }
             float level = (float)std::clamp(val[SMP_LEVEL], 0.0, 1.0);
-            double semis = (P[SMP_KEYTRACK] >= 0.5 ? pitch - 60 : 0.0) + val[SMP_TRANSPOSE] + val[SMP_TUNE] / 100;
+            double semis = (P[SMP_KEYTRACK] >= 0.5 ? heard - 60 : 0.0) + val[SMP_TRANSPOSE] + val[SMP_TUNE] / 100;
             double rate = std::pow(2.0, semis / 12) * P.sample->sampleRate / sr;
             double l, r;
             note_props::panGains(std::clamp(val[SMP_PAN], -1.0, 1.0), l, r);
             float sl[CONTROL] = {}, sr2[CONTROL] = {};
             samplePlayer.render(*P.sample, rate, P[SMP_LOOP] >= 0.5, P[SMP_BOUNCE] >= 0.5, level * (float)(l * std::sqrt(2.0)),
-                                level * (float)(r * std::sqrt(2.0)), sl, sr2, m);
+                                level * (float)(r * std::sqrt(2.0)), sl, sr2, m, P[SMP_LOOP_START], P[SMP_LOOP_END]);
             for (int k = 0; k < m; k++) {
                 if (sampleDest == TO_FILTER2 || sampleDest == TO_BOTH) b2l[k] += sl[k], b2r[k] += sr2[k];
                 if (sampleDest == TO_FILTER1 || sampleDest == TO_BOTH) bl[k] += sl[k], br[k] += sr2[k];
@@ -513,7 +644,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
 
         // --- the filters ---
         FilterSettings fs[FILTERS];
-        double mix[FILTERS];
+        double mix[FILTERS] = {1, 1};
         for (int f = 0; f < FILTERS; f++) {
             if (f == 1 && !filter2On) continue;
             const FilterParams& fp = FILTER[f];
@@ -544,7 +675,7 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
         double out = outBase * velocityGain * dsp::dbToGain(val[OUTPUT], -1000);
         for (int k2 = 0; k2 < m; k2++) {
             int64_t i = i0 + k2;
-            if (i == voice.gate) env[0].letGo();
+            if (i == v.gate) env[0].letGo();
             double envelope = env[0].next();
             double yl = drawn ? bl[k2] : filtered(0, 0, bl[k2]);
             double yr = !stereo ? yl : drawn ? br[k2] : filtered(0, 1, br[k2]);
@@ -556,11 +687,48 @@ void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::
             }
             if (toDirect) yl += bdl[k2], yr += bdr[k2];
             double level = out * envelope;
-            if (voice.cut >= 0 && i >= voice.cut) level *= std::max(0.0, 1.0 - (double)(i - voice.cut) / CUT_FADE);
-            outL[(size_t)i] = (float)(yl * level * nl);
-            outR[(size_t)i] = (float)(yr * level * nr);
+            if (v.cut >= 0 && i >= v.cut) level *= std::max(0.0, 1.0 - (double)(i - v.cut) / CUT_FADE);
+            outL[k2] = (float)(yl * level * nl);
+            outR[k2] = (float)(yr * level * nr);
         }
+        i0 += m;
+        chunkFrames = m, chunkRead = 0;
     }
+
+    // up to `frames` of it into l / r (add: summed into them; else written), stepping as it needs to; the frames
+    // given (fewer once it is over)
+    int render(const Patch& P, const double* live, float* l, float* r, int frames, bool add) {
+        int done = 0;
+        while (done < frames) {
+            if (chunkRead == chunkFrames) {
+                if (i0 >= length) break;
+                step(P, live);
+            }
+            int take = std::min(frames - done, chunkFrames - chunkRead);
+            for (int k = 0; k < take; k++) {
+                if (add) l[done + k] += chunkL[chunkRead + k], r[done + k] += chunkR[chunkRead + k];
+                else l[done + k] = chunkL[chunkRead + k], r[done + k] = chunkR[chunkRead + k];
+            }
+            done += take, chunkRead += take, produced += take;
+        }
+        return done;
+    }
+};
+
+// the voice as stereo frames into l / r (resized): its gate and cut known ahead (an offline render)
+void renderVoice(const Patch& P, const Voice& voice, int sr, double beatS, std::vector<float>& outL,
+                 std::vector<float>& outR) {
+    int64_t n = voice.gate + (int64_t)(tailS(P) * sr) + 1;
+    if (voice.cut >= 0) n = std::min(n, voice.cut + CUT_FADE);
+    n = std::max<int64_t>(n, 1);
+    outL.assign((size_t)n, 0.0f);
+    outR.assign((size_t)n, 0.0f);
+    auto sv = std::make_unique<SynthVoice>();
+    sv->reserve(sr);
+    sv->start(P, voice, sr, beatS);
+    sv->v.gate = voice.gate, sv->v.cut = voice.cut, sv->length = n;
+    const double live[4] = {0, 0, 0, 0};
+    sv->render(P, live, outL.data(), outR.data(), (int)n, false);
 }
 
 // glides per octave (Voice ▸ Per octave): each part's glide time scaled by the octaves it travels
@@ -785,6 +953,292 @@ std::vector<float> renderNote(const Patch& patch, int pitch, int velocity, doubl
     for (size_t i = 0; i < l.size(); i++) out[2 * i] = l[i], out[2 * i + 1] = r[i];
     out = fx::processedStereo(&patch.v[FX_FIRST], sr, beatS, std::move(out));
     return out;
+}
+
+// =================================================================================================
+// LiveSynth: the synth in real time (synth/live_synth.h)
+// =================================================================================================
+
+struct LiveSynth::Impl {
+    static constexpr int RETIRED = 32;    // patches waiting to be let go on the main thread
+    std::vector<SynthVoice> pool;         // every voice, made at prepare
+    int order[MAX_VOICES] = {};           // the sounding ones (indices into pool), in the order they started
+    int active = 0;
+    int sampleRate = 48000, maxBlock = 0, factor = 1;
+    std::vector<float> mixL, mixR;        // the voices summed (at the working rate: factor x the block)
+    effects::Filters down;                // (2x oversampled: the low-pass before every other frame is kept)
+    fx::Chain chain;
+    PatchPtr patch;                       // the patch playing (kept: never freed here)
+    std::array<PatchPtr, RETIRED> retired;
+    std::atomic<int> retiredHead{0}, retiredTail{0};  // (written by the audio thread / the main thread)
+    double live[4] = {0, 0, 0, 0};        // the mod wheel, bend in semitones, bend -1…1, aftertouch
+    double bend = 0;                      // -1…1 as it came
+    int held[128] = {};                   // keys held, in the order they were pressed (mono's newest last)
+    int heldCount = 0;
+    double keyPitch[128] = {}, keyGain[128] = {}, keyPan[128] = {};  // each held key's note (mono goes back to it)
+    double lastPitch = -1;                // the note before (glides start there)
+    int lastKey = -1;
+    int mono = -1;                        // mono's voice (index into pool), -1: none
+    int64_t clock = 0;                    // frames played (at the working rate): free-running LFOs' time
+    uint64_t notes = 0;                   // notes started (each voice's seed)
+    bool fxReady = false;
+
+    // a patch it no longer plays: handed to the main thread to let go (false: no room yet, so it isn't let go of)
+    bool retire(PatchPtr old) {
+        int head = retiredHead.load(std::memory_order_relaxed);
+        if (head - retiredTail.load(std::memory_order_acquire) >= RETIRED) return false;
+        retired[(size_t)(head % RETIRED)] = std::move(old);
+        retiredHead.store(head + 1, std::memory_order_release);
+        return true;
+    }
+
+    // a free voice (a sounding one cut at once when every one is taken: a click, at MAX_VOICES notes)
+    int freeVoice() {
+        bool used[MAX_VOICES] = {};
+        for (int k = 0; k < active; k++) used[order[k]] = true;
+        for (int i = 0; i < MAX_VOICES; i++)
+            if (!used[i]) return i;
+        int oldest = order[0];
+        for (int k = 1; k < active; k++) order[k - 1] = order[k];
+        active--;
+        if (mono == oldest) mono = -1;
+        return oldest;
+    }
+
+    // over the patch's polyphony: a sounding voice cut to make room (one let go first, the earliest; else by Steal)
+    void makeRoom(const Patch& P) {
+        int limit = POLYPHONY_VOICES[std::clamp((int)P[POLYPHONY], 0, 10)];
+        if (limit <= 0) return;
+        int sounding = 0;
+        for (int k = 0; k < active; k++) sounding += pool[(size_t)order[k]].v.cut < 0;
+        const int steal = std::clamp((int)P[STEAL], 0, 2);
+        while (sounding >= limit) {
+            int pick = -1;
+            for (int k = 0; k < active; k++) {
+                const SynthVoice& a = pool[(size_t)order[k]];
+                if (a.v.cut >= 0) continue;
+                if (pick < 0) { pick = order[k]; continue; }
+                const SynthVoice& b = pool[(size_t)pick];
+                bool aLetGo = a.v.gate != NEVER, bLetGo = b.v.gate != NEVER;
+                if (aLetGo != bLetGo) {
+                    if (aLetGo) pick = order[k];
+                    continue;
+                }
+                bool better = aLetGo ? a.v.gate < b.v.gate
+                              : steal == STEAL_LOWEST ? a.v.parts.back().pitch < b.v.parts.back().pitch
+                              : steal == STEAL_HIGHEST ? a.v.parts.back().pitch > b.v.parts.back().pitch
+                                                       : false;  // (the oldest: the first found)
+                if (better) pick = order[k];
+            }
+            if (pick < 0) break;
+            pool[(size_t)pick].cutAt(pool[(size_t)pick].produced);
+            sounding--;
+        }
+    }
+
+    // a glide's time from `from` to `to` (Per octave: by the octaves it travels)
+    double glideTime(const Patch& P, double seconds, double from, double to) const {
+        return P[GLIDE_SCALE] >= 0.5 ? seconds * std::fabs(to - from) / 12 : seconds;
+    }
+
+    // a new voice playing `pitch`, gliding from `from` over glideS
+    void startVoice(const Patch& P, int key, double pitch, double gain, double pan, double from, double glideS) {
+        int index = freeVoice();
+        SynthVoice& sv = pool[(size_t)index];
+        Part first{0, pitch, gain, pan, glideS};
+        Voice meta;  // (its notes apart: an empty list allocates nothing)
+        meta.fromPitch = from, meta.startS = (double)clock / (sampleRate * factor);
+        meta.seed = mix64(++notes * 0x9e3779b97f4a7c15ULL ^ (uint64_t)key), meta.gate = NEVER, meta.cut = -1;
+        sv.start(P, meta, &first, 1, sampleRate * factor, beatS);
+        sv.key = key;
+        order[active++] = index;
+    }
+    double beatS = 0.5;
+
+    // a key pressed
+    void noteOn(const Patch& P, const NoteEvent& e) {
+        const int key = std::clamp(e.key, 0, 127);
+        const double pitch = key + e.fine / 100, gain = std::clamp(e.velocity, 1.0, 127.0) / 127, pan = e.pan;
+        const double glide = P[GLIDE];
+        const bool legatoOnly = P[GLIDE_LEGATO] >= 0.5;
+        const bool lastHeld = lastKey >= 0 && isHeld(lastKey);
+        keyPitch[key] = pitch, keyGain[key] = gain, keyPan[key] = pan;
+        if (P[MONO] >= 0.5) {
+            SynthVoice* sv = mono >= 0 ? &pool[(size_t)mono] : nullptr;
+            if (sv && heldCount > 0 && sv->v.gate == NEVER && sv->v.cut < 0) {  // legato: the voice glides on
+                double g = glide > 0 || e.slide ? std::max(glide, e.slide ? note_props::GLIDE_S : 0.0) : 0.0;
+                sv->addPart(pitch, gain, pan, glideTime(P, g, lastPitch, pitch));
+                sv->key = key;
+            } else {
+                if (sv && !sv->finished()) sv->cutAt(sv->produced);
+                bool glides = lastPitch >= 0 && ((glide > 0 && !legatoOnly) || e.slide);
+                double g = glides ? std::max(glide, e.slide ? note_props::GLIDE_S : 0.0) : 0.0;
+                startVoice(P, key, pitch, gain, pan, glides ? lastPitch : pitch, glideTime(P, g, lastPitch, pitch));
+                mono = order[active - 1];
+            }
+        } else {
+            SynthVoice* takeOver = nullptr;
+            if (e.slide)  // (a sliding note: the latest held voice glides to it)
+                for (int k = active - 1; k >= 0 && !takeOver; k--) {
+                    SynthVoice& sv = pool[(size_t)order[k]];
+                    if (sv.v.gate == NEVER && sv.v.cut < 0) takeOver = &sv;
+                }
+            if (takeOver) {
+                takeOver->addPart(pitch, gain, pan,
+                                  glideTime(P, std::max(glide, note_props::GLIDE_S), takeOver->v.parts.back().pitch, pitch));
+                takeOver->key = key;
+            } else {
+                makeRoom(P);
+                bool glides = glide > 0 && lastPitch >= 0 && (!legatoOnly || lastHeld);
+                startVoice(P, key, pitch, gain, pan, glides ? lastPitch : pitch,
+                           glides ? glideTime(P, glide, lastPitch, pitch) : 0.0);
+            }
+        }
+        if (!isHeld(key) && heldCount < 128) held[heldCount++] = key;
+        lastPitch = pitch, lastKey = key;
+    }
+    bool isHeld(int key) const {
+        for (int k = 0; k < heldCount; k++)
+            if (held[k] == key) return true;
+        return false;
+    }
+
+    // a key let go (mono: back to the newest key still held, gliding; or the voice let go with the last one)
+    void noteOff(const Patch& P, int key) {
+        int at = -1;
+        for (int k = 0; k < heldCount; k++)
+            if (held[k] == key) at = k;
+        if (at >= 0) {
+            for (int k = at + 1; k < heldCount; k++) held[k - 1] = held[k];
+            heldCount--;
+        }
+        if (P[MONO] >= 0.5 && mono >= 0) {
+            SynthVoice& sv = pool[(size_t)mono];
+            if (heldCount == 0) sv.release(P, sv.produced);
+            else if (sv.key == key) {
+                int back = held[heldCount - 1];
+                double g = P[GLIDE];
+                sv.addPart(keyPitch[back], keyGain[back], keyPan[back], glideTime(P, g, keyPitch[key], keyPitch[back]));
+                sv.key = back;
+                lastPitch = keyPitch[back];
+            }
+            return;
+        }
+        for (int k = 0; k < active; k++) {
+            SynthVoice& sv = pool[(size_t)order[k]];
+            if (sv.key == key && sv.v.gate == NEVER) sv.release(P, sv.produced);
+        }
+    }
+
+    // every voice let go
+    void releaseAll(const Patch* P) {
+        for (int k = 0; k < active; k++) {
+            SynthVoice& sv = pool[(size_t)order[k]];
+            if (P) sv.release(*P, sv.produced);
+            else sv.cutAt(sv.produced);
+        }
+        heldCount = 0;
+    }
+
+    // the sounding voices' next frames, from..to of the working-rate mix (voices over: dropped, order kept)
+    void renderVoices(const Patch& P, int from, int to) {
+        if (to <= from) return;
+        int kept = 0;
+        for (int k = 0; k < active; k++) {
+            SynthVoice& sv = pool[(size_t)order[k]];
+            sv.render(P, live, mixL.data() + from, mixR.data() + from, to - from, true);
+            if (!sv.finished()) order[kept++] = order[k];
+            else if (mono == order[k]) mono = -1;
+        }
+        active = kept;
+    }
+};
+
+LiveSynth::LiveSynth() : impl_(std::make_unique<Impl>()) {}
+LiveSynth::~LiveSynth() = default;
+
+void LiveSynth::prepare(int sampleRate, int maxBlock) {
+    Impl& s = *impl_;
+    sampleRate_ = sampleRate > 0 ? sampleRate : 48000;
+    s.sampleRate = sampleRate_, s.maxBlock = std::max(1, maxBlock);
+    s.pool.resize(MAX_VOICES);
+    for (SynthVoice& sv : s.pool) sv.reserve(2.0 * sampleRate_);
+    s.mixL.assign((size_t)s.maxBlock * 2, 0.0f), s.mixR.assign((size_t)s.maxBlock * 2, 0.0f);
+    s.down.set(effects::OVERSAMPLING_SOS, 4);
+    s.chain.prepareAll(sampleRate_, s.maxBlock);
+    s.fxReady = true;
+    s.active = 0, s.mono = -1, s.heldCount = 0;
+    util::debugf("synth: live synth ready at %d Hz, blocks of %d, %d voices\n", sampleRate_, s.maxBlock, MAX_VOICES);
+}
+
+void LiveSynth::render(const PatchPtr& patch, const NoteEvent* events, int count, float* left, float* right, int frames,
+                       double beatSeconds, double bendRange) {
+    Impl& s = *impl_;
+    if (frames <= 0 || s.pool.empty()) return;
+    frames = std::min(frames, s.maxBlock);  // (never past what it was prepared for)
+    if (patch && patch.get() != s.patch.get() && (!s.patch || s.retire(s.patch))) s.patch = patch;  // (adopted)
+    if (!s.patch) return;
+    const Patch& P = *s.patch;
+    s.beatS = beatSeconds > 0 ? beatSeconds : 0.5;
+    const int factor = P[QUALITY] >= 0.5 ? 2 : 1;
+    if (factor != s.factor) {  // (Quality changed: the voices at the old rate stop; the new rate from here)
+        s.active = 0, s.mono = -1;
+        s.down.reset();
+        s.factor = factor;
+    }
+    s.live[1] = s.bend * bendRange, s.live[2] = s.bend;
+    std::fill(s.mixL.begin(), s.mixL.begin() + frames * factor, 0.0f);
+    std::fill(s.mixR.begin(), s.mixR.begin() + frames * factor, 0.0f);
+    int at = 0;
+    for (int i = 0; i < count; i++) {
+        const NoteEvent& e = events[i];
+        int frame = std::clamp(e.frame, 0, frames) * factor;
+        s.renderVoices(P, at, frame);
+        at = std::max(at, frame);
+        switch (e.kind) {
+        case NoteEvent::On: s.noteOn(P, e); break;
+        case NoteEvent::Off: s.noteOff(P, e.key); break;
+        case NoteEvent::AllOff: s.releaseAll(&P); break;
+        case NoteEvent::Bend:
+            s.bend = std::clamp(std::isfinite(e.value) ? e.value : 0.0, -1.0, 1.0);
+            s.live[1] = s.bend * bendRange, s.live[2] = s.bend;
+            break;
+        case NoteEvent::ModWheel: s.live[0] = std::clamp(std::isfinite(e.value) ? e.value : 0.0, 0.0, 1.0); break;
+        case NoteEvent::Pressure: s.live[3] = std::clamp(std::isfinite(e.value) ? e.value : 0.0, 0.0, 1.0); break;
+        }
+    }
+    s.renderVoices(P, at, frames * factor);
+    if (factor == 2) {  // (brought down to the rate: low-passed, every other frame kept)
+        float* rows[2] = {s.mixL.data(), s.mixR.data()};
+        s.down.run(rows, rows, frames * 2);
+        for (int k = 0; k < frames; k++) s.mixL[(size_t)k] = s.mixL[(size_t)(2 * k)], s.mixR[(size_t)k] = s.mixR[(size_t)(2 * k)];
+    }
+    s.chain.update(&P.v[FX_FIRST], s.beatS);
+    s.chain.process(s.mixL.data(), s.mixR.data(), frames);
+    for (int k = 0; k < frames; k++) left[k] += s.mixL[(size_t)k], right[k] += s.mixR[(size_t)k];
+    s.clock += frames * factor;
+}
+
+void LiveSynth::allNotesOff(bool now) {
+    Impl& s = *impl_;
+    if (now) {
+        s.active = 0, s.mono = -1, s.heldCount = 0;
+        if (s.fxReady) s.chain.clear();
+        s.down.reset();
+        return;
+    }
+    s.releaseAll(s.patch.get());
+}
+
+bool LiveSynth::sounding() const { return impl_->active > 0 || (impl_->fxReady && impl_->chain.ringing()); }
+
+void LiveSynth::idle() {
+    Impl& s = *impl_;
+    int tail = s.retiredTail.load(std::memory_order_relaxed);
+    while (tail != s.retiredHead.load(std::memory_order_acquire)) {
+        s.retired[(size_t)(tail % Impl::RETIRED)].reset();  // (let go here, on the main thread)
+        s.retiredTail.store(++tail, std::memory_order_release);
+    }
 }
 
 }  // namespace subsynth

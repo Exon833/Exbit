@@ -9,8 +9,9 @@
 //
 // There are two kinds of track, AUDIO and MIDI, and each only holds clips of its own kind. Both
 // clip kinds have `data`: stereo audio at the engine rate that the mixer plays. A MIDI clip gets
-// its data by rendering its notes with the built-in synth; on a MIDI track with a VST instrument
-// the notes (`events`) are played live through the plugin instead.
+// its data by rendering its notes with the built-in synth's classic voice, sampler or Pad Kit; on a
+// MIDI track with a VST instrument or a synth patch the notes (`events`) are played live through the
+// plugin or the synth (audio/live_synth_tracks.h) instead, its data silent.
 //
 // Any track (and the master) can hold effects, placed in its patch space (the FX window) and wired
 // by hand with cables: (from, to), from = IN (the track's sound before its effects), an effect, or
@@ -29,7 +30,7 @@
 // PluginSlot of kind "controls" (never loaded, not in pluginSlots()), with param "Volume" or "Pan".
 //
 // Shared pointers the audio thread reads (PluginSlot::instance, Track::instrument, Track::frozen,
-// Track::sampler, Track::padKit, Track::synth, Clip::track) are replaced with std::atomic_store and read with std::atomic_load.
+// Track::sampler, Track::padKit, Track::synth, Track::liveSynth, Clip::track) are replaced with std::atomic_store and read with std::atomic_load.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -48,6 +49,7 @@
 #include "model/timing.h"
 
 namespace plug { class Plugin; }
+namespace subsynth { class LiveSynth; }
 
 // --- an immutable list, replaced as a whole (see THREADS above) ---
 template <class T>
@@ -398,6 +400,9 @@ struct Track {
     // MIDI tracks: the built-in synth's patch (audio/synth_patch.h), played when nothing else is (no plugin, patch
     // panel, sampler, Pad Kit or External synth); null: the built-in synth's classic voice (synth.h), as ever
     subsynth::PatchPtr synth;
+    // (runtime, not saved nor undone) the built-in synth playing its patch in real time (audio/live_synth_tracks.h);
+    // null: none (it plays something else, or none was made yet). std::atomic_store / atomic_load
+    std::shared_ptr<subsynth::LiveSynth> liveSynth;
     // PADS ON THEIR OWN TRACKS (model/pad_tracks.h): a Pad Kit's track: the track each pad plays on (PadKit::MAX_PADS
     // of them; null: in the kit's own sound); null: every pad in the kit. Replaced whole (std::atomic_store)
     std::shared_ptr<const std::vector<TrackPtr>> padOut;
@@ -578,8 +583,9 @@ struct Clip {
     std::shared_ptr<const std::vector<Note>> mutedNotes;  // switched off: kept, never played (null = none)
     std::shared_ptr<const std::vector<Note>> played;      // the notes as they play: `notes` repeated as far as
                                                           // the clip reaches when looping, after the MIDI effects
-    struct Event { int64_t on, off; int pitch, velocity; };
-    std::shared_ptr<const std::vector<Event>> events;  // for VST instruments (frames, relative to the clip start)
+    // (pan -1…1, fine in cents and slide: the note's own, for the built-in synth played in real time)
+    struct Event { int64_t on, off; int pitch, velocity; double pan = 0, fine = 0; bool slide = false; };
+    std::shared_ptr<const std::vector<Event>> events;  // for VST instruments and the synth (frames, from the clip start)
     // MIDI clips linked to each other share it (see "linked MIDI clips" at the end); null = its notes are its own
     std::shared_ptr<ClipLink> link;
     // its track's MIDI effects and swing are already written into its notes (Commit to notes, ui/midi_commit.h):

@@ -45,6 +45,8 @@ struct LfoState {
     void release() { released = true; }
     // this control block's value (-1…1) at the phase now, then the phase stepped on by cyclesThisBlock and the
     // fade-in's clock by secondsThisBlock (the voice's order: value first, then the step)
+    // new settings while it runs: its phase, cycle and clock kept (a knob turned while the note sounds)
+    void reshape(int shape, double phaseOffset, double fadeInSeconds, int mode, double loopPoint, const LineShape* drawn);
     double advance(double cyclesThisBlock, double secondsThisBlock);
 
 private:

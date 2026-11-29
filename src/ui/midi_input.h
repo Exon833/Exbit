@@ -27,7 +27,8 @@
 //
 // The bend wheel bends what the keyboard's tracks play live (a VST instrument by its own range; the
 // built-in synth and sampler by the track's bend range, Track::bendRange: live.h), and the mod wheel
-// (control 1) goes on to their instrument plugins. Every control change and bend is also noted in
+// (control 1) goes on to their instrument plugins or synth patch (played in real time: live_synth_tracks.h), as does
+// channel aftertouch (to the synth patch only). Every control change and bend is also noted in
 // midi_cc's table (audio/midi_cc.h), which the MIDI Control modulator follows. A track bent before that the
 // keyboard no longer plays (another selected, its toggle off) is set straight again.
 //

@@ -100,6 +100,7 @@
 #include "audio/live.h"
 #include "audio/patch.h"
 #include "audio/plugin_audio.h"
+#include "audio/synth/live_synth.h"
 #include "audio/workers.h"
 #include "model/model.h"
 
@@ -128,6 +129,10 @@ struct MixState {
     int inputChannels = 0;
     const Track* const* recording = nullptr;
     int recordingCount = 0;
+    // THE BUILT-IN SYNTH PLAYED IN REAL TIME (audio/live_synth_tracks.h): each track's own LiveSynth (Track::liveSynth:
+    // the engine's); a render's (ownSynths): those in `synths` instead, made by it (a track not there: silent)
+    bool ownSynths = false;
+    std::vector<std::pair<const Track*, std::shared_ptr<subsynth::LiveSynth>>> synths;
 
     // scratch (no need to touch)
     int capacity = 0, trackCapacity = 0;
@@ -143,7 +148,7 @@ struct MixState {
     std::vector<std::vector<float>> feedBuf, sentBuf;
     std::vector<char> sentUsed;
     std::vector<int> mixOrder;
-    std::vector<std::pair<const Track*, std::array<uint16_t, 128>>> held;  // the clips' notes each track's instruments hold
+    std::vector<std::pair<const Track*, std::array<uint16_t, 128>>> held;  // the clips' notes each track's instruments (or synth) hold
     std::vector<patch::Feed> feeds;  // committed tracks' sound for sidechains, in the feeding order
     // per track (by its index in the track list)
     struct Result {
@@ -181,7 +186,7 @@ struct MixState {
     std::vector<int> clipFrom;                 // its clips: trackClips[clipFrom[i] … clipFrom[i + 1])
     std::vector<const Clip*> trackClips;
     std::vector<patch::DelayLine*> lines;      // its delay compensation line (null: none)
-    std::vector<uint16_t*> heldOf;             // its entry of `held` (tracks playing instrument plugins)
+    std::vector<uint16_t*> heldOf;             // its entry of `held` (tracks playing instrument plugins or the synth)
     std::vector<int> position;                 // its place in `order`
     std::unique_ptr<std::atomic<char>[]> finished;  // processed in this buffer (what sidechain listeners wait for)
     int finishedSize = 0;
@@ -191,6 +196,7 @@ struct MixState {
         std::atomic<bool> busy{false};
         plugin_audio::Messages messages;
         std::vector<plugin_audio::NoteEvent> events;
+        std::vector<subsynth::NoteEvent> synthEvents;  // (a track playing the synth: its messages as the synth's)
         std::vector<patch::Feed> feeds;
         std::vector<patch::Feed> pieceFeeds;  // (a modulated track's effects worked out in pieces)
     };
@@ -227,7 +233,8 @@ void applyFader(float* const signal[2], int channels, int frames, const Track& t
 // outChannels per frame).
 //
 // Each track is summed on its own output pair (track.output): its clips' audio, or, on a MIDI
-// track with a VST instrument, the instrument playing the clips' notes; then its effects, then its
+// track with a VST instrument (or a synth patch, on its LiveSynth: live_synth_tracks.h), the instrument
+// playing the clips' notes; then its effects, then its
 // volume. A frozen track plays its rendering (track.frozen) instead, without calling its plugins.
 // tap (may be null) is told each track's sound. hasStart=false: the transport is stopped, so only the
 // plugins run (no clips). `restart`: playback just started, stopped or jumped; instruments get "all
