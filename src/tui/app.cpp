@@ -2047,7 +2047,7 @@ void Front::drawHelp(Screen& s) {
         "  M, Modulate…      a source (Env 1-3, LFO 1-3, velocity, key, random, macro 1-4) onto a control,",
         "                    and how far (0 %: removed)",
         "  E                 its section's actions: a wavetable from a sound or drawn (Osc), a sound (Sample),",
-        "                    its shape drawn (LFO)",
+        "                    its shape drawn (LFO), a Scala scale or keyboard map (Voice)",
         "  A                 its automation lane under the track (made, and shown): how it moves in the song",
         "  L                 link it to a knob of your MIDI controller (then turn that knob)",
         "  Presets, Save     Tab to them: presets by category (Init (classic): the old voice); your own",

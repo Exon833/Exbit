@@ -12,6 +12,7 @@
 #include "ui/line_shape_canvas.h"
 #include "audio/synth/sample_oscillator.h"
 #include "audio/synth/synth_lanes.h"
+#include "audio/synth/tuning.h"
 #include "core/util.h"
 #include "ui/colors.h"
 #include "ui/midi_input.h"
@@ -172,7 +173,7 @@ Point SynthPage::knobCentre(int param) const {
 }
 
 bool SynthPage::hasActions(const std::string& section) {
-    return section.rfind("Osc ", 0) == 0 || section.rfind("LFO ", 0) == 0 || section == "Sample";
+    return section.rfind("Osc ", 0) == 0 || section.rfind("LFO ", 0) == 0 || section == "Sample" || section == "Voice";
 }
 
 Rect SynthPage::actionsOf(const std::string& section) const {
@@ -624,6 +625,7 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     auto top = std::make_unique<ui::HBox>();
     presetName = add<ui::Label>();
     presetName->addStyleClass("heading");
+    presetName->setElide(true);  // (a long preset or tuning name: shortened with …, whole in its tooltip)
     presetsButton = ui::pushButton(this, "Presets \xe2\x96\xbe");
     presetsMenu.aboutToShow = [this](ui::Menu* m) { fillPresets(m); };
     presetsButton->setMenu(&presetsMenu);
@@ -733,8 +735,10 @@ void SynthDialog::showPatch() {
     PatchPtr now = std::atomic_load(&track->synth);
     page->patch = now ? *now : Patch();
     classicNote->setVisible(!now);
-    presetName->setText(now ? (now->category.empty() ? now->name : now->name + "  (" + now->category + ")")
-                            : std::string("Init (classic)"));
+    presetName->setText((now ? (now->category.empty() ? now->name : now->name + "  (" + now->category + ")")
+                             : std::string("Init (classic)")) +
+                        (now && now->tuning ? "  \xc2\xb7  tuned to " + now->tuning->name : std::string()));
+    presetName->setToolTip(presetName->text());
     int row = modList->currentRow();
     modList->clear();
     for (const Mod& m : page->patch.mods)
@@ -920,6 +924,19 @@ void SynthDialog::sectionMenu(const std::string& section, Point at) {
                 q.sample = nullptr;
                 apply(q, true);
             });
+    } else if (section == "Voice") {
+        auto choose = [this](const char* title, const char* filter) {
+            std::string path = ui::files::openFile(this, title, "", filter);
+            if (!path.empty()) loadTuning(path);
+        };
+        menu.addAction("Load a Scala scale\xe2\x80\xa6", [choose] { choose("Scala scale", "Scala scales (*.scl)"); });
+        menu.addAction("Load a keyboard map\xe2\x80\xa6", [choose] { choose("Scala keyboard map", "Keyboard maps (*.kbm)"); });
+        if (p.tuning)
+            menu.addAction("Equal temperament (no tuning)", [this] {
+                Patch q = page->patch;
+                q.tuning = nullptr;
+                apply(q, true);
+            });
     } else if (section.rfind("LFO ", 0) == 0) {
         int lfo = std::clamp(std::atoi(section.c_str() + 4) - 1, 0, LFOS - 1);
         menu.addAction("Draw its shape\xe2\x80\xa6", [this, lfo] { drawLfoShape(lfo); });
@@ -993,6 +1010,28 @@ void SynthDialog::loadSample() {
     if (q[SMP_LEVEL] <= 0) q.v[SMP_LEVEL] = 0.8;  // (heard at once)
     util::debugf("synth: the sample oscillator plays %s\n", clip->name.c_str());
     apply(q, true);
+}
+
+bool SynthDialog::loadTuning(const std::string& path) {
+    std::string text, error;
+    const bool map = util::extension(path) == ".kbm";
+    Tuning tuning = page->patch.tuning ? *page->patch.tuning : Tuning();
+    if (!util::readFile(path, text)) error = "It can't be read.";
+    else if (map ? readKeyboardMap(text, tuning, error) : readScale(text, tuning, error)) {
+        // (named by its files: "scale (map)", the one not loaded now kept)
+        const size_t cut = tuning.name.find(" (");
+        const std::string scale = map ? (tuning.name.empty() ? "Equal" : tuning.name.substr(0, cut)) : util::stem(path);
+        const std::string keys = map ? " (" + util::stem(path) + ")" : cut == std::string::npos ? "" : tuning.name.substr(cut);
+        tuning.name = scale + keys;
+        Patch q = page->patch;
+        q.tuning = std::make_shared<const Tuning>(std::move(tuning));
+        util::debugf("synth: tuned to %s\n", q.tuning->name.c_str());
+        apply(q, true);
+        if (sampler_dialog::host().status) sampler_dialog::host().status("The synth plays the tuning " + q.tuning->name);
+        return true;
+    }
+    ui::msg::warning(this, map ? "Cannot load the keyboard map" : "Cannot load the scale", path + "\n\n" + error);
+    return false;
 }
 
 void SynthDialog::drawLfoShape(int lfo) {

@@ -13,6 +13,7 @@
 #include "audio/automation_write.h"
 #include "audio/engine.h"
 #include "audio/synth/synth_lanes.h"
+#include "audio/synth/tuning.h"
 #include "check.h"
 #include "core/util.h"
 #include "model/history.h"
@@ -372,6 +373,29 @@ static void testTerminal() {
     d.keys({});
     CHECK(d.shows("~"));  // (the list shows the routing on Cutoff's row)
     d.picture("page-modulated");
+    // E on a Voice control: its actions, a Scala scale and keyboard map among them
+    {
+        size_t glide = (size_t)(std::find(order.begin(), order.end(), (int)GLIDE) - order.begin());
+        d.keys(std::vector<tui::Key>(glide - (size_t)dlg->page->current, key(plat::Key_Down)));
+        bool sawMenu = false;
+        app.nestedLoop = [&](const std::function<bool()>& done) {
+            d.f->draw(d.screen);
+            if (!sawMenu && d.shows("Load a Scala scale") && d.shows("Load a keyboard map")) sawMenu = true, d.picture("tuning-menu");
+            d.step(done);
+        };
+        d.keys({key('E', 0, "e"), key(plat::Key_Escape)});
+        app.nestedLoop = [&d](const std::function<bool()>& done) { d.step(done); };
+        CHECK(sawMenu);
+        // a scale loaded: the heading names it
+        std::string scale = TMP + "/nineteen.scl";
+        std::ofstream(scale) << "! nineteen.scl\n19 equal\n19\n63.158\n126.316\n189.474\n252.632\n315.789\n378.947\n"
+                                "442.105\n505.263\n568.421\n631.579\n694.737\n757.895\n821.053\n884.211\n947.368\n"
+                                "1010.526\n1073.684\n1136.842\n1200.0\n";
+        CHECK(dlg->loadTuning(scale));
+        d.keys({});
+        CHECK(d.shows("tuned to nineteen"));
+        d.picture("tuned");
+    }
     // the F1 list names the synth's keys
     d.keys({key(plat::Key_F12), key(plat::Key_F1)});
     std::string seen;
@@ -405,6 +429,7 @@ static void testTerminal() {
     CHECK(d.shows("[W]"));
     w->close();
     app.collectGarbage();
+    app.nestedLoop = nullptr;  // (it drives this test's terminal: gone with it)
 }
 
 // the synth's knobs automated: the chooser lists them under the track's own controls; moving one writes its armed lane
@@ -462,6 +487,61 @@ static void testAutomation() {
     automation::recorder().songTime = nullptr;
 }
 
+// Voice ▾: a Scala scale, then a keyboard map over it (named "scale (map)"), a damaged one refused (the patch as it
+// was), then equal temperament again
+static void testTuning() {
+    ui::App::get().paintWindows = true;
+    Project project;
+    audio::Engine engine{project};
+    ui::Window main;
+    main.resizeWindow(1000, 700);
+    sampler_dialog::Host h;
+    h.window = &main;
+    h.project = &project;
+    h.engine = &engine;
+    sampler_dialog::setHost(h);
+    TrackPtr track = project.addTrack(Kind::Midi);
+    track->name = "Tuned";
+    track->needsInstrument = false;
+    std::atomic_store(&track->synth, PatchPtr(std::make_shared<const Patch>()));
+    synth_dialog::SynthDialog* d = synth_dialog::openSynth(track);
+    CHECK(d != nullptr);
+    if (!d) return;
+    const std::string scale = TMP + "/meantone.scl", map = TMP + "/a415.kbm", bad = TMP + "/broken.scl";
+    std::ofstream(scale) << "! meantone.scl\n1/4-comma meantone\n 12\n!\n76.04900\n193.15686\n310.26471\n5/4\n503.42157\n"
+                            "579.47057\n696.57843\n25/16\n889.73529\n1006.84314\n1082.89214\n2/1\n";
+    std::ofstream(map) << "! a415.kbm\n0\n0\n127\n60\n69\n415.0\n0\n";
+    std::ofstream(bad) << "broken\n3\n100.0\n";
+    CHECK(synth_dialog::SynthPage::hasActions("Voice"));
+    CHECK(d->loadTuning(scale));
+    PatchPtr now = std::atomic_load(&track->synth);
+    CHECK(now && now->tuning && now->tuning->name == "meantone" && now->tuning->cents.size() == 12);
+    CHECK(d->loadTuning(map));
+    now = std::atomic_load(&track->synth);
+    CHECK(now && now->tuning && now->tuning->name == "meantone (a415)" && now->tuning->referenceHz == 415.0);
+    CHECK(now && now->tuning && now->tuning->cents.size() == 12 && now->tuning->cents[0] > 76);  // (the scale kept)
+    CHECK(d->presetName->text().find("tuned to meantone (a415)") != std::string::npos);
+    d->showPage(1);  // (Filters: the Voice section)
+    savePicture(*d, "tuned");
+    // a long name: the heading keeps the window's width, shortened with …
+    const int wide = d->minimumSizeHint().x;
+    const std::string longMap = TMP + "/a-keyboard-map-with-a-very-long-name-for-a-historical-temperament.kbm";
+    std::ofstream(longMap) << "0\n0\n127\n60\n69\n415.0\n0\n";
+    CHECK(d->loadTuning(longMap));
+    ui::App::get().doLayouts();
+    CHECK(d->minimumSizeHint().x <= wide && d->presetName->toolTipAt(Point()).find("very-long-name") != std::string::npos);
+    d->resizeWindow(780, 560);
+    savePicture(*d, "tuned-long");
+    now = std::atomic_load(&track->synth);
+    CHECK(!d->loadTuning(bad));
+    CHECK(std::atomic_load(&track->synth) == now);
+    Patch q = d->page->patch;
+    q.tuning = nullptr;
+    d->page->changed(q, true);
+    CHECK(!std::atomic_load(&track->synth)->tuning && d->presetName->text().find("tuned") == std::string::npos);
+    d->close();
+}
+
 int main() {
     plat::initWithoutDisplay();
     ui::App::get().initHeadless();
@@ -474,5 +554,6 @@ int main() {
     testWindow();
     testTerminal();
     testAutomation();
+    testTuning();
     TEST_MAIN_END();
 }

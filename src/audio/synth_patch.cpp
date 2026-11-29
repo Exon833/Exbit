@@ -11,6 +11,7 @@
 #include "audio/synth/custom_wavetable.h"
 #include "audio/synth/filter_unit.h"
 #include "audio/synth/sample_oscillator.h"
+#include "audio/synth/tuning.h"
 #include "audio/synth/lfo.h"
 #include "audio/synth/lfo_line_shape.h"
 #include "audio/synth/wavetable.h"
@@ -268,6 +269,9 @@ bool Patch::operator==(const Patch& o) const {
         if (a != b && (!a || !b || a->frames != b->frames)) return false;
     }
     if ((sample ? sample->clip : nullptr) != (o.sample ? o.sample->clip : nullptr)) return false;
+    if (tuning != o.tuning && (!tuning || !o.tuning || tuning->name != o.tuning->name ||
+                               tuning->scaleText != o.tuning->scaleText || tuning->mapText != o.tuning->mapText))
+        return false;
     return sameWave && mods == o.mods && name == o.name && category == o.category;
 }
 
@@ -368,6 +372,9 @@ Json toJson(const Patch& p, const std::function<std::string(const Clip&)>& sampl
         const Clip& clip = *p.sample->clip;
         out.set("sample", Json::object({{"file", Json(sampleFile ? sampleFile(clip) : clip.sourcePath)}, {"name", Json(clip.name)}}));
     }
+    if (p.tuning)
+        out.set("tuning", Json::object({{"name", Json(p.tuning->name)}, {"scale", Json(p.tuning->scaleText)},
+                                        {"map", Json(p.tuning->mapText)}}));
     if (p.drawn) {
         Json wave = Json::array();
         for (float v : *p.drawn) wave.push(Json(std::round(v * 1e5) / 1e5));  // (5 decimals: far finer than drawn)
@@ -417,6 +424,15 @@ Patch fromJson(const Json& j,
         if (!clip) util::debugf("synth: the sample oscillator's sound %s can't be read%s%s\n", file.c_str(),
                                 error.empty() ? "" : ": ", error.c_str());
         p.sample = sampleSourceOf(clip);
+    }
+    if (const Json& t = j["tuning"]; t.isObject()) {  // (read again from its files' text; damaged: none)
+        Tuning tuning;
+        std::string error;
+        tuning.name = t.str("name");
+        bool read = (t.str("scale").empty() || readScale(t.str("scale"), tuning, error)) &&
+                    (t.str("map").empty() || readKeyboardMap(t.str("map"), tuning, error));
+        if (read) p.tuning = std::make_shared<const Tuning>(std::move(tuning));
+        else util::debugf("synth: the tuning %s can't be read (%s): equal temperament\n", tuning.name.c_str(), error.c_str());
     }
     if (j.has("drawn")) {  // a Drawn synth's: its wave as one cycle
         const Json& wave = j["drawn"];

@@ -23,7 +23,8 @@
 //   VOICE: glide (its curve; per octave; legato only), mono or poly, a polyphony limit (a new note takes over the
 //     oldest, lowest or highest), drift, output, velocity tracking, 2x oversampling. EFFECTS after the voices
 //     (synth/synth_effects.h, Exbit's own built-in effects): distortion, compressor, EQ, chorus, phaser, flanger,
-//     delay, reverb and a filter, each with its place in the chain (Order).
+//     delay, reverb and a filter, each with its place in the chain (Order). TUNING: a Scala scale and keyboard
+//     map (synth/tuning.h) giving each key its pitch; none: equal temperament.
 // MODULATION: any source — the envelopes, the LFOs, the note's velocity, key and a random value, the macros —
 // moves any modulatable knob (ParamInfo::mod) by `depth` (-1…1 of the knob's whole range), as many routings as
 // wanted; a routing can turn its source's polarity, bend it by a curve, or be bypassed. An old patch (none of the new controls in its file) takes the new controls' defaults, which leave its
@@ -45,7 +46,7 @@
 // Patches are replaced whole on every change (never changed in place), as SamplerSettings is: undo and
 // the audio thread see whole ones. Saved in projects (project_io: "synth", only when set) and as preset
 // files: JSON {"format": "exbit-synth", "name", "category", "params": {key: value}, "mods": [{"source",
-// "target", "depth"}], and a Drawn synth's "drawn": [WAVE_POINTS numbers]}; keys missing take their defaults. The presets shipped are in the program's data
+// "target", "depth"}], a Drawn synth's "drawn": [WAVE_POINTS numbers], and a tuning's "tuning": {"name", "scale", "map"} (the files' text)}; keys missing take their defaults. The presets shipped are in the program's data
 // (data/presets/synth/<category>/), the user's own in <data>/presets/synth/<category>/ (paths.h).
 #pragma once
 #include <cstdint>
@@ -66,6 +67,7 @@ namespace subsynth {
 struct CustomTable;
 struct SampleSource;
 struct LineShape;
+struct Tuning;
 }
 namespace live { struct NoteRender; }
 
@@ -182,6 +184,8 @@ struct Patch {
     std::shared_ptr<const SampleSource> sample;
     // each LFO's drawn shape (its shape "Drawn": synth/lfo_line_shape.h), null: the default triangle
     std::shared_ptr<const LineShape> lfoShapes[LFOS];
+    // the keys' tuning (Voice ▾ → a Scala scale and keyboard map: synth/tuning.h), null: equal temperament
+    std::shared_ptr<const Tuning> tuning;
     Patch();  // every parameter at its default ("Init": one saw through an open low-pass filter)
     double operator[](int p) const { return v[p]; }
     bool operator==(const Patch& o) const;

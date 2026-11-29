@@ -26,6 +26,7 @@
 #include "audio/synth/oversampling.h"
 #include "audio/synth/random.h"
 #include "audio/synth/unison_stack.h"
+#include "audio/synth/tuning.h"
 #include "audio/synth/wavetable.h"
 #include "audio/workers.h"
 #include "effects/effect.h"
@@ -155,7 +156,11 @@ struct Voice {
     uint64_t seed = 0;
 };
 
-double heardPitch(const Note& n) { return n.pitch + n.fine / 100; }
+// the pitch a note plays: its key's in the patch's tuning (NaN: the tuning gives that key none), and its own cents
+double heardPitch(const Patch& P, const Note& n) {
+    return (P.tuning ? tunedPitch(*P.tuning, (int)std::lround(n.pitch)) + (n.pitch - std::lround(n.pitch)) : n.pitch) +
+           n.fine / 100;
+}
 
 // an oscillator's per-voice state: the unison voices' phases, and (the spectral path: wavetables, warps, morphs) the
 // band-limited cycle playing now and the one before it, crossfaded across each SPECTRAL_BLOCK
@@ -811,7 +816,12 @@ void limitVoices(const Patch& P, std::vector<Voice>& voices, int sr) {
 }
 
 // the notes as voices, in note order (see the top)
-std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int sr) {
+std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& given, int sr) {
+    std::vector<Note> mapped;  // (a key the tuning's map leaves out: no note)
+    if (P.tuning)
+        for (const Note& n : given)
+            if (!std::isnan(heardPitch(P, n))) mapped.push_back(n);
+    const std::vector<Note>& notes = P.tuning ? mapped : given;
     std::vector<Voice> out;
     if (notes.empty()) return out;
     double glide = P[GLIDE];
@@ -823,7 +833,7 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
         return notes[a].pitch < notes[b].pitch;
     });
     auto partOf = [&](const Note& note, int64_t a0, double glideS) {
-        return Part{std::max<int64_t>(0, (int64_t)(note.start * sr) - a0), heardPitch(note), note.velocity / 127.0,
+        return Part{std::max<int64_t>(0, (int64_t)(note.start * sr) - a0), heardPitch(P, note), note.velocity / 127.0,
                     note.pan, glideS};
     };
     auto seedOf = [](const Note& n) {
@@ -849,7 +859,7 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
             bool legatoFrom = before >= 0 && (!glideLegato || notes[(size_t)before].end > note.start);
             int from = slid[(size_t)k].from >= 0 ? slid[(size_t)k].from : glide > 0 && legatoFrom ? before : -1;
             double firstGlide = slid[(size_t)k].from >= 0 ? std::max(glide, note_props::GLIDE_S) : glide;
-            v.fromPitch = from >= 0 ? heardPitch(notes[(size_t)from]) : heardPitch(note);
+            v.fromPitch = from >= 0 ? heardPitch(P, notes[(size_t)from]) : heardPitch(P, note);
             v.parts.push_back(partOf(note, v.start, from >= 0 ? firstGlide : 0.0));
             int last = k;
             for (size_t guard = 0; takenBy[(size_t)last] >= 0 && guard < notes.size(); guard++) {
@@ -872,7 +882,7 @@ std::vector<Voice> voicesOf(const Patch& P, const std::vector<Note>& notes, int 
         v.startS = first.start;
         v.seed = seedOf(first);
         bool glides = lastPitch >= 0 && ((glide > 0 && !glideLegato) || first.slide);
-        v.fromPitch = glides ? lastPitch : heardPitch(first);
+        v.fromPitch = glides ? lastPitch : heardPitch(P, first);
         v.parts.push_back(partOf(first, v.start, glides ? std::max(glide, first.slide ? note_props::GLIDE_S : 0.0) : 0.0));
         double end = first.end;
         size_t k = j + 1;
@@ -1022,7 +1032,7 @@ struct LiveSynth::Impl {
         copiesFit = from.mods.size() <= (size_t)MOD_ROOM;
         for (Patch& to : automatedCopies) {
             if (copiesFit) to.mods.assign(from.mods.begin(), from.mods.end());
-            to.drawn = from.drawn, to.sample = from.sample;
+            to.drawn = from.drawn, to.sample = from.sample, to.tuning = from.tuning;
             std::copy(std::begin(from.customTables), std::end(from.customTables), std::begin(to.customTables));
             std::copy(std::begin(from.lfoShapes), std::end(from.lfoShapes), std::begin(to.lfoShapes));
         }
@@ -1129,7 +1139,8 @@ struct LiveSynth::Impl {
     // a key pressed
     void noteOn(const Patch& P, const NoteEvent& e) {
         const int key = std::clamp(e.key, 0, 127);
-        const double pitch = key + e.fine / 100, gain = std::clamp(e.velocity, 1.0, 127.0) / 127, pan = e.pan;
+        const double pitch = (P.tuning ? tunedPitch(*P.tuning, key) : key) + e.fine / 100, gain = std::clamp(e.velocity, 1.0, 127.0) / 127, pan = e.pan;
+        if (std::isnan(pitch)) return;  // (a key the tuning's map leaves out: no note)
         const double glide = P[GLIDE];
         const bool legatoOnly = P[GLIDE_LEGATO] >= 0.5;
         const bool lastHeld = lastKey >= 0 && isHeld(lastKey);

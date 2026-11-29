@@ -13,7 +13,9 @@
 // source's colour, shows how far it moves it; drag the ring to change the depth (right-click the knob to remove
 // a routing, or Modulate…). The keyboard (and exbit --tui, where the page is a list: section, control, value,
 // its modulation): Up / Down a control, Left / Right a step (Page Up / Down ten), Home / End its ends,
-// Backspace its default, Enter a choice's next, M Modulate…, [ / ] the page before / after.
+// Backspace its default, Enter a choice's next, M Modulate…, [ / ] the page before / after. A section's ▾ (E in the
+// terminal): Osc's wavetables, Sample's sound, LFO's drawn shape, Voice's tuning (a Scala scale and keyboard map:
+// audio/synth/tuning.h; the heading then says "tuned to <its files' names>").
 //
 // THE MODULATION VIEW (the window's "Modulation" button; "Synth" goes back): every routing as a row (source →
 // target, depth); Add… and Edit… open MODULATE… (a source, a target and a depth: what the terminal uses
@@ -156,6 +158,8 @@ public:
     void tableFromSound(int osc);   // Osc n ▸ Wavetable from a sound…: its own table, from a sound file's cycles
     void drawTable(int osc);        // Osc n ▸ Draw a wavetable…: its first and last frame drawn, morphing between
     void loadSample();              // Sample ▸ Load a sound…
+    // Voice ▸ a Scala scale (.scl) or keyboard map (.kbm, by its name) onto the patch; false: refused (and why said)
+    bool loadTuning(const std::string& path);
     void drawLfoShape(int lfo);     // LFO n ▸ Draw its shape…: points and curves on a canvas (its shape "Drawn")
     bool modulateFor(int target, int source = -1);    // Modulate… (target -1: any); true if a routing changed
     void automateKnob(int param);   // a knob's automation lane under the track (made if it has none), shown
