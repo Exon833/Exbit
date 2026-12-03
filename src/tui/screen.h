@@ -14,6 +14,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace tui {
@@ -59,12 +60,18 @@ public:
     // the escape sequences that make `shown` (the terminal's picture now) this one; shown becomes it.
     // A shown picture of another size is drawn afresh. light: the terminal's background is light
     std::string output(Screen& shown, bool utf8, bool light = false) const;
+    // where the terminal's cursor is left after each picture: the item with the keyboard (screen readers and braille
+    // displays read at the cursor); the last park() since clear() wins, none: the bottom line's start
+    void park(int x, int y) { parkX_ = x, parkY_ = y; }
+    std::pair<int, int> parked() const;
+    std::string parkCursor() const;  // the escape sequence moving the cursor there
     // (tests) the characters, a line per row, trailing spaces cut
     std::string lines() const;
     std::string line(int y) const;
 
 private:
     int w_ = 0, h_ = 0;
+    int parkX_ = -1, parkY_ = -1;
     std::vector<Cell> cells_;
 };
 

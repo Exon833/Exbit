@@ -513,6 +513,20 @@ note; the Steps view: Enter lights a pad). Ctrl+W closes the window on top, F12 
 to work in the main window. What a text console can't send isn't needed: Ctrl+Shift shortcuts are
 in the menus; notes played on the computer keyboard last as long as the key repeats (a console tells
 no key being let go). Plugins' own windows and Windows plugins (Wine) need the window system.
+Shift+F1 or `?` says what the part with the keyboard does, whole. `exbit --tui --screen-reader` (or Options →
+Screen-reader mode) is for screen readers and braille displays (Speakup, BRLTTY, Orca or NVDA in a terminal): the
+cursor shows on the item with the keyboard after every picture (it is left there in any case), and the picture is
+sent again only after a key, a new message or a window, so meters and the playhead don't chatter.
+
+**Help and ease of access** (the window and the terminal alike): Help → Keys and commands… (F1), What does this
+do? (Shift+F1: then click any control to read its whole description without using it; Esc: never mind), Manual…
+(this file's sections, built in, offline), Describe a key… (press a key: the commands it runs are named, nothing
+is done), Report a problem… (the version and system copied), About. Edit → Undo and Redo name the step they take
+("Undo Move clips"), and the status bar says it ("Undone: Move clips"). View → Messages… keeps the status bar's
+messages with their times (the last 200; `!` marks those that sound like a problem). View → Focus ▸ moves the
+keyboard to the transport, Explorer, timeline, track panel or master; F6 / Shift+F6 to the next part. The Menu
+key or Shift+F10 opens the focused control's right-click menu. A selected clip has a double border, and a meter
+that clipped shows `!` before its number, so neither relies on colour alone.
 
 Exbit always prints diagnostics on its error output (the terminal, or a file it's sent to): which
 font file each font family became, every frame that took longer than one picture of the screen (at

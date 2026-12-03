@@ -158,7 +158,22 @@ void Screen::resize(int w, int h) {
     cells_.assign((size_t)w_ * h_, Cell());
 }
 
-void Screen::clear(Style st) { std::fill(cells_.begin(), cells_.end(), Cell{U' ', st}); }
+void Screen::clear(Style st) {
+    std::fill(cells_.begin(), cells_.end(), Cell{U' ', st});
+    parkX_ = parkY_ = -1;
+}
+
+// where the cursor is left: the parked cell if it is on the screen, else the bottom line's start
+std::pair<int, int> Screen::parked() const {
+    if (at(parkX_, parkY_)) return {parkX_, parkY_};
+    return {0, std::max(0, h_ - 1)};
+}
+
+// the cursor moved to the parked cell (1-based rows and columns)
+std::string Screen::parkCursor() const {
+    auto [x, y] = parked();
+    return "\x1b[" + std::to_string(y + 1) + ";" + std::to_string(x + 1) + "H";
+}
 
 void Screen::set(int x, int y, char32_t ch, Style st) {
     Cell* c = at(x, y);

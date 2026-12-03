@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 #include "gfx/svg.h"
 #include "gfx/wrap_text_to_width.h"
@@ -930,6 +931,20 @@ void StatusBar::showMessage(const std::string& text, int ms) {
     }
     text_ = text;
     update();
+    if (!text.empty()) {  // (kept: the oldest go once there are LOG_SIZE)
+        char time[16] = "";
+        std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        std::strftime(time, sizeof time, "%H:%M:%S", &local);
+        log_.push_back({time, text});
+        if (log_.size() > LOG_SIZE) log_.pop_front();
+        logged.emit();
+    }
     if (ms > 0) timer_ = App::get().singleShot(ms, [this] {
         timer_ = -1;
         clearMessage();

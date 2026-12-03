@@ -91,8 +91,15 @@ public:
     void setCurrent(const TrackPtr& t);   // the current track (its lane the keyboard's)
     void selectLane(int i);               // (its track, or the track it belongs to, becomes the current one)
     std::optional<Lane> currentLane() const;
+    std::string paneHint() const;  // what the part with the keyboard does and its keys (the status line; Shift+F1, ?)
+    // screen-reader mode (Options, --screen-reader): the picture is sent again only after a key, a new status message
+    // or another window on top (meters, the playhead stay still between them); always true with the mode off
+    bool readerShouldDraw();
 
 private:
+    bool keyCame_ = true;                // (since readerShouldDraw last asked)
+    std::string readerMessage_;
+    ui::Window* readerTop_ = nullptr;
     MainWindow& w_;
     std::unique_ptr<ui::Menu> ownMenu_;  // F2's (filled for what is selected), while open
     int bodyRows_ = 0;                   // track rows shown (last drawn)

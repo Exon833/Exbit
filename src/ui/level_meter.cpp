@@ -302,6 +302,7 @@ void LevelMeter::paint(Painter& p) {
             std::snprintf(buf, sizeof buf, "%.1f", dsp::gainToDb(loudest_));
             text = buf;
             if (text[0] == '-') text = "−" + text.substr(1);  // (a real minus sign)
+            if (clipped_) text = "!" + text;  // (clipping said by a mark too, not by its red alone)
         }
         float size = (float)std::max(6.0, std::min(8.0, all.h * 0.55));
         Font font = (clipped_ ? look.clippedFont : look.font).withPointSize(size);

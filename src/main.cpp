@@ -1,7 +1,7 @@
 // Start Exbit (main.py):  exbit [project.json | audio and MIDI files to add...]
 //
 //   exbit --tui [...]          the same in the terminal, by the keyboard alone (tui/app.h): no window
-//                                system needed
+//                                system needed (--screen-reader: for screen readers and braille displays)
 //   exbit --render <project>   its mix (or stems) to a file, no window (ui/render_cli.h)
 //   exbit --probe <listfile>   the background plugin probe's child process (plugins/probe.h): finds
 //                                out the kinds of the plugins listed, without touching the display
@@ -34,9 +34,10 @@ int main(int argc, char** argv) {
         return plug::runProbe(argv[2]);
     }
     if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
-        printf("usage: exbit [--tui] [project.json | audio and MIDI files to add...]\n"
+        printf("usage: exbit [--tui [--screen-reader]] [project.json | audio and MIDI files to add...]\n"
                "       exbit --render <project.json> [options]  (exbit --render --help: the options)\n"
-               "  --tui  run in the terminal, by the keyboard alone (no window system needed)\n");
+               "  --tui            run in the terminal, by the keyboard alone (no window system needed)\n"
+               "  --screen-reader  (with --tui) the cursor on the item with the keyboard, no redraws between keys\n");
         return 0;
     }
     if (argc >= 2 && std::strcmp(argv[1], "--tui") == 0) return tui::run(std::vector<std::string>(argv + 2, argv + argc));

@@ -154,6 +154,7 @@ Preferences Preferences::load() {
     p.reloadCrashedPlugins = getBool("reload_crashed_plugins", p.reloadCrashedPlugins);
     p.statusHints = getBool("status_hints", p.statusHints);
     p.warpNewFiles = getBool("warp_new_files", p.warpNewFiles);
+    p.screenReader = getBool("screen_reader", p.screenReader);
     p.windowFrames = prefs::ownWindowFrames() ? "own" : "system";
     p.transparency = prefs::transparentWindows();
     p.discordPresence = getBool("discord_presence", p.discordPresence);
@@ -208,6 +209,7 @@ Preferences Preferences::load() {
     p.known_["reload_crashed_plugins"] = Json(p.reloadCrashedPlugins);
     p.known_["status_hints"] = Json(p.statusHints);
     p.known_["warp_new_files"] = Json(p.warpNewFiles);
+    p.known_["screen_reader"] = Json(p.screenReader);
     p.known_["window_frames"] = Json(p.windowFrames);
     p.known_["transparency"] = Json(p.transparency);
     p.known_["discord_presence"] = Json(p.discordPresence);
@@ -270,6 +272,7 @@ void Preferences::save() const {
     put("reload_crashed_plugins", reloadCrashedPlugins);
     put("status_hints", statusHints);
     put("warp_new_files", warpNewFiles);
+    put("screen_reader", screenReader);
     put("window_frames", windowFrames);
     put("transparency", transparency);
     put("discord_presence", discordPresence);
