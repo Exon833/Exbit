@@ -41,6 +41,20 @@ bool insertTime(Project& project, int64_t at, int64_t length, int sr, std::strin
 // Take frames [start, end) out of the whole song.
 bool deleteTime(Project& project, int64_t start, int64_t end, int sr, std::string& note, std::string& error);
 
+// CUT TIME AND PASTE TIME (Edit → Cut time, Paste time: Ableton's): a span of the whole song held (every track's
+// clips in it, cut at its edges; each automation curve over it; the markers in it), then taken out as deleteTime does;
+// pasted, insertTime opens a gap as long as it at `at` and puts it there (copies each time). A track or lane gone
+// since is left out; frozen tracks refuse as insertTime and deleteTime do.
+struct HeldTime {
+    int64_t length = 0;                                                 // frames (0: nothing held)
+    std::vector<ClipPtr> clips;                                         // starts from the span's start (0)
+    std::vector<std::pair<AutomationPtr, std::vector<AutoPoint>>> curves;  // each lane's curve over it, from 0 s
+    std::vector<Marker> markers;                                        // from 0 s
+};
+HeldTime copyTime(const Project& project, int64_t start, int64_t end, int sr);
+bool cutTime(Project& project, int64_t start, int64_t end, int sr, HeldTime& held, std::string& note, std::string& error);
+bool pasteTime(Project& project, const HeldTime& held, int64_t at, int sr, std::string& note, std::string& error);
+
 // the parts (public for tests)
 void moveAutomation(Project& project, double atS, double shiftS, double cutTo = -1);  // cutTo < 0: inserting
 void moveMarkers(Project& project, double atS, double shiftS, double cutTo = -1);

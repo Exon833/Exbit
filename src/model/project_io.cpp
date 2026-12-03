@@ -21,6 +21,7 @@
 #include <cstdio>
 
 #include "core/format_marker.h"
+#include "audio/automation.h"
 #include "audio/file_io.h"
 #include "audio/synth/sample_oscillator.h"
 #include "audio/md5.h"
@@ -29,6 +30,8 @@
 #include "audio/workers.h"
 #include "core/util.h"
 #include "model/clip_envelope.h"
+#include "model/markers.h"
+#include "model/midi_envelopes.h"
 #include "model/pad_tracks.h"
 #include "model/project_created.h"
 #include "model/routing.h"
@@ -238,7 +241,10 @@ Json describeAutomation(const Track& track, const Automation& lane) {
     Json points = Json::array();
     for (auto& p : lane.points)  // [seconds, value], and its bend when it has one (older saves: none)
         points.push(p.bend != 0 ? Json::array({Json(p.t), Json(p.v), Json(p.bend)}) : Json::array({Json(p.t), Json(p.v)}));
-    return Json::object({{"plugin", plugin}, {"param", Json(lane.param)}, {"height", Json(lane.height)},
+    std::string param = lane.param;
+    for (auto& send : track.sends)  // (a send lane: its return as it is named now, renamed or not: automation.h)
+        if (send.track && send.track.get() == lane.sendTo.load()) param = automation::SEND + send.track->name;
+    return Json::object({{"plugin", plugin}, {"param", Json(param)}, {"height", Json(lane.height)},
                          {"points", points}});
 }
 
@@ -900,6 +906,7 @@ Json describe(const Project& project, int sr, const MasterSettings& master, Audi
                 auto made = linkNumber.emplace(clip->link.get(), (int)linkNumber.size() + 1);
                 entry.set("link", Json(made.first->second));
             }
+            if (clip->midiEnvelopes) entry.set("midi_envelopes", midi_envelopes::describe(*clip->midiEnvelopes));
         }
         clips.push(entry);
     }
@@ -912,7 +919,13 @@ Json describe(const Project& project, int sr, const MasterSettings& master, Audi
     for (auto& kv : project.tracksMade)
         if (!made.has(kv.first)) made.set(kv.first, Json(kv.second));
     Json markers = Json::array();
-    for (auto& m : project.markers) markers.push(Json::array({Json(m.seconds), Json(m.name)}));
+    Json markerActions = Json::array();  // (beside the markers, so older versions still read them: markers.h)
+    bool anyMarkerAction = false;
+    for (auto& m : project.markers) {
+        markers.push(Json::array({Json(m.seconds), Json(m.name)}));
+        markerActions.push(Json(markers::actionName(m.action)));
+        anyMarkerAction = anyMarkerAction || m.action != MarkerAction::None;
+    }
     Json groupList = Json::array();
     for (auto& g : groups) {
         Json entry = Json::object({{"name", Json(g->name)},
@@ -951,6 +964,7 @@ Json describe(const Project& project, int sr, const MasterSettings& master, Audi
     });
     if (project.createdUnixSeconds > 0) out.set("created", Json(project_created::isoText(project.createdUnixSeconds)));
     if (project.keyFocusLocked) out.set("key_focus_lock", Json(true));  // (only then: other projects save as before)
+    if (anyMarkerAction) out.set("marker_actions", markerActions);    // (the same)
     if (!project.midiLinks.empty()) {  // (MIDI controller links: only then, so other projects save as before)
         Json links = describeMidiLinks(project);
         if (links.size()) out.set("midi_links", links);
@@ -1708,6 +1722,8 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
                         pts.push_back({p[size_t(0)].toDouble() * sr, p[size_t(1)].toDouble(),
                                        p.size() == 3 && p[size_t(2)].isNumber() ? p[size_t(2)].toDouble() : 0.0});
                 clip->gainEnvelope = clip_envelope::make(std::move(pts));
+            } else {
+                clip->midiEnvelopes = midi_envelopes::read(entry["midi_envelopes"]);  // (older projects: none)
             }
             prepareSafely(*clip, sr);
             clips.push_back(clip);
@@ -1716,10 +1732,15 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
             util::debugf("project: %zu sample file(s) missing, %d clip(s) silent until found (relink.h)\n",
                          missingFiles.size(), missingClips);
         std::vector<Marker> markers;
-        for (const Json& m : field(data, "markers").items())
+        const Json& markerActions = field(data, "marker_actions");  // (each marker's action, by its place; markers.h)
+        size_t markerIndex = 0;
+        for (const Json& m : field(data, "markers").items()) {
+            const Json& action = markerActions[markerIndex++];  // (null when there is none)
             if (m.isArray() && m.size() == 2 && m[size_t(0)].isNumber())
                 markers.push_back({std::max(0.0, m[size_t(0)].toDouble()),
-                                   m[size_t(1)].isString() ? m[size_t(1)].toString() : m[size_t(1)].dump()});
+                                   m[size_t(1)].isString() ? m[size_t(1)].toString() : m[size_t(1)].dump(),
+                                   markers::actionFromName(action.isString() ? action.toString() : "")});
+        }
         std::vector<SlotPtr> masterEffects;
         for (const Json& s : field(data, "master_effects").items())
             if (s.isObject()) masterEffects.push_back(readSlot(s));

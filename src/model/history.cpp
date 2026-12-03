@@ -23,7 +23,7 @@ namespace history {
     X(fadeOut) X(fadeLead) X(fadeTail) X(fadeInShape) X(fadeOutShape) X(loop) X(source) X(sourceSr)            \
     X(sourcePath) X(missing) X(stretch) X(pitch) X(sourceBpm) X(reverse) X(loopStart) X(loopLength) X(notes) X(lengthS)   \
     X(mutedNotes) X(played) X(events) X(link) X(gainEnvelope) X(key) X(scale) X(effectsCommitted) X(warp)        \
-    X(warpMode) X(warpPreserve) X(warpMarkers)
+    X(warpMode) X(warpPreserve) X(warpMarkers) X(midiEnvelopes)
 #define CLIP_AUDIO_FIELDS(X) X(data) X(peaks) X(baseFrames) X(warpKey)  // (not for looping audio clips)
 #define SLOT_FIELDS(X) X(path) X(name) X(kind) X(pluginName) X(bypass) X(placed) X(atX) X(atY) X(volumeDb) X(mix)
 #define LANE_FIELDS(X) X(slot) X(param) X(points)
@@ -266,6 +266,7 @@ Name clipChange(const ClipData& d, const Clip& o) {
     if (!same(d.offset, o.offset) || !same(d.length, o.length)) return {"Resize clip", "Resize clips"};
     if (!same(d.gainDb, o.gainDb)) return {"Clip gain", "Clip gain"};
     if (!same(d.gainEnvelope, o.gainEnvelope)) return {"Gain envelope", "Gain envelopes"};
+    if (!same(d.midiEnvelopes, o.midiEnvelopes)) return {"MIDI envelope", "MIDI envelopes"};
     if (!same(d.name, o.name)) return {"Rename clip", "Rename clips"};
     if (!same(d.notes, o.notes) || !same(d.mutedNotes, o.mutedNotes) || !same(d.lengthS, o.lengthS))
         return {"Edit notes", "Edit notes"};

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "audio/automation.h"
+#include "audio/automation_write.h"
 #include "model/edits.h"
 
 namespace song_time {
@@ -252,6 +253,72 @@ bool deleteTime(Project& project, int64_t start, int64_t end, int sr, std::strin
     moveAutomation(project, startS, -(endS - startS), endS);
     moveMarkers(project, startS, -(endS - startS), endS);
     moveLoop(timing, startS, -(endS - startS), endS);
+    return true;
+}
+
+// --- cutting and pasting time ---
+
+// the span [start, end) of the whole song, held: clips cut at its edges, each curve over it, its markers
+HeldTime copyTime(const Project& project, int64_t start, int64_t end, int sr) {
+    HeldTime held;
+    if (end <= start) return held;
+    held.length = end - start;
+    double startS = (double)start / sr, endS = (double)end / sr;
+    for (auto& clip : project.clipsIn(*project.tracks, start, end))
+        if (ClipPtr piece = edits::pieceWithin(clip, start, end)) {
+            piece->start -= start;
+            piece->link = nullptr;  // (a copy: independent of a linked clip it came from)
+            held.clips.push_back(piece);
+        }
+    for (auto& track : project.allTracks())
+        for (auto& lane : track->automation) {
+            auto points = lane->points.get();
+            if (points->empty()) continue;
+            int steps = automation::stepsOf(*lane);
+            std::vector<AutoPoint> run{{0, automation::valueAt(*points, startS, steps)}};
+            for (const AutoPoint& p : *points)
+                if (p.t > startS && p.t < endS) run.push_back({p.t - startS, p.v, p.bend});
+            run.push_back({endS - startS, automation::valueAt(*points, endS - 1e-9, steps)});
+            held.curves.emplace_back(lane, std::move(run));
+        }
+    for (const Marker& m : project.markers)
+        if (m.seconds >= startS && m.seconds < endS) held.markers.push_back(Marker{m.seconds - startS, m.name, m.action});
+    return held;
+}
+
+// the span held, then taken out of the song
+bool cutTime(Project& project, int64_t start, int64_t end, int sr, HeldTime& held, std::string& note, std::string& error) {
+    HeldTime copied = copyTime(project, start, end, sr);
+    if (!deleteTime(project, start, end, sr, note, error)) return false;
+    held = std::move(copied);
+    return true;
+}
+
+// a gap opened at `at` as long as what is held, and copies of it put there
+bool pasteTime(Project& project, const HeldTime& held, int64_t at, int sr, std::string& note, std::string& error) {
+    note.clear();
+    if (held.length <= 0) return true;
+    if (!insertTime(project, at, held.length, sr, note, error)) return false;
+    double atS = (double)at / sr;
+    std::vector<ClipPtr> copies;
+    for (auto& clip : held.clips) {
+        if (project.indexOf(clip->track) < 0) continue;  // (its track is gone)
+        ClipPtr copy = copyClip(clip);
+        copy->start += at;
+        copies.push_back(copy);
+    }
+    edits::placeCopies(project, copies);
+    for (auto& [lane, run] : held.curves) {
+        bool there = false;
+        for (auto& track : project.allTracks()) there = there || track->automation.contains(lane);
+        if (!there) continue;
+        std::vector<AutoPoint> moved = run;
+        for (AutoPoint& p : moved) p.t += atS;
+        lane->setPoints(automation::overwrite(lane->points.copy(), moved));
+    }
+    std::vector<Marker> markers = project.markers.copy();
+    for (const Marker& m : held.markers) markers.push_back(Marker{m.seconds + atS, m.name, m.action});
+    project.setMarkers(markers);
     return true;
 }
 

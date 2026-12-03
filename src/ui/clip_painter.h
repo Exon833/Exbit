@@ -106,6 +106,8 @@ constexpr int ENVELOPE_DOT = 6;    // a point's square
 float envelopeY(const RectF& body, double v);      // y of value v (0…1) in the clip's body
 double envelopeValue(const RectF& body, double y); // …and back, within 0…1
 void paintEnvelope(Painter& p, const Clip& clip, const RectF& body, const Rect& visible, double pps, int sr, Color color);
+// a MIDI clip's own envelopes (model/midi_envelopes.h): each a line over its notes, as it plays (looped), not edited here
+void paintMidiEnvelopes(Painter& p, const Clip& clip, const RectF& body, const Rect& visible, double pps, int sr, Color color);
 // --- warp markers (model/warping.h): a warped clip's, along the top of its body when it is at least WARP_BODY_H
 // tall (a lane taller than a strip): a line down from a handle per marker, its transients as faint ticks ---
 constexpr float WARP_BODY_H = 28;

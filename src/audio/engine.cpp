@@ -11,6 +11,7 @@
 #include "audio/sampler.h"
 #include "config.h"
 #include "core/util.h"
+#include "model/markers.h"
 
 namespace audio {
 
@@ -709,13 +710,28 @@ void Engine::advance(int frames, std::vector<Part>& parts) {
         parts.push_back({0, offset, false, 0});
         if (offset == frames) return;
     }
+    // markers' actions (model/markers.h: Loop, Skip, Pause), not while recording
+    auto marks = recordingMidi || std::atomic_load(&recorders_) ? nullptr : project.markers.get();
     // (<=: a loop's end right at the end of this buffer jumps too; otherwise the next buffer would
     // start at the end, "after" the loop, and play on: loops whose length is a whole number of buffers)
-    while (lp && p < lp->end && lp->end <= p + frames - offset) {
-        int n = (int)(lp->end - p);
+    while (offset < frames) {
+        markers::Jump jump;
+        bool jumps = lp && p < lp->end && lp->end <= p + frames - offset;
+        if (jumps) jump = {lp->end, lp->start, false};
+        markers::Jump markerJump;  // (the loop's end first when both come at once)
+        if (marks && markers::jumpIn(*marks, p, jumps ? jump.at - 1 : p + frames - offset, sr, markerJump))
+            jump = markerJump, jumps = true;
+        if (!jumps) break;
+        int n = (int)(jump.at - p);
         parts.push_back({offset, n, true, p});
         offset += n;
-        p = lp->start;
+        if (jump.pause) {  // (a Pause marker: stopped there for the rest of the buffer)
+            if (offset < frames) parts.push_back({offset, frames - offset, false, 0});
+            pos = jump.at;
+            playing = false;
+            return;
+        }
+        p = jump.to;
         playFrom_ = p;  // (the playback cursor never shows the time before the jump)
     }
     if (offset < frames) parts.push_back({offset, frames - offset, true, p});

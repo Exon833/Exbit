@@ -12,7 +12,7 @@ ParameterDialog::ParameterDialog(ui::Window* parent, const TrackPtr& track_, con
     : ui::Dialog(parent, (modulating ? "Modulate a knob with " + modulating->name + ": " : "Automate a parameter: ") +
                              track_->name,
                  420, 520),
-      track(track_) {
+      track(track_), modulating_(modulating != nullptr) {
     if (!modulating)
         for (auto& a : track->automation) taken_.insert({a->slot.get(), a->param});
     setStyleType("ParameterDialog");
@@ -78,27 +78,39 @@ void ParameterDialog::fill() {
     }
     if (!params_.count(slot.get())) params_[slot.get()] = automation::parameters(*slot);
     const auto& all = params_[slot.get()];
-    if (slot->isControls() && all.empty()) {  // (Volume and Pan by name, and the synth's controls when it plays one)
-        std::vector<std::string> words = util::splitWords(util::lower(search->text()));
-        std::vector<std::string> names{automation::VOLUME, automation::PAN};
+    std::vector<std::string> words = util::splitWords(util::lower(search->text()));
+    auto matches = [&](const std::string& name) {
+        std::string low = util::lower(name);
+        for (auto& w : words)
+            if (low.find(w) == std::string::npos) return false;
+        return true;
+    };
+    // the mixer's lanes, by name (audio/automation.h MIXER LANES): the track's Volume, Pan, Mute and sends (and its
+    // synth's controls when it plays one); an effect's Mix and on / off, above its own parameters
+    std::vector<std::string> names;
+    if (slot->isControls()) {
+        names = {automation::VOLUME, automation::PAN, automation::MUTE};
+        for (auto& send : track->sends)
+            if (send.track) names.push_back(automation::SEND + send.track->name);
         if (subsynth::plays(*track))
             for (int what = 0; what < subsynth::LANES; what++) names.push_back(subsynth::laneName(what));
-        int shown = 0;
-        for (const std::string& name : names) {
-            std::string low = util::lower(name);
-            bool ok = true;
-            for (auto& w : words) ok = ok && low.find(w) != std::string::npos;
-            if (!ok) continue;
-            ui::ListWidget::Item item;
-            item.text = name;
-            item.data = name;
-            if (taken_.count({slot.get(), name})) {
-                item.enabled = false;
-                item.text += "   — automated already";
-            }
-            list->addItem(item);
-            ++shown;
+    } else if (!modulating_ && slot->kind == "effect") {
+        names = {automation::SLOT_MIX, automation::SLOT_ON};
+    }
+    int shown = 0;
+    for (const std::string& name : names) {
+        if (!matches(name)) continue;
+        ui::ListWidget::Item item;
+        item.text = name;
+        item.data = name;
+        if (taken_.count({slot.get(), name})) {
+            item.enabled = false;
+            item.text += "   — automated already";
         }
+        list->addItem(item);
+        ++shown;
+    }
+    if (slot->isControls()) {
         count->setText(util::format("%d of %d parameters", shown, (int)names.size()));
         for (int i = 0; i < list->count(); ++i)
             if (list->item(i).enabled) {
@@ -107,13 +119,6 @@ void ParameterDialog::fill() {
             }
         return;
     }
-    std::vector<std::string> words = util::splitWords(util::lower(search->text()));
-    auto matches = [&](const std::string& name) {
-        std::string low = util::lower(name);
-        for (auto& w : words)
-            if (low.find(w) == std::string::npos) return false;
-        return true;
-    };
     std::vector<const plugin_audio::Parameter*> recent, found;
     for (auto& name : slot->recent) {
         if (!matches(name)) continue;

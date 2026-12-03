@@ -12,6 +12,7 @@
 #include "audio/modulation.h"
 #include "model/routing.h"
 #include "model/clip_envelope.h"
+#include "model/midi_envelopes.h"
 #include "config.h"
 
 using namespace plugin_audio;
@@ -344,14 +345,16 @@ namespace {
 bool hasPreFaderSend(const Track& track) {
     auto sends = track.sends.get();
     for (auto& s : *sends)
-        if (s.preFader && s.db > config::MIN_DB && s.track && s.track->kind == Kind::Return) return true;
+        if (s.preFader && (s.db > config::MIN_DB || automation::sendLane(track, s)) && s.track && s.track->kind == Kind::Return)
+            return true;
     return false;
 }
 // …or after it
 bool hasPostFaderSend(const Track& track) {
     auto sends = track.sends.get();
     for (auto& s : *sends)
-        if (!s.preFader && s.db > config::MIN_DB && s.track && s.track->kind == Kind::Return) return true;
+        if (!s.preFader && (s.db > config::MIN_DB || automation::sendLane(track, s)) && s.track && s.track->kind == Kind::Return)
+            return true;
     return false;
 }
 
@@ -417,6 +420,7 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
     // its automated parameters, for this buffer (in time: automation.h; a bus's as late as its input comes)
     if (plugins && hasStart && !frozen && !track.automation.empty())
         automation::apply(track, start - st.inLate[ti], sr, &tracks);
+    if (plugins && !frozen) automation::applySlots(track, hasStart, start - st.inLate[ti], sr, &tracks);  // (Mix, on)
     bool vstInstrument = playsPlugins(track);
     bool instrument = vstInstrument && plugins;  // its instrument plugins play the notes
     // or its synth patch, in real time (live_synth_tracks.h): its LiveSynth (a render's own; null: none made yet)
@@ -465,14 +469,17 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
     if (sendLine && b.restart) sendLine->clear();
     const Track* only = b.only;
     // a stem: it, what sends to it and what plays into it. Otherwise as mute and solo say; a bus (or a track played
-    // into) also while a heard track plays into it (soloing a track keeps its bus heard), unless muted
+    // into) also while a heard track plays into it (soloing a track keeps its bus heard), unless muted. A Mute lane
+    // decides over its button while playing (automation.h MIXER LANES)
+    const int laneMute = automation::muteAt(track, hasStart, start, sr);
     bool audible = only ? !track.needsInstrument && (&track == only || st.reachesOnly[ti] || [&] {
         auto sends = track.sends.get();
         for (auto& s : *sends)
             if (s.track.get() == only) return true;
         return false;
     }())
-                        : Project::audibleIn(track, tracks) || (into && !Project::mutedIn(track) && !track.needsInstrument);
+                        : Project::audibleIn(track, tracks, laneMute) ||
+                              (into && !Project::mutedIn(track, laneMute) && !track.needsInstrument);
     bool feeds = st.feeder[ti] && plugins;  // (a sidechain listens to it: worked out even if not heard)
     // PADS ON THEIR OWN TRACKS (see the top): a pad track's input from its kit, processed before it (waited for);
     // a kit hands its pads on even when not heard
@@ -534,6 +541,7 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
     if (instrument) {  // keeps rendering even without notes, so releases ring out
         noteMessages(clips, clipCount, hasStart, start, frames, b.restart, scratch.messages, scratch.events,
                      st.heldOf[ti]);
+        midi_envelopes::addMessages(clips, clipCount, hasStart, start, frames, sr, scratch.messages);  // (its CC, bend)
         if (notes) notes->take(frames, sr, scratch.messages, &liveClock);
         auto rack = patch::rackStateOf(track.rackState);
         patch::playInstruments(track, scratch.messages.data(), scratch.messages.size(), sig, channels, frames, sr,
@@ -556,6 +564,7 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
     } else if (synth) {  // its clips' notes and the live ones, played on its synth now (keeps playing: tails ring out)
         noteMessages(clips, clipCount, hasStart, start, frames, b.restart, scratch.messages, scratch.events,
                      st.heldOf[ti]);
+        midi_envelopes::addMessages(clips, clipCount, hasStart, start, frames, sr, scratch.messages);  // (its CC, bend)
         if (notes) notes->take(frames, sr, scratch.messages, &liveClock);
         live_synth::toEvents(scratch.messages.data(), scratch.messages.size(), frames, scratch.synthEvents);
         subsynth::Automated automated[live_synth::MAX_AUTOMATED];
@@ -683,6 +692,7 @@ void processTrack(Buffer& b, int ti, MixState::Scratch& scratch) {
     // its fader and pan, after its effects: their curves as late as the effects made the sound (automation.h)
     int64_t late = plugins ? st.latency[ti] + (isReturn ? 0 : delayFrames(track, sr)) : 0;
     applyFader(sig, channels, frames, track, hasStart, start - late, sr);
+    res.faderAt = start - late;  // (its sends' lanes are read there too: commitTrack)
     if (feeds) {
         std::vector<float>& fb = st.feedBuf[ti];
         std::memcpy(fb.data(), sig[0], sizeof(float) * frames);
@@ -733,7 +743,9 @@ void commitTrack(Buffer& b, int ti) {
     float* const* post = res.sent ? sent : sig;
     auto sends = track.sends.get();
     for (auto& send : *sends) {  // (to returns: after the fader and pan, or before them; in time with the others)
-        if (!(send.db > config::MIN_DB) || !send.track || send.track->kind != Kind::Return) continue;
+        // (its level: its lane's while playing, read as late as its fader: automation.h MIXER LANES)
+        double db = automation::sendDb(track, send, b.hasStart, res.faderAt, b.sr);
+        if (!(db > config::MIN_DB) || !send.track || send.track->kind != Kind::Return) continue;
         if (send.preFader && !res.pre) continue;  // (made one a moment ago: from the next buffer)
         float* const* from = send.preFader ? pre : post;
         int target = -1;
@@ -746,7 +758,7 @@ void commitTrack(Buffer& b, int ti) {
             std::memset(buf.data() + cap, 0, sizeof(float) * frames);
             st.sentUsed[target] = 1;
         }
-        float g = (float)dsp::dbToGain(send.db, config::MIN_DB);
+        float g = (float)dsp::dbToGain(db, config::MIN_DB);
         for (int c = 0; c < channels; c++) {
             float* d = buf.data() + (size_t)c * cap;
             for (int i = 0; i < frames; i++) d[i] += from[c][i] * g;

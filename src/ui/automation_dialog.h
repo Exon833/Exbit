@@ -39,6 +39,7 @@ public:
     void done(int result) override;  // Accepted only with an enabled parameter chosen
 
 private:
+    bool modulating_ = false;  // choosing a knob to modulate: plugin parameters only (no mixer lanes)
     std::set<std::pair<const PluginSlot*, std::string>> taken_;  // automated already
     std::map<const PluginSlot*, std::vector<plugin_audio::Parameter>> params_;  // listed once
     void addHeading(const std::string& title);

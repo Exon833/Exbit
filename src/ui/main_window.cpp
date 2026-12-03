@@ -20,6 +20,7 @@
 #include "config.h"
 #include "core/discord_presence.h"  // (MainWindow::discordPresence is destroyed here)
 #include "core/util.h"
+#include "model/markers.h"
 #include "model/project_io.h"
 #include "model/timebase.h"
 #include "plugins/library.h"
@@ -533,6 +534,7 @@ void MainWindow::buildEditMenu() {
     // (in the whole song: song_time.h)
     menu->addAction("&Insert time…", [this] { showTimeEdit(insertTime()); }, "Ctrl+Shift+I");
     menu->addAction("&Delete time", [this] { showTimeEdit(deleteTime()); }, "Ctrl+Shift+Del");
+    addMarkerMenu(menu);  // (Markers: main_window_time.cpp)
     menu->addSeparator();
     addCaptureAction(menu);  // (Capture: capture.h)
 }
@@ -1491,9 +1493,10 @@ void MainWindow::addFiles() {
 }
 
 void MainWindow::goToStart() {
-    // both cursors to 0 s (Home)
-    timeline->setCursor((int64_t)0);
-    timeline->seek(0);
+    // both cursors to 0 s (Home), or to the Start marker (model/markers.h)
+    int64_t start = std::llround(markers::startSeconds(*project.markers) * engine.sr);
+    timeline->setCursor(start);
+    timeline->seek(start);
 }
 
 void MainWindow::togglePlay() {
@@ -1928,6 +1931,7 @@ void MainWindow::onFrame() {
         }
     }
     plugins->idle(project.pluginSlots());  // (values to their windows, latency changes)
+    noticeMarkerPause();  // (playback stopped at a Pause marker: main_window_time.cpp)
     int64_t heard = engine.heardPos();  // (behind the engine's position while plugins hold sound back)
     tl->setPlayhead(heard);
     if (!tl->recording.empty()) {  // the takes grow on their lanes

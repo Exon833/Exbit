@@ -17,6 +17,7 @@
 #include "core/util.h"
 #include "gfx/image.h"
 #include "model/edits.h"
+#include "model/markers.h"
 #include "ui/clip_painter.h"
 #include "ui/master_lane.h"
 #include "ui/overview.h"
@@ -1068,6 +1069,18 @@ void testMarkers() {
     CHECK(!actionStarting(menu2, "Rename the marker"));
     ui::Menu::activate(actionStarting(menu2, "Add a marker at the selection cursor"));
     CHECK(r.project.markers.size() == 3 && r.project.markers[0].seconds == 1.0 && r.project.markers[0].name == "Bridge");
+    // a marker's action (model/markers.h): chosen in its Action submenu, shown in brackets on its flag
+    ui::Menu actionMenu;
+    tl.fillRulerMenu(actionMenu, PointF(255, 18));
+    ui::Action* actions = actionStarting(actionMenu, "Action");
+    CHECK(actions && actions->submenu);
+    if (actions && actions->submenu) {
+        CHECK(actionStarting(*actions->submenu, "None")->checked);
+        ui::Menu::activate(actionStarting(*actions->submenu, "Loop to the next marker"));
+    }
+    // (the flag on top at 2.5 s: the Bridge added last)
+    CHECK(r.project.markers[2].name == "Bridge" && r.project.markers[2].action == MarkerAction::Loop);
+    CHECK(markers::flagText(r.project.markers[2]) == "Bridge [loop]");
     tl.update();
     savePng(outDir2() + "/markers.png", paintScroll(r.scroll));
     ui::Menu menu3;
@@ -1364,6 +1377,30 @@ void testControlLaneLabels() {
     CHECK(r.tl->valueText(*pan, 0.35) == "30 L");
     CHECK(r.tl->valueText(*volume, 66.0 / 66.0) == "+6.0 dB");
     CHECK(r.tl->valueText(*volume, 60.0 / 66.0) == "+0.0 dB");
+    // the mixer's other lanes (automation.h MIXER LANES): Mute (a switch), an effect's Mix and on / off
+    auto mute = std::make_shared<Automation>();
+    mute->slot = track->controls;
+    mute->param = automation::MUTE;
+    auto effect = std::make_shared<PluginSlot>();
+    effect->kind = "effect";
+    effect->name = "Not loaded";
+    auto on = std::make_shared<Automation>();
+    on->slot = effect;
+    on->param = automation::SLOT_ON;
+    CHECK(r.tl->rangeLabels(*mute) == std::make_pair(std::string("Muted"), std::string("Heard")));
+    CHECK(r.tl->rangeLabels(*on) == std::make_pair(std::string("On"), std::string("Bypassed")));
+    CHECK(automation::stepsOf(*mute) == 1 && r.tl->valueText(*mute, 0.7) == "Muted");
+    // drawn: a Mute lane stepping on and off, and a MIDI clip's own envelope over its notes (midi_envelopes.h)
+    mute->setPoints({{0, 0}, {1.5, 1}, {3, 0}});
+    track->automation = std::vector<AutomationPtr>{volume, mute};
+    track->showAutomation = true;
+    auto midi = r.project.addTrack(Kind::Midi);
+    ClipPtr clip = midiClip(r.project, midi, 0.5, 2);
+    clip->midiEnvelopes = std::make_shared<const std::vector<MidiEnvelope>>(
+        std::vector<MidiEnvelope>{MidiEnvelope{1, {{0, 0.1}, {1, 0.9}, {2, 0.3}}}});
+    r.tl->lanesChanged();
+    r.tl->update();
+    savePng(outDir2() + "/mixer_lanes_midi_envelope.png", paintScroll(r.scroll));
 }
 
 // The stylesheets restyle the timeline: a sheet over the built-in default.css changes the ruler's height (and so

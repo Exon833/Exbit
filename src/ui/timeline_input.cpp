@@ -12,6 +12,7 @@
 #include "model/edits.h"
 #include "model/presets.h"
 #include "ui/master_lane.h"
+#include "ui/midi_envelope_dialog.h"
 #include "ui/timeline.h"
 
 #include "ui/commands.h"
@@ -438,7 +439,7 @@ bool Timeline::mouseMove(ui::MouseEvent& e) {
     } else if (auto* m = std::get_if<MarkerDrag>(&drag)) {
         double seconds = (double)snappedFrameAt(pos.x, e.mods) / engine.sr;
         if (seconds != m->marker.seconds) {
-            Marker moved{seconds, m->marker.name};
+            Marker moved{seconds, m->marker.name, m->marker.action};
             Marker was = m->marker;
             m->marker = moved;
             replaceMarker(was, moved);
@@ -714,6 +715,11 @@ void Timeline::fillMenu(ui::Menu& menu, std::optional<Point> pos) {
     // (Python shows "double-click" as this entry's shortcut; the toolkit's menus show key sequences only)
     ui::Action* edit = menu.addAction("Edit notes…", [this, midiClips] { editNotes.emit(midiClips[0]); });
     edit->setEnabled(midiClips.size() == 1);
+    ui::Action* envelopes = menu.addAction("MIDI envelopes…", [this, midiClips] {  // (model/midi_envelopes.h)
+        if (midi_envelope_dialog::edit(dialogParent(), midiClips[0])) update();
+    });
+    envelopes->tooltip = "Its own curves for a control change (modulation, CC 74…) or pitch bend, sent with its notes";
+    envelopes->setEnabled(midiClips.size() == 1);
     ui::Action* made = menu.addAction(std::string("New MIDI clip") + (rangeMidi.empty() ? "" : " over the range"),
                                       [this, rangeMidi, under, pos] {
         std::vector<ClipPtr> news;

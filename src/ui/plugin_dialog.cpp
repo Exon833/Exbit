@@ -12,6 +12,8 @@
 #include <map>
 #include <set>
 
+#include "audio/automation.h"
+#include "audio/automation_write.h"
 #include "audio/modulation.h"
 #include "audio/patch.h"
 #include "audio/plugin_audio.h"
@@ -503,8 +505,12 @@ std::string PluginsDialog::wrongKind(const PluginSlot& slot) const {
 void PluginsDialog::volumeChanged(int row, double value) {
     // a unit's fader moved: an instrument's volume (instrument patch panels) or an effect's Mix, heard at once
     if (row < 0 || row >= (int)effects().size()) return;
-    if (INSTRUMENTS) effects()[row]->volumeDb = value;
-    else effects()[row]->mix = value;
+    if (INSTRUMENTS) {
+        effects()[row]->volumeDb = value;
+    } else {
+        effects()[row]->mix = value;  // (its "Slot mix" lane armed, while playing: written; automation_write.h)
+        automation::recorder().move(automation::armedLane(project, effects()[row].get(), automation::SLOT_MIX), value);
+    }
 }
 
 void PluginsDialog::photographMissing() {
@@ -549,6 +555,7 @@ void PluginsDialog::toggleBypass(int row) {
     if (row < 0 || row >= (int)effects().size()) return;
     SlotPtr slot = effects()[row];
     slot->bypass = !slot->bypass;
+    automation::recorder().move(automation::armedLane(project, slot.get(), automation::SLOT_ON), slot->bypass ? 0 : 1);
     refresh(row);
     if (onChange) onChange();
 }

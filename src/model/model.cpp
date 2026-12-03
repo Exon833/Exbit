@@ -681,10 +681,12 @@ bool anyGroup(const Track& t, bool Group::*flag) {
 }
 }  // namespace
 
-bool Project::mutedIn(const Track& t) { return t.muted || anyGroup(t, &Group::muted); }
+bool Project::mutedIn(const Track& t, int ownMute) {
+    return (ownMute < 0 ? t.muted : ownMute == 1) || anyGroup(t, &Group::muted);
+}
 
-bool Project::audibleIn(const Track& track, const std::vector<TrackPtr>& ts) {
-    if (mutedIn(track) || track.needsInstrument) return false;
+bool Project::audibleIn(const Track& track, const std::vector<TrackPtr>& ts, int ownMute) {
+    if (mutedIn(track, ownMute) || track.needsInstrument) return false;
     if (track.soloed || anyGroup(track, &Group::soloed) || track.kind == Kind::Return || track.soloSafe)
         return true;  // (soloing a track keeps the returns, and the solo-safe tracks)
     for (auto& t : ts)

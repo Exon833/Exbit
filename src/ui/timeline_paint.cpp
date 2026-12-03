@@ -47,7 +47,7 @@ bool Timeline::automationLocked(const Lane& lane) const {
     const Automation& a = *lane.automation;
     if (a.slot && a.slot->isControls())
         return subsynth::laneOf(a.param) >= 0 && (lane.owner->frozen || !subsynth::plays(*lane.owner));
-    return lane.owner->frozen || !targetOf(a);
+    return lane.owner->frozen || (!targetOf(a) && !automation::isMixerLane(a));  // (an effect's Mix / on: always there)
 }
 
 void Timeline::refreshLook() const {
@@ -190,7 +190,7 @@ std::pair<std::string, std::string> Timeline::rangeLabels(const Automation& a) c
     // "max" / "min" if it can't say. Worked out once per plugin. A track's own Volume and Pan have no
     // plugin: they say it themselves ("+6.0 dB" / "-inf dB", "100 R" / "100 L"), as automation.py's
     // TrackParameter does.
-    if (a.slot && a.slot->isControls()) return {automation::controlText(a.param, 1.0), automation::controlText(a.param, 0.0)};
+    if (automation::isMixerLane(a)) return {automation::controlText(a.param, 1.0), automation::controlText(a.param, 0.0)};
     auto plugin = aload(a.targetPlugin);
     const void* key = plugin.get();
     auto cached = rangeText_.find(&a);
@@ -209,7 +209,7 @@ std::pair<std::string, std::string> Timeline::rangeLabels(const Automation& a) c
 }
 
 std::string Timeline::valueText(const Automation& a, double value) const {
-    if (a.slot && a.slot->isControls()) return automation::controlText(a.param, value);  // (a track's own Volume / Pan)
+    if (automation::isMixerLane(a)) return automation::controlText(a.param, value);  // (a track's own Volume / Pan…)
     char buf[32];
     snprintf(buf, sizeof buf, "%.0f %%", value * 100);
     std::string text = buf;
@@ -233,7 +233,7 @@ void Timeline::paintAutomation(Painter& p, const Rect& r, const Lane& lane) {
     const Automation& a = *lane.automation;
     auto target = targetOf(a);
     // a track's own Volume and Pan are always there (no plugin to load), and they work on frozen tracks too
-    bool controls = a.slot && a.slot->isControls();
+    bool controls = automation::isMixerLane(a);  // (and an effect's Mix and on / off: automation.h MIXER LANES)
     const LaneLook& lk = look().lanes->get(LaneKind::Automation, false, a.armed, automationLocked(lane));
     int top = (int)std::nearbyint(automationY(lane, 1.0)), bottom = (int)std::nearbyint(automationY(lane, 0.0));
     box(p, Rect(0, top, width(), bottom - top + 1), lk.range);
@@ -312,7 +312,7 @@ void Timeline::paintAutomation(Painter& p, const Rect& r, const Lane& lane) {
         if (target || controls) {
             double value = -1;
             if (controls) {
-                value = automation::controlValue(*lane.owner, a.param);  // (the fader's / knob's setting now)
+                value = automation::laneValueNow(*lane.owner, a);  // (the fader's / knob's setting now)
             } else {
                 try {
                     value = target->getParam(a.targetParam);

@@ -517,6 +517,8 @@ public:
     // --- inserting and deleting time in the whole song (song_time.h); they return the status bar's message ---
     std::string insertTime();   // Edit → Insert time…: as long as the selected range, or bars / seconds asked for
     std::string deleteTime();   // Edit → Delete time: the selected range's stretch out of the whole song
+    // a whole-song time edit made (`edit`; false and its error: refused), then everything shown afresh: `done` or why not
+    std::string editTime(const std::function<bool(std::string& note, std::string& error)>& edit, const std::string& done);
     void editTempo(int bar);    // the tempo and time signature from bar `bar` (1: the song's own)
 
     // --- the tempo lane (timeline_tempo.cpp): under the ruler while View → Tempo lane is on ---
@@ -676,7 +678,6 @@ private:
     void paintMarkers(Painter& p, const Rect& r);
     void paintTempoChanges(Painter& p, const Rect& r);
     void paintTake(Painter& p, const Rect& r, const Lane& lane);
-    std::string editTime(const std::function<bool(std::string& note, std::string& error)>& edit, const std::string& done);
     PointF pressPos_;
     bool pastThreshold_ = true;
     struct InBeats {  // loadClip's MIDI file: its notes in beats, its length in beats, its time signatures

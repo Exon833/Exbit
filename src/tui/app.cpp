@@ -24,6 +24,7 @@
 #include "core/util.h"
 #include "model/auto_follow.h"
 #include "model/edits.h"
+#include "model/markers.h"
 #include "model/routing.h"
 #include "paths.h"
 #include "platform/platform.h"
@@ -211,14 +212,15 @@ int Front::pointAtCursor(const Automation& a) const {
 }
 
 namespace {
-bool isControls(const Lane& lane) { return lane.owner && lane.automation->slot == lane.owner->controls; }
+// a track's own controls, or an effect's Mix / on (audio/automation.h MIXER LANES): no plugin parameter
+bool isControls(const Lane& lane) { return lane.owner && automation::isMixerLane(*lane.automation); }
 }  // namespace
 
 double Front::laneValue(const Lane& lane, double seconds) const {
     const Automation& a = *lane.automation;
-    if (!a.points->empty()) return automation::valueAt(*a.points, seconds, a.targetSteps);
+    if (!a.points->empty()) return automation::valueAt(*a.points, seconds, automation::stepsOf(a));
     // (no curve yet: the parameter as it is)
-    if (isControls(lane)) return automation::controlValue(*lane.owner, a.param);
+    if (isControls(lane)) return automation::laneValueNow(*lane.owner, a);
     if (a.hasTarget && a.targetPlugin) return a.targetPlugin->getParam(a.targetParam);
     return 0.5;
 }
@@ -1684,7 +1686,7 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
     // the markers, on the ruler
     for (const Marker& m : w_.project.markers) {
         int c = colOf(m.seconds);
-        if (c >= 0 && c < w) s.text(x + c, ry, "▼" + m.name, style(Black, Yellow), std::min(w - c, 12));
+        if (c >= 0 && c < w) s.text(x + c, ry, "▼" + markers::flagText(m), style(Black, Yellow), std::min(w - c, 18));
     }
     // the master lane
     int my = y + h - 1;

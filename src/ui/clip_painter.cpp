@@ -6,6 +6,7 @@
 
 #include "config.h"
 #include "model/clip_envelope.h"
+#include "model/midi_envelopes.h"
 #include "model/warping.h"
 #include "ui/colors.h"
 #include "ui/paint_helpers.h"
@@ -101,6 +102,7 @@ void paintClip(Painter& p, const Look& look, const Clip& clip, const RectF& rect
     if (clip.kind == Kind::Audio && !frozen && handles)
         paintFades(p, clip, body, pps, sr, cc.border, look.fadeShade, look.fadeStroke);
     if (clip.kind == Kind::Audio && clip.envelopeShown) paintEnvelope(p, clip, body, visible, pps, sr, cc.text);
+    if (clip.kind == Kind::Midi && clip.midiEnvelopes) paintMidiEnvelopes(p, clip, body, visible, pps, sr, cc.text);
     if (warpShown(clip, body) && !frozen) paintWarp(p, clip, body, visible, pps, sr, cc.text);
     if (clip.loopingAudio()) paintLoopStarts(p, clip, rect, visible, pps, sr, cc.border, look.loopStroke, look.loopHeight);
     if (look.overlayShown) ui::style::box(p, pixels(rect), look.overlay);  // (a frozen track's: its icy tint)
@@ -196,7 +198,8 @@ void paintFades(Painter& p, const Clip& clip, const RectF& body, double pps, int
 }
 
 std::string clipLabel(const Clip& clip) {
-    std::string env = clip.gainEnvelope ? "   env" : "";  // (a gain envelope: clip_envelope.h)
+    // (a gain envelope: clip_envelope.h; a MIDI clip's own envelopes: midi_envelopes.h)
+    std::string env = clip.gainEnvelope || clip.midiEnvelopes ? "   env" : "";
     std::string name = clip.missing ? "[missing] " + clip.name : clip.name;  // (its file not found: relink.h)
     if (!clip.gainDb) return name + env;
     char buf[32];
@@ -239,6 +242,24 @@ void paintEnvelope(Painter& p, const Clip& clip, const RectF& body, const Rect& 
                 float x = (float)(body.x + (double)(f - clip.offset) / sr * pps), y = envelopeY(body, pt.v);
                 p.fillRect(RectF(x - ENVELOPE_DOT / 2.0f, y - ENVELOPE_DOT / 2.0f, ENVELOPE_DOT, ENVELOPE_DOT), color);
             }
+    }
+    p.restore();
+}
+
+void paintMidiEnvelopes(Painter& p, const Clip& clip, const RectF& body, const Rect& visible, double pps, int sr, Color color) {
+    // each envelope's curve over the notes (looped as it plays), a point per pixel column across what is in view
+    auto envelopes = std::atomic_load(&clip.midiEnvelopes);
+    int x0 = std::max((int)std::floor(body.x), visible.left() - 1), x1 = std::min((int)std::ceil(body.right()), visible.right() + 1);
+    if (!envelopes || x1 <= x0 || body.h < 4) return;
+    p.save();
+    p.setClip(pixels(body));
+    for (const MidiEnvelope& envelope : *envelopes) {
+        std::vector<PointF> line;
+        for (int x = x0; x <= x1; ++x) {
+            int64_t frame = clip.start + (int64_t)std::nearbyint((x - body.x) / pps * sr);
+            line.emplace_back((float)x, envelopeY(body, midi_envelopes::valueAt(clip, envelope, frame, sr)));
+        }
+        p.drawPolyline(line, color, 1.5f, LineCap::Flat, LineJoin::Round);
     }
     p.restore();
 }

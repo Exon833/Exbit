@@ -5,6 +5,8 @@
 #include <cmath>
 #include <functional>
 
+#include "audio/automation.h"
+#include "audio/automation_write.h"
 #include "core/util.h"
 #include "ui/cpu_monitor.h"
 #include "ui/formatting.h"
@@ -512,9 +514,14 @@ void SendsButton::setLevel(const TrackPtr& target, double db) {
     bool pre = preFader(target);
     for (auto& s : track->sends)
         if (s.track != target) kept.push_back(s);
-    // (a pre-fader send turned right down stays, silent, so it is still pre-fader when turned up again)
-    if (db > config::MIN_DB || pre) kept.push_back(Send{target, std::max(db, (double)config::MIN_DB), pre});
+    // (a pre-fader send turned right down stays, silent, so it is still pre-fader when turned up again; so does an
+    // automated one, so its lane still plays it: automation.h MIXER LANES)
+    const std::string laneName = automation::SEND + target->name;
+    bool automated = false;
+    for (auto& lane : track->automation) automated = automated || (lane->slot == track->controls && lane->param == laneName);
+    if (db > config::MIN_DB || pre || automated) kept.push_back(Send{target, std::max(db, (double)config::MIN_DB), pre});
     track->sends = kept;  // (the mixer reads it every buffer)
+    automation::recorder().move(automation::armedControlLane(*track, laneName), automation::volumeValue(db));  // (Write)
     showState();
     if (changed) changed();
 }

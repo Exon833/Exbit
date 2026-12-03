@@ -520,7 +520,11 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
                                              "Solo the group"));
     } else {
         row->addWidget(widgets::toggleButton(frame, "M", "mute", track->muted,
-                                             [setFlag](bool on) { setFlag(&Track::muted, on, on ? "Mute" : "Unmute"); },
+                                             [setFlag, track](bool on) {
+                                                 setFlag(&Track::muted, on, on ? "Mute" : "Unmute");
+                                                 // (its Mute lane armed, while playing: written; automation_write.h)
+                                                 automation::recorder().move(automation::armedControlLane(*track, automation::MUTE), on);
+                                             },
                                              "Mute"));
     }
     if (track->kind != Kind::Return && !asGroup)  // (soloing other tracks leaves the returns playing)
