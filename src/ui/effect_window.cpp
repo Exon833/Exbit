@@ -6,7 +6,11 @@
 #include <cmath>
 
 #include "audio/automation.h"
+#include "audio/file_io.h"
+#include "core/util.h"
+#include "effects/builtin.h"
 #include "ui/theme.h"
+#include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/style.h"
 #include "ui/toolkit/layout.h"
 
@@ -38,6 +42,7 @@ CurveView::CurveView(std::shared_ptr<effects::Effect> e) : effect(std::move(e)) 
 
 void CurveView::refresh() {
     points = effect ? effect->curve() : std::vector<effects::CurvePoint>();
+    if (effect) handles = effect->curveHandles();
     update();
 }
 
@@ -100,6 +105,82 @@ void CurveView::paint(Painter& p) {
         for (const auto& pt : points) line.push_back(toXY(pt.x, std::max(-1.0, std::min(1.0, pt.y))));
         p.drawPolyline(line, look.curve, look.curveW, LineCap::Round, LineJoin::Round);
     }
+    for (int i = 0; i < (int)handles.size(); i++) {  // (the nodes: a dot each, the chosen one ringed, its number)
+        if (!handles[i].on) continue;
+        PointF at = handlePoint(handles[i]);
+        if (i == selected) {  // (a ring of the curve's colour around it)
+            p.fillEllipse(RectF(at.x - 9, at.y - 9, 18, 18), look.curve);
+            p.fillEllipse(RectF(at.x - 7, at.y - 7, 14, 14), ui::style::background(*look.self));
+        }
+        p.fillEllipse(RectF(at.x - 5.5f, at.y - 5.5f, 11, 11), look.curve);
+        float apart = i == selected ? 11 : 8;  // (clear of the ring)
+        p.drawText(PointF(at.x + apart, at.y - apart + 1), handles[i].label, font, ui::style::foreground(*look.self));
+    }
+}
+
+PointF CurveView::handlePoint(const effects::CurveHandle& h) const {
+    double y = std::max(-1.0, std::min(1.0, h.y));
+    return PointF((float)(h.x * (width() - 1)), (float)((1 - (y + 1) / 2) * (height() - 1)));
+}
+
+int CurveView::handleAt(Point pos) const {
+    int nearest = -1;
+    float best = 10 * 10;  // (within 10 px)
+    for (int i = 0; i < (int)handles.size(); i++) {
+        if (!handles[i].on) continue;
+        PointF at = handlePoint(handles[i]);
+        float d = (at.x - pos.x) * (at.x - pos.x) + (at.y - pos.y) * (at.y - pos.y);
+        if (d <= best) best = d, nearest = i;
+    }
+    return nearest;
+}
+
+bool CurveView::mousePress(ui::MouseEvent& e) {
+    int i = e.button == plat::LeftButton ? handleAt(e.pos) : -1;
+    if (i < 0) return false;
+    selected = dragging_ = i;
+    if (chose) chose(i);
+    update();
+    return true;
+}
+
+bool CurveView::mouseMove(ui::MouseEvent& e) {
+    if (dragging_ < 0 || dragging_ >= (int)handles.size() || !edit) return false;
+    const effects::CurveHandle h = handles[dragging_];
+    double x = std::clamp((double)e.pos.x / std::max(1, width() - 1), 0.0, 1.0);
+    double y = std::clamp(1 - 2.0 * e.pos.y / std::max(1, height() - 1), -1.0, 1.0);
+    if (h.xParam >= 0) edit(h.xParam, x);
+    if (h.yParam >= 0) edit(h.yParam, (y + 1) / 2);
+    return true;
+}
+
+bool CurveView::mouseRelease(ui::MouseEvent&) {
+    bool was = dragging_ >= 0;
+    dragging_ = -1;
+    return was;
+}
+
+bool CurveView::mouseDoubleClick(ui::MouseEvent& e) {
+    if (handleAt(e.pos) >= 0 || e.button != plat::LeftButton) return mousePress(e);
+    auto off = std::find_if(handles.begin(), handles.end(), [](const effects::CurveHandle& h) { return !h.on; });
+    if (off == handles.end() || !edit) return false;  // (every node is on already)
+    int i = (int)(off - handles.begin());
+    edit(off->onParam, 1.0);
+    selected = dragging_ = i;
+    handles[i].on = true;
+    mouseMove(e);
+    dragging_ = -1;
+    if (chose) chose(i);
+    return true;
+}
+
+bool CurveView::wheel(ui::WheelEvent& e) {
+    int i = handleAt(e.pos);
+    if (i < 0) i = selected;
+    if (i < 0 || i >= (int)handles.size() || handles[i].widthParam < 0 || !edit || !effect) return false;
+    double now = effect->getParam((uint32_t)handles[i].widthParam);
+    edit(handles[i].widthParam, std::clamp(now + 0.04 * e.dy, 0.0, 1.0));
+    return true;
 }
 
 void CurveView::refreshSpectrum(double dt) {
@@ -281,6 +362,10 @@ EffectWindow::EffectWindow(ui::Window* parent, SlotPtr slot_, const std::string&
     if (!effect) return;
     if (effect->hasCurve()) {
         curveView = add<CurveView>(effect);
+        curveView->edit = [this](int index, double normal) { edit(index, normal); };
+        curveView->chose = [this](int index) {
+            if (groupBox && index < groupBox->count()) groupBox->setCurrentIndex(index);  // (node k: group k)
+        };
         col->addWidget(curveView);
         auto choices = effect->analyzerChoices();
         if (!choices.empty()) {  // (what the analyzer behind the curve listens to)
@@ -310,9 +395,24 @@ EffectWindow::EffectWindow(ui::Window* parent, SlotPtr slot_, const std::string&
     grid->hSpacing = ui::style::px(st, "column-gap", 6);
     grid->vSpacing = ui::style::px(st, "row-gap", 6);
     const auto& params = effect->params();
+    for (const auto& param : params)
+        if (!param.group.empty() && std::find(groups_.begin(), groups_.end(), param.group) == groups_.end())
+            groups_.push_back(param.group);
+    if (!groups_.empty()) {  // (one group's controls at a time: the parametric EQ's bands)
+        auto rowOwner = std::make_unique<ui::HBox>();
+        rowOwner->addWidget(add<ui::Label>("Showing"));
+        groupBox = add<ui::ComboBox>();
+        for (const auto& g : groups_) groupBox->addItem(g);
+        groupBox->setToolTip("Whose settings are shown below (or click a node on the curve)");
+        groupBox->currentIndexChanged.connect([this](int k) { showGroup(k); });
+        rowOwner->addWidget(groupBox);
+        rowOwner->addStretch(1);
+        col->addLayout(std::move(rowOwner));
+    }
     for (int i = 0; i < (int)params.size(); i++) {
         const auto& param = params[i];
         auto* label = add<ui::Label>(param.name);
+        paramLabels_.push_back(label);
         grid->addWidget(label, i, 0);
         if (param.isToggle()) {
             auto* box = add<ui::CheckBox>();
@@ -343,6 +443,31 @@ EffectWindow::EffectWindow(ui::Window* parent, SlotPtr slot_, const std::string&
         }
     }
     col->addLayout(std::move(gridOwner));
+    if (effect->id() == "space") {  // (its impulse-response file)
+        auto rowOwner = std::make_unique<ui::HBox>();
+        impulseLabel = add<ui::Label>();
+        impulseLabel->setToolTip("The impulse-response file Space plays, kept with the project");
+        rowOwner->addWidget(impulseLabel, 1);
+        impulseButton = add<ui::Button>("Load impulse…");
+        impulseButton->setToolTip("Play the room of a sound file of your own (an impulse response: WAV, AIFF, FLAC…)");
+        impulseButton->clicked.connect([this] {
+            std::string patterns;
+            for (const std::string& e : file_io::AUDIO_EXTENSIONS) patterns += (patterns.empty() ? "*" : " *") + e;
+            std::string path = ui::files::openFile(this, "Impulse response for Space", "", "Audio files (" + patterns + ")");
+            if (!path.empty()) loadImpulse(path);
+        });
+        rowOwner->addWidget(impulseButton);
+        impulseClearButton = add<ui::Button>("Use room");
+        impulseClearButton->setToolTip("Back to the room chosen above, instead of the file");
+        impulseClearButton->clicked.connect([this] {
+            if (effect) effects::clearSpaceImpulse(*effect);
+            showImpulse();
+        });
+        rowOwner->addWidget(impulseClearButton);
+        col->addLayout(std::move(rowOwner));
+        showImpulse();
+    }
+    if (groupBox) showGroup(0);
     auto rowOwner = std::make_unique<ui::HBox>();
     addPresetsButton(rowOwner.get());  // (presets and compare: effect_window_presets.cpp)
     rowOwner->addStretch(1);
@@ -373,6 +498,39 @@ void EffectWindow::edit(int index, double normal) {
     follow();
 }
 
+void EffectWindow::showGroup(int index) {
+    if (!effect || index < 0 || index >= (int)groups_.size()) return;
+    for (const auto& c : controls) {
+        const std::string& group = effect->params()[c.index].group;
+        bool shown = group.empty() || group == groups_[index];
+        c.widget->setVisible(shown);
+        if (c.text) c.text->setVisible(shown);
+        paramLabels_[c.index]->setVisible(shown);
+    }
+    if (groupBox) groupBox->setCurrentIndexSilently(index);
+    if (curveView) {
+        curveView->selected = index;  // (node k: group k)
+        curveView->update();
+    }
+}
+
+bool EffectWindow::loadImpulse(const std::string& path) {
+    std::string error;
+    if (!effect || !effects::loadSpaceImpulse(*effect, path, error)) {
+        ui::msg::warning(this, "Cannot load the impulse response", path + "\n\n" + error);
+        return false;
+    }
+    showImpulse();
+    return true;
+}
+
+void EffectWindow::showImpulse() {
+    if (!impulseLabel || !effect) return;
+    std::string file = effects::spaceImpulseFile(*effect);
+    impulseLabel->setText(file.empty() ? "Room (no file)" : util::baseName(file));
+    impulseClearButton->setEnabled(!file.empty());
+}
+
 void EffectWindow::defaults() {
     if (!effect) return;
     const auto& params = effect->params();
@@ -400,6 +558,7 @@ void EffectWindow::follow() {
         }
         updating_ = false;
         if (curveView) curveView->refresh();
+        showImpulse();  // (another room chosen drops the file)
     }
     if (meterView) meterView->refresh();
     if (curveView && analyzerBox) {  // (the analyzer: its spectrum again, as it falls back over time)

@@ -11,8 +11,12 @@ namespace {
 // Warmth and grit by bending the waveform. Drive pushes it into one of four curves — Soft (tanh,
 // tape-like), Hard (clipping), Tube (lopsided, so even harmonics too) and Fold (the peaks fold back
 // over, bright and metallic) — at twice the sample rate, so the new harmonics don't fold back down
-// as aliasing. Tone darkens the result; the level is evened out a little as drive rises, and
-// Output trims it.
+// as aliasing. Curve, when not left at "Shape", replaces the shape with one of three more:
+// Asymmetric (a tanh pushed off centre: its halves clip differently, adding even harmonics), Rectify
+// (the negative half turned up: the octave above, no fundamental) and Waveshaper (Bram de Jong's
+// x·(|x|+1)/(x²+1), musicdsp.org: a bright, overshooting knee). (A choice of its own, so Shape's
+// automation, saved as 0…1, keeps meaning the same four.) Tone darkens the result; the level is
+// evened out a little as drive rises, and Output trims it.
 
 class Saturation : public Effect {
 public:
@@ -22,8 +26,10 @@ public:
                   choice("shape", "Shape", {"Soft", "Hard", "Tube", "Fold"}),
                   param("tone", "Tone", 1000, 20000, 20000, "Hz", Scale::Log),
                   param("mix", "Mix", 0, 100, 100, "%"),
-                  param("output", "Output", -24, 12, 0, "dB", Scale::Linear, 1)}) {}
-    int drive = key("drive"), shape = key("shape"), toneFreq = key("tone"), mix = key("mix"), output = key("output");
+                  param("output", "Output", -24, 12, 0, "dB", Scale::Linear, 1),
+                  choice("curve", "Curve", {"Shape", "Asymmetric", "Rectify", "Waveshaper"})}) {}
+    int drive = key("drive"), shape = key("shape"), toneFreq = key("tone"), mix = key("mix"), output = key("output"),
+        curveChoice = key("curve");
     Filters up, down, tone;
     Rows wide, shaped, back, wet;
 
@@ -51,11 +57,14 @@ public:
         if (kind == 0) return std::tanh(x);
         if (kind == 1) return std::min(1.0f, std::max(-1.0f, x));
         if (kind == 2) return x >= 0 ? 1 - std::exp(-x) : -(1 - std::exp(1.25f * x)) * 0.8f;
-        return std::sin((float)PI / 2 * x);  // (folds back past ±1)
+        if (kind == 3) return std::sin((float)PI / 2 * x);  // (folds back past ±1)
+        if (kind == 4) return std::tanh(x + 0.5f) - std::tanh(0.5f);  // (asymmetric; its DC filtered out after)
+        if (kind == 5) return std::fabs(std::tanh(x));                  // (rectified)
+        return x * (std::fabs(x) + 1) / (x * x + 1);                     // (the waveshaper: at most 1.21)
     }
     void block(const float* const* x, const float* const*, float* const* y, int n) override {
         float gain = (float)dbToGain(v(drive));
-        int kind = (int)v(shape);
+        int kind = v(curveChoice) >= 1 ? 3 + (int)v(curveChoice) : (int)v(shape);  // (Curve over Shape)
         float* const* w = wide.rows();
         float* const* s = shaped.rows();
         float* const* b = back.rows();

@@ -136,6 +136,10 @@ Sos biquad(Kind kind, double freq, double sr, double q, double gainDb) {
     } else if (kind == Kind::Highpass) {
         b[0] = (1 + cw) / 2; b[1] = -(1 + cw); b[2] = (1 + cw) / 2;
         d[0] = 1 + alpha; d[1] = -2 * cw; d[2] = 1 - alpha;
+    } else if (kind == Kind::Notch || kind == Kind::Bandpass) {  // (RBJ's; the band-pass 0 dB at its middle)
+        bool notch = kind == Kind::Notch;
+        b[0] = notch ? 1 : alpha; b[1] = notch ? -2 * cw : 0; b[2] = notch ? 1 : -alpha;
+        d[0] = 1 + alpha; d[1] = -2 * cw; d[2] = 1 - alpha;
     } else if (kind == Kind::Peak) {
         b[0] = 1 + alpha * a; b[1] = -2 * cw; b[2] = 1 - alpha * a;
         d[0] = 1 + alpha / a; d[1] = -2 * cw; d[2] = 1 - alpha / a;

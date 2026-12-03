@@ -62,8 +62,16 @@ public:
 // Echoes of the sound, each one quieter (feedback), on each side at its own time; ping-pong sends
 // each echo to the other side. A filter in the echoes' loop makes each one a little darker, like
 // tape. Sync sets the times in beats (at the project's tempo) instead of milliseconds.
+//
+// In the echoes' loop too: a low cut (thinner echoes), modulation (the time swaying by the depth at
+// the rate: a tape's wow, read between frames), diffusion (two short allpasses smearing each echo)
+// and drive (a soft tanh saturation, as loud as before for quiet echoes). Ducking turns the echoes
+// down while the dry sound plays (Ableton Echo's): back up at the duck release's speed once it stops.
+// Mid/Side runs the left time's line on the middle and the right's on the sides (ping-pong wins).
+// Each is skipped at its default, so old projects sound bit for bit as they did.
 
 constexpr double DELAY_LONGEST_S = 4.0;
+const double DIFFUSION_MS[2][2] = {{4.13, 2.87}, {4.61, 3.31}};  // the allpasses, left and right (unrelated lengths)
 
 class Delay : public Effect {
 public:
@@ -79,29 +87,51 @@ public:
                   param("feedback", "Feedback", 0, 95, 40, "%"),
                   toggle("pingpong", "Ping-pong"),
                   param("high_cut", "Echoes' high cut", 500, 20000, 6000, "Hz", Scale::Log),
-                  param("mix", "Mix", 0, 100, 25, "%")}) {}
+                  param("mix", "Mix", 0, 100, 25, "%"),
+                  param("low_cut", "Echoes' low cut", 20, 2000, 20, "Hz", Scale::Log),
+                  param("mod_rate", "Mod rate", 0.05, 10, 0.5, "Hz", Scale::Log, 2),
+                  param("mod_depth", "Mod depth", 0, 10, 0, "ms", Scale::Linear, 1),
+                  param("duck", "Ducking", 0, 100, 0, "%"),
+                  param("duck_release", "Duck release", 10, 2000, 250, "ms", Scale::Log),
+                  param("drive", "Echoes' drive", 0, 24, 0, "dB", Scale::Linear, 1),
+                  param("diffusion", "Diffusion", 0, 100, 0, "%"),
+                  toggle("mid_side", "Mid/Side")}) {}
     int left = key("left"), right = key("right"), sync = key("sync"), leftBeats = key("left_beats"),
         rightBeats = key("right_beats"), feedback = key("feedback"), pingpong = key("pingpong"),
-        highCut = key("high_cut"), mix = key("mix");
+        highCut = key("high_cut"), mix = key("mix"), lowCut = key("low_cut"), modRate = key("mod_rate"),
+        modDepth = key("mod_depth"), duck = key("duck"), duckRelease = key("duck_release"), drive = key("drive"),
+        diffusion = key("diffusion"), midSide = key("mid_side");
     int64_t size = 1, at = 0;
     std::vector<double> ring[2];
-    double damped[2] = {0, 0};  // the echoes' low-pass state
+    double damped[2] = {0, 0};     // the echoes' low-pass state
+    double lowPassed[2] = {0, 0};  // the low cut's state (the lows it takes away)
+    double modPhase = 0, duckLevel = 0;  // the sway's phase (cycles); the dry sound's level, followed
+    std::vector<double> allpass[2][2];
+    size_t allpassAt[2][2] = {};
 
     void allocate(double rate, int) override {
         size = (int64_t)(DELAY_LONGEST_S * rate) + 1;
         for (auto& r : ring) r.assign(size, 0.0);
+        for (int c = 0; c < 2; c++)
+            for (int k = 0; k < 2; k++) allpass[c][k].assign(std::max(1, (int)(DIFFUSION_MS[c][k] * 0.001 * rate)), 0.0);
     }
     void start() override {
         for (auto& r : ring) std::fill(r.begin(), r.end(), 0.0);
         at = 0;
-        damped[0] = damped[1] = 0;
+        damped[0] = damped[1] = lowPassed[0] = lowPassed[1] = 0;
+        modPhase = duckLevel = 0;
+        for (int c = 0; c < 2; c++)
+            for (int k = 0; k < 2; k++) {
+                std::fill(allpass[c][k].begin(), allpass[c][k].end(), 0.0);
+                allpassAt[c][k] = 0;
+            }
     }
 
     // (the Python program slept a second after the last sound, losing an echo due later than that)
     double sleepAfter() const override {
         int64_t d[2];
         times(d);
-        return SLEEP_AFTER_S * sr + std::max(d[0], d[1]);
+        return SLEEP_AFTER_S * sr + std::max(d[0], d[1]) + v(modDepth) * 0.001 * sr;
     }
 
 public:
@@ -118,25 +148,58 @@ public:
         }
         for (int c = 0; c < 2; c++) out[c] = std::min(size - 1, std::max<int64_t>(1, (int64_t)roundEven(seconds[c] * sr)));
     }
+    // the ring `back` frames before now, on side c
+    double tap(int c, int64_t back) const { return ring[c][((at - back) % size + size) % size]; }
     void block(const float* const* x, const float* const*, float* const* y, int n) override {
         int64_t delays[2];
         times(delays);
         double fb = v(feedback) / 100, cut = std::min(v(highCut), sr * 0.45);
         double damp = std::exp(-2 * PI * cut / sr), m = v(mix) / 100;
-        bool pp = v(pingpong) >= 0.5;
+        bool pp = v(pingpong) >= 0.5, ms = !pp && v(midSide) >= 0.5;
+        bool lowCutOn = v(lowCut) > 20.5, driveOn = v(drive) > 0.01;
+        double lowCoeff = 1 - std::exp(-2 * PI * std::min(v(lowCut), sr * 0.45) / sr), driveGain = dbToGain(v(drive));
+        double depthFrames = v(modDepth) * 0.001 * sr, diffuse = 0.7 * v(diffusion) / 100;
+        double duckAmount = v(duck) / 100, duckFall = timeCoeff(v(duckRelease), sr);
         for (int j = 0; j < n; j++) {
             double echo[2];
             for (int c = 0; c < 2; c++) {
-                double heard = ring[c][((at - delays[c]) % size + size) % size];
+                double heard = tap(c, delays[c]);
+                if (depthFrames > 0) {  // (the right sways a quarter cycle after the left)
+                    double d = std::min((double)size - 2, delays[c] + depthFrames * (0.5 + 0.5 * std::sin(2 * PI * (modPhase + 0.25 * c))));
+                    int64_t whole = (int64_t)d;
+                    heard = tap(c, whole) + (d - whole) * (tap(c, whole + 1) - tap(c, whole));
+                }
                 // (the echoes' one-pole low-pass, its state kept as scipy's lfilter keeps it: damp × the
                 // last output, so a changed high cut takes over the way the script's does)
                 echo[c] = (1 - damp) * heard + damped[c];
                 damped[c] = damp * echo[c];
+                if (lowCutOn) {
+                    lowPassed[c] += lowCoeff * (echo[c] - lowPassed[c]);
+                    echo[c] -= lowPassed[c];
+                }
+                for (int k = 0; diffuse > 0 && k < 2; k++) {  // (Schroeder allpasses)
+                    double& held = allpass[c][k][allpassAt[c][k]];
+                    double out = held - diffuse * echo[c];
+                    held = echo[c] + diffuse * out;
+                    allpassAt[c][k] = (allpassAt[c][k] + 1) % allpass[c][k].size();
+                    echo[c] = out;
+                }
+                if (driveOn) echo[c] = std::tanh(driveGain * echo[c]) / driveGain;  // (at most 1 / the drive)
+            }
+            modPhase = std::fmod(modPhase + v(modRate) / sr, 1.0);
+            double wet = m;
+            if (duckAmount > 0) {  // (fully down by the amount once the dry sound reaches −12 dBFS)
+                double level = std::max(std::fabs((double)x[0][j]), std::fabs((double)x[1][j]));
+                duckLevel = level >= duckLevel ? level : level + duckFall * (duckLevel - level);
+                wet = m * (1 - duckAmount * std::min(1.0, 4 * duckLevel));
             }
             for (int c = 0; c < 2; c++) {
-                double dry = pp ? (c == 0 ? ((double)x[0][j] + (double)x[1][j]) / 2 : 0.0) : (double)x[c][j];
+                double dry = pp ? (c == 0 ? ((double)x[0][j] + (double)x[1][j]) / 2 : 0.0)
+                             : ms ? ((double)x[0][j] + (c == 0 ? 1 : -1) * (double)x[1][j]) / 2
+                                  : (double)x[c][j];
                 ring[c][at] = dry + fb * (pp ? echo[1 - c] : echo[c]);
-                y[c][j] = (float)((double)(float)(x[c][j] * (1 - m)) + echo[c] * m);
+                double heardEcho = ms ? echo[0] + (c == 0 ? 1 : -1) * echo[1] : echo[c];
+                y[c][j] = (float)((double)(float)(x[c][j] * (1 - m)) + heardEcho * wet);
             }
             at = (at + 1) % size;
         }

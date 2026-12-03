@@ -110,13 +110,14 @@ void set(Effect& fx, const std::string& key, double value) {
 
 void testFactory() {
     const auto& all = list();
-    CHECK(all.size() == 23);
+    CHECK(all.size() == 25);
     std::vector<std::string> names;
     for (const auto& i : all) names.push_back(i.name);
     CHECK((names == std::vector<std::string>{"Bit-crusher", "Chorus", "Compressor", "Delay", "EQ", "Filter Motion",
                                              "Gate", "Level Follower", "LFO", "Limiter", "Macro",
-                                             "MIDI Control", "Multi-band compressor", "Phaser / Flanger", "Random", "Reverb",
-                                             "Saturation", "Space", "Time FX", "Transient Shaper", "Tremolo / Pan",
+                                             "MIDI Control", "Multi-band compressor", "Parametric EQ", "Phaser / Flanger",
+                                             "Random", "Reverb", "Saturation", "Shifter", "Space", "Time FX",
+                                             "Transient Shaper", "Tremolo / Pan",
                                              "Tuner", "Utility"}));
     CHECK(categoryOf("builtin:mod_lfo") == "Modulators" && categoryOf("builtin:mod_macro") == "Modulators");
     CHECK(categoryOf("builtin:space") == "Reverb" && categoryOf("builtin:tuner") == "Utility");
@@ -190,7 +191,7 @@ void testParams() {
     CHECK(text(*chorus, "rate", 0.8) == "0.80 Hz" && text(*chorus, "voices", 2) == "2");
     // what plugins report: steps, defaults
     auto params = comp->parameters();
-    CHECK(params.size() == 9);
+    CHECK(params.size() == 12);
     CHECK(params[6].name == "Detector" && params[6].stepCount == 1 && params[8].stepCount == 1);
     CHECK(params[1].name == "Ratio" && params[1].units == ":1" && params[1].stepCount == 0);
     CHECK_NEAR(params[0].defaultValue, 42.0 / 60, 1e-12);

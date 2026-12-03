@@ -9,6 +9,7 @@
 namespace effects {
 
 std::unique_ptr<Effect> makeEq();                   // eq.cpp
+std::unique_ptr<Effect> makeParametricEq();         // eq.cpp
 std::unique_ptr<Effect> makeCompressor();           // dynamics.cpp
 std::unique_ptr<Effect> makeMultibandCompressor();  // dynamics.cpp
 std::unique_ptr<Effect> makeGate();                 // dynamics.cpp
@@ -25,6 +26,7 @@ std::unique_ptr<Effect> makeTremoloPan();           // motion.cpp
 // (transient shaping and time manipulation)
 std::unique_ptr<Effect> makeTransientShaper();      // transient.cpp
 std::unique_ptr<Effect> makeTimeFx();               // timefx.cpp
+std::unique_ptr<Effect> makeShifter();              // shifter.cpp
 // (modulators: they move other units' knobs, audio/modulation.h)
 std::unique_ptr<Effect> makeLfo();                  // modulators.cpp
 std::unique_ptr<Effect> makeRandomModulator();      // modulators.cpp
@@ -47,6 +49,15 @@ TunerReading tunerReading(double hz, double reference = 440.0);
 // responses as they are (no level change; pre-delay, cuts and length still apply), ready before
 // this returns. (any thread but the audio thread)
 void setSpaceImpulse(Effect& space, std::vector<float> left, std::vector<float> right);
+// Space's impulse response from a sound file (WAV, AIFF, FLAC, MP3, Ogg): its first two channels (a
+// mono file on both sides), resampled to Space's rate and evened to its rooms' loudness, kept with the
+// project (the file's path in its state, "impulse"; a file gone when the project loads: the room
+// plays, with a debug message). false (and `error`): the file can't be read, the response as it was
+bool loadSpaceImpulse(Effect& space, const std::string& path, std::string& error);
+// the impulse-response file Space plays now ("": its room)
+std::string spaceImpulseFile(Effect& space);
+// back to its room
+void clearSpaceImpulse(Effect& space);
 // the impulse response Space plays now (after its pre-delay, cuts and length), each side
 std::vector<float> spaceImpulse(Effect& space, int side);
 // wait until Space has built the response for its current settings (tests); false: not in `seconds`
