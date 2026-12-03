@@ -17,6 +17,12 @@
 // terminal): Osc's wavetables, Sample's sound, LFO's drawn shape, Voice's tuning (a Scala scale and keyboard map:
 // audio/synth/tuning.h; the heading then says "tuned to <its files' names>").
 //
+// THE WAVE DISPLAYS: each Osc section shows one cycle of what it plays (its wave or wavetable frame, morphed, through
+// its warp: audio/synth/oscillator_cycle.h; faint while the oscillator is silent), redrawn as its knobs move; in the
+// terminal its Wave row ends in that cycle as a sparkline. Under the page, the window's scope (ui/scope_view.h, keyed to
+// the track): what the track sounds now, as a waveform (its note's name and pitch) or a spectrum; right-click it for
+// its options (kept with the program's settings, "options/synth_scope", for every synth window).
+//
 // THE MODULATION VIEW (the window's "Modulation" button; "Synth" goes back): every routing as a row (source →
 // target, depth); Add… and Edit… open MODULATE… (a source, a target and a depth: what the terminal uses
 // instead of dragging), Remove takes the routing away.
@@ -38,7 +44,8 @@
 // control with the keyboard: color), ::handle (a source's ⊕: background-color, color), ::target (a knob that
 // can take the dragged source: color), ::chip (a source's chip in the strip: background-color, color), ::env1,
 // ::env2, ::lfo, ::env3, ::lfo2, ::lfo3, ::velocity, ::key, ::random, ::macro1 … ::macro4, ::modwheel, ::bend,
-// ::pressure, ::timbre (each source's ring: color, stroke-width).
+// ::pressure, ::timbre (each source's ring: color, stroke-width), ::wave (an oscillator's cycle: background-color,
+// color, stroke-width).
 #pragma once
 #include <functional>
 #include <map>
@@ -52,6 +59,8 @@
 #include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/menu.h"
 #include "ui/wave_canvas.h"
+
+class ScopeView;
 
 namespace synth_dialog {
 
@@ -75,6 +84,7 @@ public:
     std::function<void(const std::string& section, Point globalAt)> sectionAction;
     static bool hasActions(const std::string& section);
     Rect actionsOf(const std::string& section) const;  // its title's ▾ (empty: none, or not on this page)
+    Rect waveOf(int osc) const;  // Osc n's cycle, under its title (empty: not on this page)
 
     int current = 0;  // the control with the keyboard (an index into order())
     const std::vector<int>& order() const;  // the page's controls, as it shows them
@@ -131,6 +141,7 @@ private:
     std::map<int, Rect> chips_;  // the sources' chips (every page)
     void layoutCells();
     void chooseFrom(int param);  // a choice's list
+    void paintWave(Painter& p, int osc, Color text);  // Osc n's cycle on its strip
 };
 
 class SynthDialog : public ui::Dialog {
@@ -146,6 +157,7 @@ public:
     ui::ListWidget* modList;
     ui::Button *addMod, *editMod, *removeMod, *playButton;
     WaveCanvas* wave;  // a Drawn synth's (Patch::drawn): all its window shows
+    ScopeView* scope;  // what the track sounds now (under the page)
     ui::Menu presetsMenu;
 
     void apply(const subsynth::Patch& p, bool final);  // the track plays it now (its clips rendered: final, or soon)

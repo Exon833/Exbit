@@ -366,7 +366,7 @@ WIN_TESTS := test_os test_gfx test_update_check test_icon_win test_model test_pr
              test_tui test_tui_console_win test_plugins_win test_window_win test_plugin_restore test_discord_presence test_old_name \
              test_plugin_speed test_realtime_priority test_bridge_round_trip \
              test_synth_features test_synth_wavetable test_synth_filters test_synth_modulators test_synth_effects \
-             test_synth_sources
+             test_synth_sources test_synth_preview
 tests-win: $(WIN_TESTS:%=$(BUILD)/tests/%$(EXE)) $(ALL_HOSTS) $(ALL_WIN_TEST) $(ALL_SPEED_REFERENCE)
 	@failed=""; for t in $(WIN_TESTS:%=$(BUILD)/tests/%$(EXE)); do echo "== $$t"; \
 	    EXBIT_PLUGIN_HOST=$(PLUGIN_HOST) EXBIT_PLUGIN_HOST32=$(if $(MINGW32),$(PLUGIN_HOST32)) \

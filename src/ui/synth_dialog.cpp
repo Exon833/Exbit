@@ -9,6 +9,7 @@
 #include "audio/live.h"
 #include "audio/synth/custom_wavetable.h"
 #include "audio/synth/lfo.h"
+#include "audio/synth/oscillator_cycle.h"
 #include "ui/line_shape_canvas.h"
 #include "audio/synth/sample_oscillator.h"
 #include "audio/synth/synth_lanes.h"
@@ -18,6 +19,7 @@
 #include "ui/midi_input.h"
 #include "ui/midi_learn.h"
 #include "ui/sampler_dialog.h"
+#include "ui/scope_view.h"
 #include "ui/theme.h"
 #include "ui/toolkit/layout.h"
 #include "ui/toolkit/menu.h"
@@ -31,6 +33,8 @@ namespace {
 std::map<const Track*, SynthDialog*> gWindows;  // one per track
 
 constexpr int PAD = 8, GAP = 8, CELL_W = 64, CELL_H = 72, TITLE_H = 18, HANDLE = 14;
+constexpr int WAVE_H = 40;                      // an Osc section's cycle, between its title and its knobs
+const char* const SCOPE_SETTINGS = "options/synth_scope";  // the synth windows' scope's options
 constexpr int ROW_CELLS = 9;                    // a section's knobs per row, at most (more wrap, rows evened out)
 constexpr int PAGE_W = 1064;                    // sections flow left to right, wrapping at this width
 constexpr int CHIP_W = 76, CHIP_H = 22, CHIP_GAP = 4, MAX_RINGS = 4;
@@ -64,6 +68,25 @@ Path arc(PointF c, float r, double n0, double n1) {
     return path;
 }
 std::string pad(const std::string& s, size_t n) { return s.size() >= n ? s + " " : s + std::string(n - s.size(), ' '); }
+
+// the oscillator a section is ("Osc 2": 1), else -1
+int oscOf(const std::string& section) {
+    if (section.size() != 5 || section.rfind("Osc ", 0) != 0) return -1;
+    int osc = section[4] - '1';
+    return osc >= 0 && osc < OSCILLATORS ? osc : -1;
+}
+
+constexpr int SPARK_POINTS = 16;  // an oscillator's cycle in the terminal: so many characters
+// a cycle as block characters, ▁ (-1) to █ (1)
+std::string sparkline(const std::vector<float>& cycle) {
+    std::string out;
+    for (float v : cycle) {
+        int level = std::clamp((int)std::lround((std::clamp(v, -1.0f, 1.0f) + 1) / 2 * 7), 0, 7);
+        out += "\xe2\x96";
+        out += (char)(0x81 + level);  // (U+2581 … U+2588)
+    }
+    return out;
+}
 std::string targetName(int p) { return laneName(p); }
 std::string depthText(double d) { return util::format("%+.0f %%", d * 100); }
 // a routing's options as words after it (" bipolar, curve +2.0, bypassed"; "" with none)
@@ -142,14 +165,15 @@ void SynthPage::layoutCells() {
         for (Section& sec : pages_[pg].sections) {
             int count = std::max(1, (int)sec.params.size());
             int rows = (count + ROW_CELLS - 1) / ROW_CELLS, cols = (count + rows - 1) / rows;
-            int w = cols * CELL_W + 8, h = TITLE_H + rows * CELL_H + 4;
+            int strip = oscOf(sec.title) >= 0 ? WAVE_H : 0;  // (an Osc section: its cycle under its title)
+            int w = cols * CELL_W + 8, h = TITLE_H + strip + rows * CELL_H + 4;
             if (x > PAD && x + w > PAGE_W - PAD) x = PAD, y += rowH + GAP, rowH = 0;
             sec.box = Rect(x, y, w, h);
             if ((int)pg == page_) {
                 if (sec.title == pages_[(size_t)page_].sections.front().title) cells_.clear();
                 for (size_t i = 0; i < sec.params.size(); i++)
                     cells_[sec.params[i]] = Rect(x + 4 + (int)(i % (size_t)cols) * CELL_W,
-                                                 y + TITLE_H + (int)(i / (size_t)cols) * CELL_H, CELL_W, CELL_H);
+                                                 y + TITLE_H + strip + (int)(i / (size_t)cols) * CELL_H, CELL_W, CELL_H);
             }
             x += w + GAP;
             rowH = std::max(rowH, h);
@@ -183,6 +207,12 @@ Rect SynthPage::actionsOf(const std::string& section) const {
     if (!hasActions(section)) return Rect();
     for (auto& sec : pages_[(size_t)page_].sections)
         if (sec.title == section) return Rect(sec.box.x + sec.box.w - 22, sec.box.y + 1, 18, TITLE_H - 2);
+    return Rect();
+}
+
+Rect SynthPage::waveOf(int osc) const {
+    for (auto& sec : pages_[(size_t)page_].sections)
+        if (oscOf(sec.title) == osc) return Rect(sec.box.x + 6, sec.box.y + TITLE_H, sec.box.w - 12, WAVE_H - 4);
     return Rect();
 }
 
@@ -286,6 +316,8 @@ void SynthPage::paint(Painter& p) {
             PointF m = PointF(actionsOf(sec.title).center());
             p.fillPolygon({PointF(m.x - 5, m.y - 3), PointF(m.x + 5, m.y - 3), PointF(m.x, m.y + 3)}, titleColor);
         }
+        int osc = oscOf(sec.title);
+        if (osc >= 0) paintWave(p, osc, text);
     }
     for (auto& kv : cells_) {
         int param = kv.first;
@@ -515,6 +547,28 @@ bool SynthPage::keyPress(ui::KeyEvent& e) {
     }
 }
 
+// Osc n's cycle on its strip, twice (so its shape reads where it wraps): the centre line, the cycle (faint while the
+// oscillator is silent)
+void SynthPage::paintWave(Painter& p, int osc, Color text) {
+    Rect strip = waveOf(osc);
+    if (strip.empty()) return;
+    const css::Style& look = computedStyle("wave");
+    Color line = ui::style::color(look, "color", theme::c("highlight"));
+    float lineW = (float)look.length("stroke-width", 1.5);
+    ui::style::box(p, strip, look);
+    float mid = strip.y + strip.h / 2.0f, half = strip.h / 2.0f - 2;
+    p.drawHLine(strip.x + 2, strip.x + strip.w - 2, (int)mid, text.withAlpha(60));
+    bool silent = patch[OSC[osc].level] <= 0 && !patch.drawn;
+    for (const Mod& m : patch.mods) silent = silent && m.target != OSC[osc].level;
+    if (silent) line = line.withAlpha(90);
+    int width = std::max(2, (strip.w - 4) / 2);
+    std::vector<float> cycle = oscillatorCycle(patch, osc, width);
+    std::vector<PointF> points;
+    for (int i = 0; i <= 2 * width; i++)
+        points.push_back({(float)(strip.x + 2 + i), mid - std::clamp(cycle[(size_t)(i % width)], -1.0f, 1.0f) * half});
+    p.drawPolyline(points, line, lineW);
+}
+
 bool SynthPage::listRows(std::vector<std::string>& rows, int& cur) const {
     size_t sectionW = 7, nameW = 10;  // (the page's widest section and name, so its columns line up)
     for (int param : order())
@@ -525,6 +579,8 @@ bool SynthPage::listRows(std::vector<std::string>& rows, int& cur) const {
         for (int s = 0; s < SOURCES; s++)
             if (const Mod* m = patch.modOf(s, param))
                 row += std::string(" ~") + sourceName(s) + " " + depthText(m->depth) + (m->bypass ? " (off)" : "");
+        int osc = oscOf(in.section);
+        if (osc >= 0 && param == OSC[osc].wave) row += " " + sparkline(oscillatorCycle(patch, osc, SPARK_POINTS));
         rows.push_back(row);
     }
     cur = current;
@@ -714,11 +770,33 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     wave->setVisible(false);
     col->addWidget(wave, 1);
 
-    col->addStretch(1);
+    col->addStretch(1);  // (spare height above the scope: it stays just over the buttons)
+    // what the track sounds now (fail-safe: no engine, no scope); its options shared by every synth window
+    scope = nullptr;
+    ui::Button* scopeButton = nullptr;
+    if (audio::Engine* engine = sampler_dialog::host().engine) {
+        scope = add<ScopeView>(*engine, track.get());
+        scope->settings = ScopeSettings::fromJson(settings::get(SCOPE_SETTINGS));
+        scope->settingsChanged = [this] { settings::set(SCOPE_SETTINGS, scope->settings.toJson()); };
+        col->addWidget(scope);
+        scopeButton = ui::pushButton(this, "Scope", [this] {
+            scope->settings.shown = !scope->settings.shown;
+            scope->setVisible(scope->settings.shown);
+            scope->settingsChanged();
+            adjustSize();
+        });
+        scopeButton->setCheckable(true);
+        scopeButton->setChecked(scope->settings.shown);
+        scopeButton->setToolTip("Show or hide the scope: what the track sounds now, as a waveform or a spectrum");
+        scope->hideRequested = [scopeButton] { scopeButton->click(); };
+        scope->setVisible(scope->settings.shown);
+    }
+
     auto buttons = std::make_unique<ui::HBox>();
     playButton = ui::pushButton(this, "Play C4", [this] { playNote(); });
     playButton->setToolTip("Hear it on the track (also: the MIDI editor's keys, or a MIDI keyboard)");
     buttons->addWidget(playButton);
+    if (scopeButton) buttons->addWidget(scopeButton);
     buttons->addStretch(1);
     buttons->addWidget(ui::pushButton(this, "Close", [this] { close(); }));
     col->addLayout(std::move(buttons));

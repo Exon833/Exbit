@@ -65,7 +65,7 @@ public:
     std::atomic<int64_t> dropped{0};     // taps that found the ring full
     bool active() const {
         return levelsOn.load(std::memory_order_relaxed) || loudnessOn.load(std::memory_order_relaxed) ||
-               scopeOn.load(std::memory_order_relaxed);
+               scopeOn.load(std::memory_order_relaxed) || watchedTracks_.load(std::memory_order_relaxed) > 0;
     }
     static constexpr double SCOPE_SECONDS = 2.0;
 
@@ -99,7 +99,12 @@ public:
     // 1 and 2 (a single output: the same in both); takePeaks keeps them. Fewer if fewer were heard since
     // the scope was switched on. Returns how many frames were heard in all (for following the newest).
     uint64_t scopeLatest(size_t n, std::vector<float>& left, std::vector<float>& right) const;
-    void clearScope() { scopeFrames_ = 0; }  // (GUI thread) forget what was kept (the scope shown again)
+    void clearScope() { masterScope_.frames = 0; }  // (GUI thread) forget what was kept (the scope shown again)
+    // (GUI thread) a track's own scope (the synth window's, ui/scope_view.h): its last SCOPE_SECONDS kept while
+    // anything watches it (each `on` needs its `off`; the first watcher starts it afresh)
+    void watchScope(const Track* key, bool on);
+    // as scopeLatest, of a watched track (0 and nothing: not watched)
+    uint64_t scopeLatest(const Track* key, size_t n, std::vector<float>& left, std::vector<float>& right) const;
 
 private:
     struct Item {
@@ -123,10 +128,17 @@ private:
     std::map<const Track*, std::unique_ptr<loudness::LoudnessMeter>> loudness_;
     std::map<const Track*, std::vector<Pending>> pending_;
     TruePeak truePeak_;
-    // (GUI thread) the master's last SCOPE_SECONDS, as rings, and how many frames went into them
-    std::vector<float> scopeL_, scopeR_;
-    uint64_t scopeFrames_ = 0;
-    void keepForScope(const Item& item);
+    // (GUI thread) a scope's last SCOPE_SECONDS, as rings, and how many frames went into them
+    struct ScopeRing {
+        std::vector<float> left, right;
+        uint64_t frames = 0;
+        int watchers = 0;  // (a track's: the scopes watching it)
+    };
+    ScopeRing masterScope_;
+    std::map<const Track*, ScopeRing> trackScopes_;
+    std::atomic<int> watchedTracks_{0};  // (trackScopes_'s size, for the audio thread's active())
+    void keepForScope(const Item& item, ScopeRing& ring);
+    uint64_t latest(const ScopeRing& ring, size_t n, std::vector<float>& left, std::vector<float>& right) const;
 };
 
 }  // namespace audio

@@ -133,8 +133,15 @@ public:
         return size;
     }
 
-    // its size (from measure()) on the screen `scr`: no taller than it, scrolling when cut
+    // its size (from measure()) on the screen `scr`: no wider than it (its items narrowed), no taller (scrolling when cut)
     Point fit(Point sz, const Rect& scr) {
+        if (scr.w > 0 && sz.x > scr.w) {
+            int over = sz.x - scr.w;
+            for (std::vector<Rect>* list : {&full, &rects})
+                for (Rect& r : *list)
+                    if (!r.empty()) r.w = std::max(0, r.w - over);
+            sz.x = size.x = scr.w;
+        }
         if (scr.h <= 0 || sz.y <= scr.h) return sz;
         arrowH = std::max(12, style::textHeight(theme::uiFont()));
         int last = 0;  // (the last item's bottom: scrolled no further than that over the bottom strip)

@@ -7,12 +7,16 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
 #include "audio/automation_write.h"
 #include "audio/engine.h"
+#include "audio/metering.h"
 #include "audio/synth/synth_lanes.h"
+#include "audio/synth/wavetable.h"
+#include "ui/scope_view.h"
 #include "audio/synth/tuning.h"
 #include "check.h"
 #include "core/util.h"
@@ -340,6 +344,7 @@ static void testTerminal() {
     if (!dlg) return;
     CHECK(d.shows("Synth") && d.shows("Osc 1  Wave") && d.shows("Saw") && d.shows("Presets"));
     CHECK(d.shows("M: Modulate") && d.shows("E: its actions"));
+    CHECK(d.shows("Output") && d.shows("\xe2\x94\x80"));  // (the scope: its caption and its centre line ─)
     d.picture("page");
     // Down to Cutoff, Right: a step brighter (the track now plays the patch)
     dlg->page->setFocus();
@@ -544,6 +549,71 @@ static void testTuning() {
     d->close();
 }
 
+// the wave displays: each oscillator's cycle on its section (a sparkline on its Wave row in the terminal), and the
+// window's own scope of what the track plays (watching the track while shown; its picture in the terminal too)
+static void testWaveDisplays() {
+    ui::App::get().paintWindows = true;
+    Project project;
+    audio::Engine engine{project};
+    ui::Window main;
+    main.resizeWindow(1000, 700);
+    sampler_dialog::Host h;
+    h.window = &main;
+    h.project = &project;
+    h.engine = &engine;
+    sampler_dialog::setHost(h);
+    TrackPtr track = project.addTrack(Kind::Midi);
+    track->name = "Scoped";
+    track->needsInstrument = false;
+    Patch patch;
+    patch.v[O2_LEVEL] = 0.5;
+    patch.v[O2_WAVE] = TABLE_WAVES + wavetable::VOWELS;
+    std::atomic_store(&track->synth, PatchPtr(std::make_shared<const Patch>(patch)));
+    synth_dialog::SynthDialog* d = synth_dialog::openSynth(track);
+    CHECK(d && d->scope);
+    if (!d || !d->scope) return;
+    ui::App::get().doLayouts();
+    CHECK(d->scope->key == track.get() && d->scope->isVisible() && d->scope->width() >= d->page->width() - 2);
+    // the page's Osc sections: a wave strip each, inside the section
+    for (int o = 0; o < OSCILLATORS; o++) {
+        Rect strip = d->page->waveOf(o);
+        CHECK(!strip.empty() && strip.h >= 16);
+    }
+    CHECK(d->page->waveOf(0).y > 0 && d->page->waveOf(0).y < d->page->cellOf(O1_WAVE).y);
+    // the scope: a 220 Hz sine shows its note; drawn in the terminal as a trace with its label
+    std::vector<float> sine(9600);
+    for (size_t i = 0; i < sine.size(); i++) sine[i] = 0.5f * (float)std::sin(2 * 3.14159265358979 * 220 * i / SR);
+    // (as the engine plays it: the track's audio tapped, drained by the meters, taken by the scope's frame)
+    auto metering = engine.metering;
+    metering->levelsOn = false, metering->loudnessOn = false;
+    d->scope->frame();  // (shown: the track watched)
+    CHECK(metering->active());
+    const float* planar[2] = {sine.data(), sine.data()};
+    metering->tap(track.get(), planar, 2, 0, (int)sine.size());
+    std::vector<float> masterPeaks;
+    std::map<const Track*, std::vector<float>> trackPeaks;
+    metering->takePeaks(masterPeaks, trackPeaks);
+    d->scope->frame();
+    CHECK(d->scope->label() == "A3 220 Hz");
+    std::vector<ui::TextCell> cells;
+    CHECK(d->scope->textCells(40, 4, cells) && cells.size() == 160);
+    std::string first;
+    bool traced = false;
+    for (int c = 0; c < 40; c++) first += cells[(size_t)c].ch < 128 ? (char)cells[(size_t)c].ch : '?';
+    for (auto& cell : cells) traced |= cell.ch == U'●';
+    CHECK(first.find("A3 220 Hz") != std::string::npos && traced);
+    savePicture(*d, "wave-displays");
+    // the terminal's rows: the Wave rows end in their cycle as a sparkline
+    std::vector<std::string> rows;
+    int cur = 0;
+    d->page->listRows(rows, cur);
+    CHECK(!rows.empty() && rows[0].find("Wave") != std::string::npos && rows[0].find("\xe2\x96\x81") != std::string::npos);
+    // closed: the track no longer watched (its audio no longer kept)
+    d->close();
+    ui::App::get().collectGarbage();  // (the window deleted: its scope lets the track go)
+    CHECK(!engine.metering->active());
+}
+
 int main() {
     plat::initWithoutDisplay();
     ui::App::get().initHeadless();
@@ -557,5 +627,6 @@ int main() {
     testTerminal();
     testAutomation();
     testTuning();
+    testWaveDisplays();
     TEST_MAIN_END();
 }

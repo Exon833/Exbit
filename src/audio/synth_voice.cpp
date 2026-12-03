@@ -23,6 +23,7 @@
 #include "audio/synth/lfo.h"
 #include "audio/synth/lfo_line_shape.h"
 #include "audio/synth/live_synth.h"
+#include "audio/synth/oscillator_cycle.h"
 #include "audio/synth/oversampling.h"
 #include "audio/synth/random.h"
 #include "audio/synth/unison_stack.h"
@@ -591,14 +592,8 @@ struct SynthVoice {
             if (os.spectral && (i0 % SPECTRAL_BLOCK == 0 || !os.cycleReady)) {
                 // a new band-limited cycle for this stretch: the frame (or classic wave) as modulated now, morphed,
                 // with no harmonic past Nyquist at the highest unison voice's pitch and the warp's speed-up
-                int wave = waves[o];
-                const double frame = std::clamp(val[op.frame], 0.0, 1.0);
-                if (wave == customWave() && P.customTables[o]) customSpectrum(*P.customTables[o], frame, os.spectrum);
-                else if (wave == customWave()) wavetable::classicSpectrum(SAW, width, os.spectrum);  // (no table: a saw)
-                else if (wave >= TABLE_WAVES) wavetable::tableSpectrum(wave - TABLE_WAVES, frame, os.spectrum);
-                else wavetable::classicSpectrum(wave, width, os.spectrum);
-                wavetable::morphSpectrum(std::clamp((int)P[op.morph], 0, wavetable::MORPHS - 1),
-                                         std::clamp(val[op.morphAmount], 0.0, 1.0), os.spectrum);
+                oscillatorSpectrum(P, o, waves[o], std::clamp(val[op.frame], 0.0, 1.0), width,
+                                   std::clamp(val[op.morphAmount], 0.0, 1.0), os.spectrum);
                 double highest = semis + (val[SPREAD] + DRIFT_STATIC + DRIFT_CENTS) / 100;
                 for (int u = 0; u < unison; u++) highest = std::max(highest, semis + uStack[u] + val[SPREAD] / 100);
                 double topHz = 440.0 * std::pow(2.0, (highest - 69) / 12) *

@@ -88,36 +88,46 @@ ScopeSettings ScopeSettings::fromJson(const Json& j) {
     return s;
 }
 
-ScopeView::ScopeView(audio::Engine& engine) : engine_(engine) {
+ScopeView::ScopeView(audio::Engine& engine, const Track* key) : key(key), engine_(engine) {
     setStyleType("Scope");
     setFixedHeight(theme::metric("scope-height", config::SCOPE_H));
     hPolicy = ui::SizePolicy::Expanding;
-    setToolTip("What the master plays. Right-click: waveform or spectrum, channels, and their options");
+    setToolTip(std::string(key ? "What this track plays (after its effects, fader and pan)" : "What the master plays") +
+               ". Right-click: waveform or spectrum, channels, and their options");
     frameId_ = ui::App::get().onFrame([this] { frame(); });
 }
 
 ScopeView::~ScopeView() {
     if (frameId_ >= 0) ui::App::get().removeFrame(frameId_);
-    if (auto m = engine_.metering) m->scopeOn = false;
+    if (key) watch(nullptr, false);
+    else if (auto m = engine_.metering) m->scopeOn = false;
+}
+
+// (a track's scope) its audio kept by this metering while on; let go when off, or when the metering changed
+void ScopeView::watch(const std::shared_ptr<audio::Metering>& metering, bool on) {
+    if (watched_ && (!on || watched_ != metering)) watched_->watchScope(key, false), watched_.reset();
+    if (on && !watched_ && metering) metering->watchScope(key, true), watched_ = metering;
 }
 
 void ScopeView::frame() {
     auto metering = engine_.metering;  // (a device opened since: a new one)
     if (!metering) return;
     bool on = settings.shown && isShown();
-    metering->scopeOn = on;  // (the audio thread copies the master for it only while shown)
+    if (key) watch(metering, on);
+    else metering->scopeOn = on;  // (the audio thread copies the master for it only while shown)
     if (!on) {
         wasOn_ = false;
         return;
     }
     if (!wasOn_) {  // (shown again: what is kept from before is old)
-        metering->clearScope();
+        if (!key) metering->clearScope();  // (a track's starts afresh when first watched)
         wasOn_ = true;
         lastHeard_ = 0;
         lastTime_ = -1;
     }
     sr_ = metering->sr;
-    uint64_t heard = metering->scopeLatest(needed(settings, sr_), left_, right_);
+    uint64_t heard = key ? metering->scopeLatest(key, needed(settings, sr_), left_, right_)
+                         : metering->scopeLatest(needed(settings, sr_), left_, right_);
     if (heard == lastHeard_ && lastTime_ >= 0) return;  // (nothing new: the picture stands)
     lastHeard_ = heard;
     double now = ui::App::get().now();
@@ -207,12 +217,12 @@ void ScopeView::paint(Painter& p) {
     if (settings.separate) {  // (the divider between the panes, in the middle of the gap)
         float half = (all.w - look.paneGap) / 2;
         int left = (look.paneGap - look.dividerW) / 2;
-        paintPane(p, panes_[0], RectF(all.x, all.y, half, all.h), "L");
+        paintPane(p, panes_[0], RectF(all.x, all.y, half, all.h), key ? "Output L" : "L");
         if (look.dividerW > 0)
             p.fillRect(Rect((int)(all.x + half + left), in.y, look.dividerW, in.h), look.divider);
-        paintPane(p, panes_[1], RectF(all.x + half + look.paneGap, all.y, half, all.h), "R");
+        paintPane(p, panes_[1], RectF(all.x + half + look.paneGap, all.y, half, all.h), key ? "Output R" : "R");
     } else {
-        paintPane(p, panes_[0], all, "");
+        paintPane(p, panes_[0], all, key ? "Output" : "");
     }
 }
 
@@ -331,6 +341,32 @@ void ScopeView::fillMenu(ui::Menu& menu) {
     menu.addAction("&Hide the scope", [this] {
         if (hideRequested) hideRequested();
     });
+}
+
+bool ScopeView::textCells(int cols, int rows, std::vector<ui::TextCell>& cells) const {
+    cells.assign((size_t)cols * rows, ui::TextCell());
+    if (cols < 1 || rows < 1) return true;
+    auto rowOf = [&](double v) { return std::clamp((int)std::lround((1 - v) / 2 * (rows - 1)), 0, rows - 1); };
+    const Pane& pane = panes_[0];  // (separate channels: the left)
+    if (settings.spectrum) {  // (each column's band: a bar up from the bottom)
+        const auto& levels = pane.spectrum.levels();
+        for (int c = 0; c < cols && !levels.empty(); c++) {
+            double db = levels[std::min(levels.size() - 1, (size_t)c * levels.size() / (size_t)cols)];
+            int top = rowOf(1 - 2 * std::clamp(db / settings.fft.floorDb, 0.0, 1.0));
+            for (int y = top; y < rows; y++) cells[(size_t)(y * cols + c)] = ui::TextCell{U'\u2588', 2, 9, 0};  // █
+        }
+    } else {
+        int mid = rowOf(0);
+        for (int c = 0; c < cols; c++) cells[(size_t)(mid * cols + c)] = ui::TextCell{U'\u2500', 4, 9, 0};  // ─ (blue: dim)
+        const auto& s = pane.shown;
+        for (int c = 0; c < cols && !s.empty(); c++) {
+            float v = s[std::min(s.size() - 1, (size_t)c * s.size() / (size_t)cols)];
+            cells[(size_t)(rowOf(std::clamp(v, -1.0f, 1.0f)) * cols + c)] = ui::TextCell{U'\u25cf', 2, 9, 0};  // ●
+        }
+    }
+    std::string caption = (key ? "Output " : "") + label();
+    for (size_t c = 0; c < caption.size() && (int)c < cols; c++) cells[c] = ui::TextCell{(char32_t)caption[c], 7, 9, 1};
+    return true;
 }
 
 bool ScopeView::contextMenu(ui::MouseEvent& e) {

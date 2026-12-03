@@ -6,6 +6,7 @@
 #include <set>
 
 #include "config.h"
+#include "core/util.h"
 
 namespace audio {
 
@@ -163,7 +164,9 @@ void Metering::takePeaks(std::vector<float>& master, std::map<const Track*, std:
                     full[item.first + c] = std::max(full[item.first + c], peaks[c]);
             }
         }
-        if (item.key == MASTER && scopeOn.load(std::memory_order_relaxed)) keepForScope(item);
+        if (item.key == MASTER && scopeOn.load(std::memory_order_relaxed)) keepForScope(item, masterScope_);
+        auto watched = item.key == MASTER ? trackScopes_.end() : trackScopes_.find(item.key);
+        if (watched != trackScopes_.end()) keepForScope(item, watched->second);
         dataTail_.store(item.offset + floats, std::memory_order_release);
         itemTail_.store(it + 1, std::memory_order_release);
     }
@@ -177,12 +180,12 @@ void Metering::takePeaks(std::vector<float>& master, std::map<const Track*, std:
     }
 }
 
-void Metering::keepForScope(const Item& item) {
+void Metering::keepForScope(const Item& item, ScopeRing& ring) {
     size_t cap = (size_t)std::max(1.0, SCOPE_SECONDS * sr);
-    if (scopeL_.size() != cap) {
-        scopeL_.assign(cap, 0.0f);
-        scopeR_.assign(cap, 0.0f);
-        scopeFrames_ = 0;
+    if (ring.left.size() != cap) {
+        ring.left.assign(cap, 0.0f);
+        ring.right.assign(cap, 0.0f);
+        ring.frames = 0;
     }
     size_t n = data_.size();
     for (int f = 0; f < item.frames; f++) {
@@ -192,24 +195,49 @@ void Metering::keepForScope(const Item& item) {
             l = data_[at % n];
             r = item.width > 1 ? data_[(at + 1) % n] : l;
         }
-        size_t i = scopeFrames_ % cap;
-        scopeL_[i] = l;
-        scopeR_[i] = r;
-        scopeFrames_++;
+        size_t i = ring.frames % cap;
+        ring.left[i] = l;
+        ring.right[i] = r;
+        ring.frames++;
     }
 }
 
 uint64_t Metering::scopeLatest(size_t n, std::vector<float>& left, std::vector<float>& right) const {
-    size_t cap = scopeL_.size();
-    n = std::min<size_t>({n, cap, (size_t)scopeFrames_});
+    return latest(masterScope_, n, left, right);
+}
+
+uint64_t Metering::scopeLatest(const Track* key, size_t n, std::vector<float>& left, std::vector<float>& right) const {
+    auto it = trackScopes_.find(key);
+    if (it != trackScopes_.end()) return latest(it->second, n, left, right);
+    left.clear();
+    right.clear();
+    return 0;
+}
+
+// a ring's newest n frames, oldest first
+uint64_t Metering::latest(const ScopeRing& ring, size_t n, std::vector<float>& left, std::vector<float>& right) const {
+    size_t cap = ring.left.size();
+    n = std::min<size_t>({n, cap, (size_t)ring.frames});
     left.resize(n);
     right.resize(n);
     for (size_t k = 0; k < n; k++) {
-        size_t i = (size_t)((scopeFrames_ - n + k) % cap);
-        left[k] = scopeL_[i];
-        right[k] = scopeR_[i];
+        size_t i = (size_t)((ring.frames - n + k) % cap);
+        left[k] = ring.left[i];
+        right[k] = ring.right[i];
     }
-    return scopeFrames_;
+    return ring.frames;
+}
+
+// a track's scope watched (on) or let go (off)
+void Metering::watchScope(const Track* key, bool on) {
+    if (key == MASTER) return;  // (the master's: scopeOn)
+    auto it = trackScopes_.find(key);
+    if (on && it == trackScopes_.end()) it = trackScopes_.emplace(key, ScopeRing()).first;
+    if (it == trackScopes_.end()) return;  // (off, never on: nothing)
+    it->second.watchers += on ? 1 : -1;
+    if (it->second.watchers <= 0) trackScopes_.erase(it);
+    watchedTracks_.store((int)trackScopes_.size(), std::memory_order_relaxed);
+    util::debugf("metering: a track scope %s (%d tracks watched)\n", on ? "watched" : "let go", (int)trackScopes_.size());
 }
 
 void Metering::updateLoudness() {

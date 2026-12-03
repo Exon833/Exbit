@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <random>
 #include <vector>
 
@@ -233,6 +234,37 @@ void testMeteringKeeps() {
     CHECK(gotL.size() == 96000 && gotL[0] == 5.0f);  // (the oldest kept: chunk 5 of 0…24)
 }
 
+// a track's audio, kept for its own scope (the synth window's) while watched, apart from the master's
+void testTrackScopeKeeps() {
+    audio::Metering m(SR, 2);
+    m.levelsOn = false;
+    m.loudnessOn = false;
+    Track a, b;
+    std::vector<float> master, gotL, gotR;
+    std::map<const Track*, std::vector<float>> tracks;
+    float left[3] = {0.1f, 0.2f, 0.3f}, right[3] = {-0.1f, -0.2f, -0.3f}, other[3] = {0.9f, 0.9f, 0.9f};
+    const float* planar[2] = {left, right};
+    const float* planarOther[2] = {other, other};
+    CHECK(!m.active());
+    m.watchScope(&a, true);
+    CHECK(m.active());  // (the audio thread copies for a track's scope alone)
+    m.tap(&a, planar, 2, 0, 3);
+    m.tap(&b, planarOther, 2, 0, 3);  // (not watched: not kept)
+    m.tapInterleaved(audio::MASTER, other, 1, 0, 3);
+    m.takePeaks(master, tracks);
+    CHECK(m.scopeLatest(&a, 100, gotL, gotR) == 3 && gotL.size() == 3 && gotL[2] == 0.3f && gotR[1] == -0.2f);
+    CHECK(m.scopeLatest(&b, 100, gotL, gotR) == 0 && gotL.empty());
+    CHECK(m.scopeLatest(100, gotL, gotR) == 0);  // (the master scope off: nothing kept for it)
+    // two watchers of one track (two windows): kept until both stop
+    m.watchScope(&a, true);
+    m.watchScope(&a, false);
+    CHECK(m.active() && m.scopeLatest(&a, 100, gotL, gotR) == 3);
+    m.watchScope(&a, false);
+    CHECK(!m.active() && m.scopeLatest(&a, 100, gotL, gotR) == 0);
+    m.watchScope(&a, false);  // (once too often: nothing)
+    CHECK(!m.active());
+}
+
 }  // namespace
 
 // what a picture costs at its most (a 16384-point spectrum of both channels, 120 bands each; pitch
@@ -266,5 +298,6 @@ int main() {
     testPitch();
     testFollow();
     testMeteringKeeps();
+    testTrackScopeKeeps();
     TEST_MAIN_END();
 }

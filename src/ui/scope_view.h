@@ -10,6 +10,10 @@
 //   octave) and the range shown.
 // Options → Master scope shows or hides it (the master's row is SCOPE_H shorter without it).
 //
+// A TRACK'S SCOPE (`key` a track: the built-in synth's window, ui/synth_dialog.h): the same, of what that track plays
+// (after its effects, fader and pan), captioned "Output"; Metering::watchScope keeps its audio while it is shown.
+// In the terminal (exbit --tui) either is drawn as text: its caption, the centre line and the trace (textCells).
+//
 // Styled as Scope (default.css): its box (background-color, border, padding; margin-top: the gap above it);
 // ::divider between separate channels (color, width; margin-left and margin-right: the gap around it); ::trace,
 // the waveform and the spectrum's line (color, stroke-width; fill-opacity: under the spectrum's line); ::grid
@@ -19,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include <memory>
+
 #include "audio/scope.h"
 #include "core/json.h"
 #include "ui/panel_style.h"
@@ -26,7 +32,9 @@
 
 namespace audio {
 class Engine;
+class Metering;
 }
+struct Track;
 
 struct ScopeSettings {
     bool shown = true;
@@ -42,14 +50,17 @@ struct ScopeSettings {
 
 class ScopeView : public ui::Widget {
 public:
-    explicit ScopeView(audio::Engine& engine);
+    // key: the track whose sound it shows (null: the master's)
+    explicit ScopeView(audio::Engine& engine, const Track* key = nullptr);
     ~ScopeView() override;
+    const Track* const key;
     ScopeSettings settings;
     std::function<void()> settingsChanged;  // an option changed (the main window keeps it)
     std::function<void()> hideRequested;    // "Hide the scope" in its menu
 
     void paint(Painter& p) override;
     bool contextMenu(ui::MouseEvent& e) override;
+    bool textCells(int cols, int rows, std::vector<ui::TextCell>& cells) const override;
     void fillMenu(ui::Menu& menu);  // (also for tests)
     // takes the master's newest audio and works out the picture (every frame while shown)
     void frame();
@@ -70,6 +81,8 @@ private:
     void analysePane(Pane& pane, const std::vector<float>& samples, int sr, double dt, int width);
     void paintPane(Painter& p, const Pane& pane, const RectF& r, const std::string& name);
     void changed();  // an option changed: start afresh, tell the main window
+    void watch(const std::shared_ptr<audio::Metering>& metering, bool on);  // (a track's: its audio kept, or not)
+    std::shared_ptr<audio::Metering> watched_;  // (a track's: the metering keeping its audio)
     audio::Engine& engine_;
     Pane panes_[2];
     int sr_ = 48000;
