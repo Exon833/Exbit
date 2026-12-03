@@ -17,6 +17,7 @@ void MainWindow::setUpCommands() {
     commands->menuKeys("Edit/Undo", ui::ShortcutScope::ApplicationWide, {}, true);
     commands->menuKeys("Edit/Redo", ui::ShortcutScope::ApplicationWide, {ui::KeySequence::parse("Ctrl+Y")}, true);
     commands->menuKeys("View/Command palette…", ui::ShortcutScope::ApplicationWide);
+    commands->menuKeys("Help/What does this do?", ui::ShortcutScope::ApplicationWide);  // (any window's controls)
     transport->registerCommands(*commands);
     timeline->registerCommands(*commands);
     panel->registerCommands(*commands);

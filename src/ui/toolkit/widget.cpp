@@ -2125,6 +2125,19 @@ void Window::dispatchKey(const plat::Event& e) {
     if ((ke.key == plat::Key_Tab || ke.key == plat::Key_Backtab) && !(ke.mods & (plat::ModCtrl | plat::ModAlt))) {
         focusNext(ke.key == plat::Key_Tab && !(ke.mods & plat::ModShift));
     }
+    // the Menu key or Shift+F10 (as on Windows and Linux desktops): the focused control's right-click menu, as a
+    // right-click on its middle
+    bool menuKey = (ke.key == plat::Key_Menu && !ke.mods) || (ke.key == plat::Key_F10 && ke.mods == plat::ModShift);
+    if (menuKey && f && Widget::alive(f)) {
+        Point middle = f->mapToWindow(Point(f->width() / 2, f->height() / 2));
+        util::debugf("toolkit: the Menu key: a right-click on the focused control at %d, %d\n", middle.x, middle.y);
+        plat::Event click;
+        click.type = plat::Event::MouseDown;
+        click.x = middle.x, click.y = middle.y, click.button = click.buttons = plat::RightButton, click.time = e.time;
+        dispatchMouse(click);
+        click.type = plat::Event::MouseUp, click.buttons = 0;
+        dispatchMouse(click);
+    }
 }
 
 void Window::focusNext(bool forward) {

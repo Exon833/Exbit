@@ -152,11 +152,36 @@ Front::Front(MainWindow& w) : w_(w) {
     showFolder(home && *home ? home : "/");
     w_.timeline->setFocus();
     secondsPerColumn = w_.project.timing.barSeconds(1) / 8;  // (a bar: 8 columns)
+    // View → Focus and Help → What does this do? work on the terminal's own parts
+    w_.terminalFocus = [this](int part, int step) {
+        if (step) {
+            moveFocus(step > 0 ? 1 : -1);
+            return true;
+        }
+        const Pane parts[] = {Pane::Transport, Pane::Explorer, Pane::Timeline, Pane::Panel, Pane::Panel};
+        pane = parts[std::clamp(part, 0, 4)];
+        if (part == 4) laneRow = (int)lanes().size();  // (the track panel's row past the last: the master's)
+        if (pane == Pane::Timeline) w_.timeline->setFocus();
+        return true;
+    };
+    w_.terminalExplain = [this] {  // (its keys a line each)
+        const char* names[] = {"The transport", "The Explorer", "The timeline", "The track panel"};
+        std::string text = std::string(names[(int)pane]) + ":\n" + util::replaceAll(paneHint(), "  ", "\n");
+        ui::msg::information(&w_, "What does this do?", text);
+    };
 }
 
 Front::~Front() = default;
 
 bool Front::wantsQuit() const { return w_.closing; }
+
+bool Front::readerShouldDraw() {
+    std::string message = w_.status->message();
+    ui::Window* top = topWindow();
+    bool changed = keyCame_ || message != readerMessage_ || top != readerTop_;
+    keyCame_ = false, readerMessage_ = message, readerTop_ = top;
+    return changed || !w_.prefs.screenReader;
+}
 
 std::vector<TrackPtr> Front::tracks() const { return w_.timeline->visibleTracks(); }
 
@@ -316,6 +341,7 @@ void Front::closeUnder() {
 }
 
 void Front::key(const Key& k) {
+    keyCame_ = true;  // (screen-reader mode: drawn again)
     dropGoneMenus();
     closeUnder();
     {  // the automation lane with the keyboard is the timeline's current one (its range: Ctrl+C / X / V, Del)
@@ -387,6 +413,11 @@ void Front::key(const Key& k) {
                 return;
             }
         }
+    }
+    // what the part with the keyboard does, whole (? too: the Linux console sends Shift+F1 as F11)
+    if ((k.key == plat::Key_F1 && k.mods == plat::ModShift) || k.text == "?") {
+        w_.explainControl();
+        return;
     }
     if (k.key == plat::Key_F1) {
         helpShown = true;
@@ -1475,6 +1506,7 @@ void Front::drawTransport(Screen& s) {
         Style st = kBar;
         if (i == C_RECORD && recording) st = style(White, Red, Bold);
         if (focused && i == control) st = kMenuHi;
+        if (focused && i == control) s.park(x, 1);
         x += s.text(x, 1, items[(size_t)i], st) + 1;
     }
     if (!e.isOpen()) s.text(std::max(x, s.width() - 18), 1, "No audio device", style(Red, White, Bold));
@@ -1495,6 +1527,7 @@ void Front::drawExplorer(Screen& s, int x, int y, int w, int h) {
         bool sel = k == entry;
         Style st = sel ? (focused ? kSelFocus : kSelIdle) : kPane;
         if (sel) s.fill(x, y + 2 + i, w, 1, U' ', st);
+        if (sel && focused) s.park(x, y + 2 + i);
         s.text(x, y + 2 + i, (sel ? ">" : " ") + fit(name, w - 1), st, w);
     }
     if (entries.empty()) s.text(x + 1, y + 2, "(nothing to open here)", kPane, w - 1);
@@ -1704,6 +1737,8 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
                 char32_t ch = cell->ch == U' ' || cell->ch == U'·' || cell->ch == U'¦' || cell->ch == U':' ? (curLane ? U'│' : U' ') : cell->ch;
                 s.set(x + cc, lanesTop + r, ch == WIDE_TAIL ? U' ' : ch, st);  // (half a wide character: a space)
             }
+    int parkRow = laneRow < 0 ? ry : laneRow - firstRow >= 0 && laneRow - firstRow < rows ? lanesTop + laneRow - firstRow : -1;
+    if (focused && parkRow >= 0) s.park(x + std::clamp(cc, 0, std::max(0, w - 1)), parkRow);  // (the cursor on its lane)
     if (e.playing) {
         int pc = colOf(heard);
         if (pc >= 0 && pc < w)
@@ -1772,6 +1807,7 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
         const Lane& lane = ls[(size_t)k];
         int ry = y + 2 + extra + r;
         bool sel = k == laneRow && (focused || pane == Pane::Timeline);
+        if (sel && focused) s.park(x + 1, ry);  // (on its name: after the colour mark)
         Style st = sel ? (focused ? kSelFocus : kSelIdle) : kPane;
         if (lane.track) {
             const TrackPtr& t = lane.track;
@@ -1816,48 +1852,50 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
     if (tp > -200) snprintf(tpText, sizeof tpText, "%.1f dBTP", tp);
     row(y + h - 1, nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string(tpText), w_.engine.masterMute, false, w_.master->volume->value(), 0, w_.master->meter,
         focused && laneRow == (int)ls.size(), White, true);
+    if (focused && laneRow == (int)ls.size()) s.park(x + 1, y + h - 1);
+}
+
+// what the part with the keyboard does and its keys (the status line, when no message is shown; Shift+F1, ?)
+std::string Front::paneHint() const {
+    switch (pane) {
+    case Pane::Transport:
+        return control == C_KEY     ? "The song's key: Up/Down: the next key  Enter/F2: key, scale, Detect"
+              : control == C_SWING ? "The song's swing: Up/Down: 5 % more or less  Enter/F2: amount, 8ths/16ths, Commit"
+              : control == C_SYNC  ? "What the transport follows: Up/Down: Internal, MIDI clock, JACK  Enter/F2: its menu"
+                                   : "Left/Right: a control  Enter: use it  Up/Down: change it  F2: its settings (Rec, Click, "
+                                     "Grid, Key, Swing, Sync)  " + keysOf("Transport/Record") + ": record  Ctrl+P: commands";
+    case Pane::Explorer: return "Enter: open / add at the cursor  Space or P: hear it  Backspace: up  Tab: next part";
+    case Pane::Timeline:
+        if (laneRow < 0)
+            return "The ruler: Enter: the tempo change at the cursor (tempo, ramp, time signature), or a new one at this "
+                  "bar  /: the time signature  Shift+T / Shift+S: the tempo / signature lane  Shift+R: its range  "
+                  "F2: its menu  Down: the lanes";
+        if (currentLane() && currentLane()->automation)
+            return "Automation: Enter: a point at the cursor  [ ]: lower / raise it  Del: remove it (or the range)  "
+                  "I/O: range  Ctrl+C/X/V: its curve  F2: its menu";
+        if (currentLane() && currentLane()->take) return "A take: Enter: use it (or the range selected of it)  Del: delete it  F2: menu";
+        // (a track's lane)
+            return "Left/Right: grid  PgUp/PgDn: bar  Up/Down: lane  Enter: select clip  I/O: range  ,/.: move  " +
+                  keysOf("Timeline/Split") + ": split  " + keysOf("Timeline/Delete the selection") +
+                  ": delete  +/-: zoom  F2: menu  Ctrl+P: commands";
+    case Pane::Panel:
+        if (currentLane() && currentLane()->group)
+            return routing::busOn(*currentLane()->group)
+                      ? "A group bus: M S: mute solo  Left/Right: volume  [/]: pan  E: effects  U: automation  D: sends  "
+                        "Enter: rename  F2: menu (Fold only, Output, Put in group)"
+                      : "A group (fold only): M S: mute solo  Enter: rename  F2: menu (its bus back: Fold only off)";
+        return "M S: mute solo  Shift+R: arm  H: monitor  Shift+H: input  Shift+S: solo safe  Left/Right: volume  [/]: pan  "
+              "E: effects  I: instrument  U: automation  K: takes  Shift+K: keyboard plays it  Enter: rename  A/N: new (F2: return)  Shift+Up/Down: select  "
+              "Alt+Up/Down: move  Ctrl+D: duplicate  F2: menu";
+    }
+    return "";
 }
 
 void Front::drawStatus(Screen& s) {
     int y = s.height() - 1;
     s.fill(0, y, s.width(), 1, U' ', kBar);
     std::string msg = w_.status->message();
-    if (msg.empty()) {
-        switch (pane) {
-        case Pane::Transport:
-            msg = control == C_KEY     ? "The song's key: Up/Down: the next key  Enter/F2: key, scale, Detect"
-                  : control == C_SWING ? "The song's swing: Up/Down: 5 % more or less  Enter/F2: amount, 8ths/16ths, Commit"
-                  : control == C_SYNC  ? "What the transport follows: Up/Down: Internal, MIDI clock, JACK  Enter/F2: its menu"
-                                       : "Left/Right: a control  Enter: use it  Up/Down: change it  F2: its settings (Rec, Click, "
-                                         "Grid, Key, Swing, Sync)  " + keysOf("Transport/Record") + ": record  Ctrl+P: commands";
-            break;
-        case Pane::Explorer: msg = "Enter: open / add at the cursor  Space or P: hear it  Backspace: up  Tab: next part"; break;
-        case Pane::Timeline:
-            if (laneRow < 0)
-                msg = "The ruler: Enter: the tempo change at the cursor (tempo, ramp, time signature), or a new one at this "
-                      "bar  /: the time signature  Shift+T / Shift+S: the tempo / signature lane  Shift+R: its range  "
-                      "F2: its menu  Down: the lanes";
-            else if (currentLane() && currentLane()->automation)
-                msg = "Automation: Enter: a point at the cursor  [ ]: lower / raise it  Del: remove it (or the range)  "
-                      "I/O: range  Ctrl+C/X/V: its curve  F2: its menu";
-            else if (currentLane() && currentLane()->take) msg = "A take: Enter: use it (or the range selected of it)  Del: delete it  F2: menu";
-            else
-                msg = "Left/Right: grid  PgUp/PgDn: bar  Up/Down: lane  Enter: select clip  I/O: range  ,/.: move  " +
-                      keysOf("Timeline/Split") + ": split  " + keysOf("Timeline/Delete the selection") +
-                      ": delete  +/-: zoom  F2: menu  Ctrl+P: commands";
-            break;
-        case Pane::Panel:
-            if (currentLane() && currentLane()->group)
-                msg = routing::busOn(*currentLane()->group)
-                          ? "A group bus: M S: mute solo  Left/Right: volume  [/]: pan  E: effects  U: automation  D: sends  "
-                            "Enter: rename  F2: menu (Fold only, Output, Put in group)"
-                          : "A group (fold only): M S: mute solo  Enter: rename  F2: menu (its bus back: Fold only off)";
-            else msg = "M S: mute solo  Shift+R: arm  H: monitor  Shift+H: input  Shift+S: solo safe  Left/Right: volume  [/]: pan  "
-                  "E: effects  I: instrument  U: automation  K: takes  Shift+K: keyboard plays it  Enter: rename  A/N: new (F2: return)  Shift+Up/Down: select  "
-                  "Alt+Up/Down: move  Ctrl+D: duplicate  F2: menu";
-            break;
-        }
-    }
+    if (msg.empty()) msg = paneHint();
     // the update notice at the right (as the master strip's in the window), when there's room for both
     int room = s.width() - 2;
     const auto& r = w_.master->updateResult;
@@ -1937,6 +1975,7 @@ void Front::drawMenus(Screen& s) {
             bool hi = i == o.item;
             Style st = hi ? kMenuHi : section ? style(Black, White, Bold | Underline) : kMenu;
             if (hi) s.fill(x + 1, ry, mw - 2, 1, U' ', st);
+            if (hi) s.park(x + 1, ry);
             std::string line = (mark.size() > 2 ? mark + " " : "  ") + (enabled || section || (!text.empty() && text[0] == '(') ? text : "(" + text + ")");
             s.text(x + 1, ry, line, st, mw - 2 - keyW);
             if (sub) s.set(x + mw - 2, ry, U'▸', st);
@@ -1976,6 +2015,8 @@ void Front::drawHelp(Screen& s) {
             keysOf("Transport/Follow the playhead") + " follow   " + keysOf("Transport/Tap tempo") + " tap",
         "  Ctrl+Q            quit",
         "  Ctrl+W, F12       close the window on top (an editor…); hide the open windows (again: back)",
+        "  Shift+F1, ?       what the part with the keyboard does, whole   Help: the manual, Describe a key",
+        "  View > Messages   the status line's messages since the start, with their times",
         "Transport (Tab to it)",
         "  Key, Swing        Up/Down: the next key, 5 % more or less swing; Enter/F2: their menus (Detect, Commit)",
         "  Sync              Up/Down: Internal, MIDI clock (Options > MIDI ports: Clock in), JACK; Enter/F2: its menu",
@@ -2070,6 +2111,7 @@ void Front::drawHelp(Screen& s) {
     helpTop = std::clamp(helpTop, 0, std::max(0, (int)lines.size() - rows));
     s.fill(x, y, w, h, U' ', kMenu);
     s.box(x, y, w, h, kMenu, scrolls ? "Keys (Up/Down: more)" : "Keys");
+    s.park(x + 2, y + 1);
     for (int i = 0; i < rows; i++) {
         const std::string& l = lines[(size_t)(helpTop + i)];
         bool heading = !l.empty() && l[0] != ' ';
@@ -2084,10 +2126,12 @@ namespace {
 struct Loop {
     Terminal& term;
     Front& front;
+    const bool& screenReader;  // (the window's Options → Screen-reader mode)
     KeyDecoder keys;
     Screen screen, shown;
     double lastFrame = 0;
     bool utf8 = Terminal::utf8();
+    std::string cursorSent;    // the cursor's place and whether it shows, as last sent
 
     void size() {
         int w = 80, h = 24;
@@ -2101,14 +2145,19 @@ struct Loop {
         app.advanceTimers(std::min(1.0, std::max(0.0, now - lastFrame)));
         lastFrame = now;
         app.tick();
-        if (term.resized()) {
+        bool resized = term.resized();
+        if (resized) {
             size();
             shown.resize(1, 1);  // (drawn afresh)
         }
+        if (!front.readerShouldDraw() && !resized) return;  // (screen-reader mode: still until a key or a message)
         front.draw(screen);
-        // (as one update, where the terminal can (DEC mode 2026; others ignore it): a big frame never shown half drawn)
+        // (as one update, where the terminal can (DEC mode 2026; others ignore it): a big frame never shown half drawn);
+        // the cursor then left on the item with the keyboard, shown in screen-reader mode
         std::string out = screen.output(shown, utf8, term.light());
-        if (!out.empty()) term.write("\x1b[?2026h" + out + "\x1b[?2026l");
+        std::string cursor = screen.parkCursor() + (screenReader ? "\x1b[?25h" : "\x1b[?25l");
+        if (!out.empty() || cursor != cursorSent) term.write("\x1b[?2026h" + out + cursor + "\x1b[?2026l");
+        cursorSent = cursor;
     }
 
     void run(const std::function<bool()>& done) {
@@ -2165,11 +2214,13 @@ int run(const std::vector<std::string>& files) {
         app.paintWindows = false;  // (shown, as the toolkit sees it: its shortcuts and focus work; drawn as text)
         window->showWindow();
         for (const std::string& path : files) {
-            if (util::extension(path) == ".json") window->openProjectFile(path);
+            if (path == "--screen-reader") window->prefs.screenReader = true;  // (this run; Options keeps it)
+            else if (util::extension(path) == ".json") window->openProjectFile(path);
             else window->timeline->addFile(path);
         }
+        util::debugf("tui: screen-reader mode %s\n", window->prefs.screenReader ? "on" : "off");
         Front front(*window);
-        Loop loop{term, front};
+        Loop loop{term, front, window->prefs.screenReader};
         loop.size();
         loop.lastFrame = plat::now();
         term.watch([&loop] { loop.keys.feed(loop.term.read(), plat::now()); });

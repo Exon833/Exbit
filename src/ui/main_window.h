@@ -34,6 +34,7 @@
 #include "ui/preferences.h"
 #include "ui/skin.h"
 #include "ui/toolkit/controls.h"
+#include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/menu.h"
 #include "ui/toolkit/widget.h"
 
@@ -175,6 +176,23 @@ public:
 
     void showStatus(const std::string& text, int ms = 0);
 
+    // --- ease of access (main_window_help.cpp) ---
+    void buildHelpMenu();                // Help: Keys and commands, What does this do?, Manual, Describe a key, About…
+    void addFocusMenu(ui::Menu* menu);   // View → Focus ▸ the window's parts; Next part (F6), Previous part (Shift+F6)
+    void focusPane(int pane);            // 0 the transport, 1 the Explorer, 2 the timeline, 3 the track panel, 4 the master
+    void cyclePane(int step);            // the next part (step 1) or the one before (-1)
+    int focusedPane() const;             // the part with the keyboard (-1: none)
+    std::function<bool(int pane, int step)> terminalFocus;  // (exbit --tui) its own parts get the keyboard instead
+    void explainControl();               // Help → What does this do?: the next click shows that control's whole tooltip
+    bool explaining = false;             // …waiting for that click (Esc: no more)
+    std::function<void()> terminalExplain;  // (exbit --tui) what the part with the keyboard does, said there instead
+    void showMessages();                 // View → Messages…: the status bar's messages, with their times
+    std::unique_ptr<ui::Dialog> messagesWindow;
+    void showManual();                   // Help → Manual…: README's sections, built in (offline)
+    void describeKey();                  // Help → Describe a key…: what a key does, without doing it
+    void reportProblem();                // Help → Report a problem…: the version and system copied, the issues page
+    void showAbout();                    // Help → About Exbit…
+
     // --- setup ---
     void buildLayout();
     void buildFileMenu();
@@ -205,6 +223,8 @@ public:
     bool rendersPending();
     void flushRenders();
     void showUndoState();
+    // the step Undo (redo: Redo) would take, after `before` ("" none: the menus and status say only Undo / Undone)
+    std::string stepName(bool redo, const std::string& before) const;
     void undo();
     void redo();
     void stepHistory(bool forward);

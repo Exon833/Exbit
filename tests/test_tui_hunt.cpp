@@ -274,7 +274,7 @@ void huntBytes() {
         audio::Engine& e = r.w->engine;
         e.offline = true;
         e.play();
-        std::vector<float> buf((size_t)(SR / 30) * 2);
+        std::vector<float> buf((size_t)(SR / 30) * std::max(2, e.channels));  // (the device open: its outputs, 4 on some)
         size_t play = 0, playMax = 0;
         int jumps = 0;
         size_t jumpBytes = 0;
@@ -416,7 +416,7 @@ void huntLag() {
     audio::Engine& e = r.w->engine;
     e.offline = true;
     e.play();
-    std::vector<float> buf((size_t)(SR / 30) * 2);
+    std::vector<float> buf((size_t)(SR / 30) * std::max(2, e.channels));  // (the device open: its outputs, 4 on some)
     double cb = 0;
     measure("main window playing", 3, [&] {
         auto t0 = std::chrono::steady_clock::now();

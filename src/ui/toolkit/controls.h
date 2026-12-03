@@ -3,6 +3,7 @@
 // QSplitter), drawn in the flat look of theme.py's stylesheet, in the skin's colours.
 #pragma once
 #include <cmath>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <string>
@@ -828,6 +829,14 @@ public:
     void clearMessage();
     ~StatusBar() override;
     const std::string& message() const { return text_; }
+    // (added) every message shown, oldest first, with the local time it came ("14:02:31"): the last LOG_SIZE
+    // (View → Messages…: they vanish from the bar); `logged` after each one
+    struct Logged {
+        std::string time, text;
+    };
+    static constexpr size_t LOG_SIZE = 200;
+    const std::deque<Logged>& log() const { return log_; }
+    Signal<> logged;
     // (added) the hint line: while following hints, the first line of the tooltip under the pointer in
     // its window (App::hintChanged) replaces the message shown, until the pointer leaves; a timed
     // message (showMessage with ms > 0) wins over a hint while it lasts
@@ -844,6 +853,7 @@ public:
     Point sizeHint() const override;
 private:
     std::string text_, permanent_, permanentTip_;
+    std::deque<Logged> log_;
     int permanentW() const;
     int timer_ = -1;
     std::string hint_;

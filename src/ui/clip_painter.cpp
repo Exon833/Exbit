@@ -105,6 +105,9 @@ void paintClip(Painter& p, const Look& look, const Clip& clip, const RectF& rect
     if (clip.loopingAudio()) paintLoopStarts(p, clip, rect, visible, pps, sr, cc.border, look.loopStroke, look.loopHeight);
     if (look.overlayShown) ui::style::box(p, pixels(rect), look.overlay);  // (a frozen track's: its icy tint)
     if (look.border > 0) p.strokeRect(rect, selected ? cc.selectedBorder : cc.border, look.border);  // square corners
+    // (selected: as thick again, inwards, so it shows by more than its colour)
+    if (look.border > 0 && selected)
+        p.strokeRect(rect.adjusted(look.border, look.border, -look.border, -look.border), cc.selectedBorder, look.border);
     paintName(p, look, clip, named, viewLeft, cc.text);
     if (linked) paintLinkBadge(p, badge, cc.text, look.linkStroke);
 }

@@ -336,6 +336,13 @@ $(BUILD)/gen/default_css.inc: data/skins/default.css
 	{ printf 'R"exbitcss('; cat $<; printf ')exbitcss"\n'; } > $@
 $(BUILD)/src/ui/theme.o: $(BUILD)/gen/default_css.inc
 $(BUILD)/src/ui/theme.o: CXXFLAGS += -I$(BUILD)/gen
+# Help → Manual…: README's sections for users, built in (offline); Build, Test, Folder layout, Credits, License left out
+$(BUILD)/gen/manual.inc: README.md
+	@mkdir -p $(dir $@)
+	{ printf 'R"exbitmanual('; awk '/^## (Build|Test|Folder layout|Credits|License)$$/{skip=1;next} /^## /{skip=0} !skip' $<; \
+	  printf ')exbitmanual"\n'; } > $@
+$(BUILD)/src/ui/main_window_help.o: $(BUILD)/gen/manual.inc
+$(BUILD)/src/ui/main_window_help.o: CXXFLAGS += -I$(BUILD)/gen
 
 # (test_wine looks at plugins' windows itself, through Xlib: linked to it, as the program no longer is)
 $(BUILD)/tests/test_wine: LDLIBS += -lX11 -lXrandr

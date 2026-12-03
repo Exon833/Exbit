@@ -46,7 +46,7 @@ void walk(ui::Menu* m, const std::string& prefix, bool fill, const std::function
     for (auto& up : m->actions()) {
         ui::Action* a = up.get();
         if (a->separator || a->section) continue;
-        std::string name = plainText(a->text);
+        std::string name = a->id.empty() ? plainText(a->text) : a->id;
         if (name.empty()) continue;
         std::string base = prefix.empty() ? name : prefix + "/" + name, id = base;
         for (int n = 2; !seen.insert(id).second; n++) id = base + " (" + std::to_string(n) + ")";

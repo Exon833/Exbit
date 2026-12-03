@@ -278,6 +278,7 @@ void drawWindow(Screen& s, ui::Window& win, int ax, int ay, int aw, int ah) {
         bool enabled = it.w->isEnabled();
         Style st = frame;
         if (focused) st.attr |= Reverse;
+        if (focused) s.park(cx + x, cy + std::max(0, y));  // (the terminal's cursor left there: screen readers)
         if (auto* l = dynamic_cast<ui::Label*>(it.w)) {
             auto lines = wrapLines(l->text(), w);
             for (int i = 0; i < (int)lines.size(); i++) put(x, y + i, lines[i], frame, w);

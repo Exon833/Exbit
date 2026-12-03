@@ -239,6 +239,7 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
     buildEditMenu();
     buildViewMenu();
     buildOptionsMenu();
+    buildHelpMenu();  // (main_window_help.cpp)
     setUpCommands();  // every menu entry's keys, and the other keys, as the keymap binds them (ui/commands.h)
     connectControls();
     startTimers();
@@ -511,6 +512,7 @@ void MainWindow::buildEditMenu() {
     ui::Menu* menu = menuBar->addMenu("&Edit");
     undoAction = menu->addAction("&Undo", [this] { undo(); }, "Ctrl+Z");
     redoAction = menu->addAction("&Redo", [this] { redo(); }, "Ctrl+Shift+Z");
+    undoAction->id = "Undo", redoAction->id = "Redo";  // (their texts name the step: "Undo Move clips")
     menu->addAction("&History…", [this] { showHistory(); })->tooltip =
         "Every change to the project by name: click one to go back (or forward) to it";
     menu->aboutToShow = [this](ui::Menu*) { showUndoState(); };
@@ -590,6 +592,14 @@ void MainWindow::showUndoState() {
     noteChanges();
     undoAction->enabled = history->canUndo();
     redoAction->enabled = history->canRedo();
+    undoAction->text = "&Undo" + stepName(false, " ");
+    redoAction->text = "&Redo" + stepName(true, " ");
+}
+
+std::string MainWindow::stepName(bool redo, const std::string& before) const {
+    std::vector<std::string> steps = history->labels();
+    int at = history->position() - (redo ? 0 : 1);
+    return at >= 0 && at < (int)steps.size() && !steps[(size_t)at].empty() ? before + steps[(size_t)at] : "";
 }
 
 void MainWindow::undo() { stepHistory(false); }
@@ -650,7 +660,7 @@ void MainWindow::historyMoved(bool forward) {
         if (w.reload) w.reload();
     }
     if (historyWindow && historyWindow->isWindowShown()) historyWindow->refresh();
-    showStatus(forward ? "Redone" : "Undone", 2000);
+    showStatus((forward ? "Redone" : "Undone") + stepName(!forward, ": "), 3000);
 }
 
 void MainWindow::buildViewMenu() {
@@ -669,6 +679,9 @@ void MainWindow::buildViewMenu() {
     menu->addSeparator();
     menu->addAction("Command &palette…", [this] { showPalette(); }, "Ctrl+Shift+P")->tooltip =
         "Every command by typing a few of its letters (the terminal: Ctrl+P)";
+    menu->addAction("&Messages…", [this] { showMessages(); })->tooltip =
+        "The status bar's messages since the start, with their times (they vanish from the bar after a few seconds)";
+    addFocusMenu(menu);  // Focus ▸ the window's parts (main_window_help.cpp)
 }
 
 void MainWindow::showTempoLane(bool on) {
@@ -746,6 +759,11 @@ void MainWindow::buildOptionsMenu() {
             status->followHints(on);
         })->tooltip = "The status bar at the bottom shows what the control under the mouse does (the first line "
                       "of its tooltip)";
+    menu->addCheckable("Screen-reader mode (&terminal)", prefs.screenReader, [this](bool on) {
+            prefs.screenReader = on;
+            prefs.save();
+        })->tooltip = "exbit --tui for screen readers and braille (also: exbit --tui --screen-reader): the cursor shown "
+                      "on the item with the keyboard; meters and the playhead still until a key is pressed";
     addDiscordOptions(menu);  // Discord status: Show in Discord, Application ID…
     menu->addSeparator();
 

@@ -27,6 +27,8 @@ public:
     Menu* submenu = nullptr;     // owned by the parent menu
     Menu* menu = nullptr;        // the menu it is in
     std::string data;            // for the program
+    std::string id;              // (set) its command id's last part instead of the text's: an entry whose text changes
+                                 // ("Undo Move clips": "Undo", ui/commands.h)
     int group = 0;               // exclusive group id (0: none): checking one unchecks the others
     std::function<void()> triggered;           // when chosen
     std::function<void(bool)> toggled;         // checkable: the new state
