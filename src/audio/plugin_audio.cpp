@@ -235,7 +235,7 @@ void noteMessages(const Clip* const* clips, size_t count, bool hasStart, int64_t
             int64_t tOff = clip.start + std::min(e.off, hi) - lo;
             if (tOn >= start && tOn < end)
                 events.push_back({tOn - start, 1, e.pitch, std::max(1, e.velocity), e.pan, e.fine, e.slide});
-            if (tOff >= start && tOff < end) events.push_back({tOff - start, 0, e.pitch, 0});
+            if (tOff >= start && tOff < end) events.push_back({tOff - start, 0, e.pitch, e.release});  // (release vel.)
         }
     }
     // by time; note-offs before note-ons at the same moment

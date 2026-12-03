@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 
 #include "audio/engine.h"
@@ -17,6 +18,7 @@
 #include "model/history.h"
 #include "model/model.h"
 #include "ui/midi_editor.h"
+#include "ui/note_tools_panel.h"
 #include "ui/theme.h"
 #include "ui/toolkit/controls.h"
 #include "ui/toolkit/layout.h"
@@ -133,7 +135,7 @@ static void testLaneChooser() {
     // the chooser: visible at the lane's left, a choice for each property, with a tooltip
     CHECK(lane->chooser && lane->chooser->isVisible() && !lane->chooser->toolTip().empty());
     CHECK(lane->chooser->text().find("Velocity") == 0);
-    CHECK(ed.laneActions.size() == 5);
+    CHECK(ed.laneActions.size() == lanes().size());
     CHECK(!lane->toolTipAt(Point(KEYS_W + 20, 40)).empty());
     Menu::activate(ed.laneActions[(int)Lane::Chance]);
     CHECK(ed.lane == Lane::Chance && lane->chooser->text().find("Chance") == 0);
@@ -411,6 +413,55 @@ static void testStepsEmptyClip() {
     ed.close();
 }
 
+// a Steps row's fill commands: every N steps, Euclidean… (the Tools panel on it), rotate (wrapping), clear
+static void testStepsFill() {
+    Fixture f;
+    f.project.timing.grid = 0.5;  // (an eighth a step: 0.25 s, 8 steps in the 2 s clip)
+    MidiEditor ed(nullptr, f.clip, f.project, f.engine, [&] { f.changes++; }, f.link());
+    ed.deleteOnClose = false;
+    ed.showWindow();
+    ed.setStepsView(true);
+    CHECK_NEAR(ed.stepS(0), 0.25, 1e-9);
+    auto starts = [&](int pitch) {
+        std::vector<double> out;
+        for (const Note& n : *f.clip->notes)
+            if ((int)n.pitch == pitch) out.push_back(n.start);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    ed.fillRow(42, 2);  // (the 42's row: its one note replaced by one every 2 steps)
+    CHECK((starts(42) == std::vector<double>{0, 0.5, 1.0, 1.5}) && f.changes == 1);
+    for (const Note& n : *f.clip->notes)
+        if ((int)n.pitch == 42) CHECK_NEAR(n.end - n.start, 0.25, 1e-9);
+    CHECK(starts(36).size() == 2 && starts(38).size() == 1);  // (the other rows as they were)
+    savePicture(ed, "steps_fill_every_2");
+    ed.rotateNotes(1, note_tools::row(ed.notes, 42));  // (a step later: the last wraps round to the start)
+    CHECK((starts(42) == std::vector<double>{0.25, 0.75, 1.25, 1.75}));
+    ed.rotateNotes(-1, note_tools::row(ed.notes, 42));
+    ed.rotateNotes(-1, note_tools::row(ed.notes, 42));
+    CHECK((starts(42) == std::vector<double>{0.25, 0.75, 1.25, 1.75}));  // (1.75 is the last step: from 0 back)
+    // Euclidean…: the panel on Euclidean, for this row, its notes replaced (3 hits in 8 steps of 1/16)
+    ed.euclidRow(36);
+    CHECK(ed.toolsPanel && ed.toolsPanel->tool->currentIndex() == (int)note_tools::Tool::Euclidean &&
+          ed.toolsPanel->spins[0]->value() == 36 && ed.selected.size() == 2);
+    if (ed.toolsPanel) {
+        ed.toolsPanel->spins[1]->setValue(8);
+        ed.toolsPanel->spins[2]->setValue(3);
+        ed.toolsPanel->spins[3]->setValue(0);
+        ed.toolsPanel->choices[0]->setCurrentIndex(1);  // (1/8: the steps' grid)
+        savePicture(ed, "steps_euclidean_preview");
+        ed.toolsPanel->apply();
+    }
+    CHECK((starts(36) == std::vector<double>{0, 0.75, 1.5}));
+    savePicture(ed, "steps_euclidean");
+    // clearing a row (its notes deleted) and an empty one filled: every step
+    ed.deleteNotes(std::set<int>(ed.selected));
+    CHECK(starts(36).empty());
+    ed.fillRow(36, 1);
+    CHECK(starts(36).size() == 8);
+    ed.close();
+}
+
 int main() {
     App::get().initHeadless();
     util::makeDirs("build/test-steps");
@@ -422,6 +473,7 @@ int main() {
     testSlide();
     testSteps();
     testStepsEmptyClip();
+    testStepsFill();
     App::get().collectGarbage();
     TEST_MAIN_END();
 }

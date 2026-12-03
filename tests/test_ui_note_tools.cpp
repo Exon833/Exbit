@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 
 #include "audio/engine.h"
@@ -391,7 +392,7 @@ static void testWithScale() {
     ed.notes = {note(0, 1, 61), note(0, 1, 66), note(1, 2, 70)};  // (outside C major on purpose)
     ed.off.clear();
     ed.commit();
-    for (int t = 0; t < note_tools::TOOL_COUNT; ++t) {
+    for (int t = 0; t < (int)Tool::Reverse; ++t) {  // (the timing tools; Invert and the generators make pitches)
         ed.openTools();
         ed.toolsPanel->setTool((Tool)t);
         ed.toolsPanel->apply();
@@ -420,7 +421,7 @@ static void testHuge() {
     ed.openTools();
     for (int t = 0; t < note_tools::TOOL_COUNT && ed.toolsPanel; ++t) {
         ed.toolsPanel->tool->setCurrentIndex(t);
-        CHECK(!ed.preview.empty());
+        if ((Tool)t != Tool::Select) CHECK(!ed.preview.empty());  // (Select, as last set, may pick none of these)
         ed.update();
         App::get().tick();  // (painted with its preview)
     }
@@ -442,6 +443,167 @@ static void testHuge() {
     App::get().collectGarbage();
 }
 
+// --- the generators, Select, the one-click transforms, rotate, paint, step input, the chord name, Voice-led ---
+static void testMakingNotes() {
+    Fixture f;
+    f.project.timing.key = 9;  // (A minor)
+    f.project.timing.scale = "Minor";
+    MidiEditor ed(nullptr, f.clip, f.project, f.engine, [&] { f.changes++; }, f.link());
+    ed.deleteOnClose = false;  // (on the stack)
+    ed.resizeWindow(960, 560);
+    ed.showWindow();
+    ed.pps = 200;
+    ed.updateRanges();
+    history::History h(f.project, f.engine.sr);
+    // the chord name: the selected notes' chord, over the keys
+    ed.selected = {0, 1, 2};
+    ed.refresh();
+    CHECK(ed.chordName() == "C");
+    picture(ed, "chord-name");
+    ed.selected = {0, 3};  // (C D: no chord)
+    ed.refresh();
+    CHECK(ed.chordName() == "");
+    // a generator: Riff across the clip (4 s) on A minor, added (none selected), previewed first, one undo step
+    ed.selected.clear();
+    ed.openToolsOn(Tool::Riff);
+    NoteToolsPanel* panel = ed.toolsPanel;
+    CHECK(panel && panel->dice->isVisible() && panel->target->text() == "Adds to the clip's 4 notes");
+    if (!panel) return;
+    panel->spins[0]->setValue(60);  // (from C4, an octave up, 1/16: as earlier tests left them, set)
+    panel->spins[1]->setValue(12);
+    panel->choices[0]->setCurrentIndex(2);
+    size_t shown = ed.preview.size();
+    CHECK(shown > 4 && f.clip->notes->size() == 4 && f.changes == 0);
+    std::set<int> aMinor = midi_effects::scaleSteps(9, "Minor");
+    for (const Note& n : ed.preview) CHECK(aMinor.count((int)n.pitch % 12) && n.end <= 4.0 + 1e-9);
+    picture(ed, "preview-riff");
+    picture(*panel, "panel-riff");
+    panel->dice->click();  // (another seed: another riff, still previewed)
+    CHECK(!ed.preview.empty() && f.clip->notes->size() == 4);
+    panel->spins[3]->setValue(1);
+    panel->applyButton->click();
+    CHECK(f.changes == 1 && f.clip->notes->size() == 4 + shown && ed.selected.size() == shown);
+    h.check(f.engine.sr);
+    CHECK(h.canUndo());
+    h.undo(f.engine.sr);
+    ed.reload();
+    CHECK(f.clip->notes->size() == 4);
+    // a generator replaces the selected notes: Euclidean 3 in 8 on the 62's row, 1/16 (16 a second at 120 bpm)
+    ed.selected = {3};
+    ed.openToolsOn(Tool::Euclidean);
+    CHECK(ed.toolsPanel && ed.toolsPanel->target->text() == "Replaces the 1 selected notes");
+    ed.toolsPanel->spins[0]->setValue(62);
+    ed.toolsPanel->spins[1]->setValue(8);
+    ed.toolsPanel->spins[2]->setValue(3);
+    ed.toolsPanel->spins[3]->setValue(0);
+    ed.toolsPanel->choices[0]->setCurrentIndex(2);
+    picture(*ed.toolsPanel, "panel-euclidean");
+    ed.toolsPanel->apply();
+    int row62 = 0;
+    for (const Note& n : *f.clip->notes) row62 += (int)n.pitch == 62;
+    CHECK(row62 == 12 && f.clip->notes->size() == 3 + 12);  // (4 s of 1/16: 32 steps, 3 in each 8)
+    // Select: velocity at least 101 of the C chord's notes (loudened first), on a beat
+    ed.notes = {note(0, 1, 60, 90), note(0.25, 1, 64, 110), note(1, 2, 67, 120), note(2, 3, 62, 127)};
+    ed.off.clear();
+    ed.selected.clear();
+    ed.commit();
+    ed.openToolsOn(Tool::Select);
+    ed.toolsPanel->spins[0]->setValue(0);  // (as earlier tests left them: set)
+    ed.toolsPanel->spins[1]->setValue(127);
+    ed.toolsPanel->spins[3]->setValue(127);
+    ed.toolsPanel->choices[0]->setCurrentIndex(0);
+    ed.toolsPanel->spins[2]->setValue(101);
+    ed.toolsPanel->choices[1]->setCurrentIndex(1);
+    CHECK(ed.preview.size() == 2);  // (67 and 62: on beats; 64 isn't)
+    int before = f.changes;
+    ed.toolsPanel->apply();
+    CHECK((ed.selected == std::set<int>{2, 3}) && f.changes == before);  // (selecting changes no notes)
+    // the one-click transforms on the selection: Reverse (Tools ▾), × 2 (*), ÷ 2 (/), rotate (Ctrl+Shift+Right)
+    Menu menu;
+    ed.toolsMenu(menu);
+    Action* reverse = actionOf(menu, "Reverse");
+    CHECK(reverse && actionOf(menu, "Invert") && actionOf(menu, "Double") && actionOf(menu, "Halve") &&
+          actionOf(menu, "Generate notes") && actionOf(menu, "Select notes by") && actionOf(menu, "Paint") &&
+          actionOf(menu, "Step input"));
+    if (reverse) Menu::activate(reverse);
+    // (kept in time order: 62 now first, 67 after it; the selection goes with them)
+    CHECK((int)(*f.clip->notes)[3].pitch == 67 && (*f.clip->notes)[3].start == 2 && (*f.clip->notes)[2].start == 1);
+    key(ed, '*');
+    CHECK(ed.notes[3].start == 3 && ed.notes[3].end == 5 && ed.notes[2].start == 1 && ed.notes[2].end == 3);
+    key(ed, '/');
+    CHECK(ed.notes[3].start == 2 && ed.notes[3].end == 3);
+    key(ed, plat::Key_Right, plat::ModCtrl | plat::ModShift);  // (a grid step later)
+    CHECK(ed.notes[2].start == 1.5 && ed.notes[3].start == 2.5);  // (a beat: the grid)
+    // paint (B): a drag across 1 s on the row of 72 adds a note a step long in each step passed, one change
+    ed.selected.clear();
+    key(ed, 'B');
+    CHECK(ed.paint && ed.hint->text().rfind("Paint:", 0) == 0);
+    before = f.changes;
+    size_t had = ed.notes.size();
+    int y = (int)*ed.yOf(72) + ed.rowH / 2;
+    press(ed.roll, Point((int)ed.xOf(0.01), y));
+    for (int i = 1; i <= 20; ++i) dragTo(ed.roll, Point((int)ed.xOf(0.05 * i), y));
+    picture(ed, "paint");
+    release(ed.roll, Point((int)ed.xOf(1.0), y));
+    size_t painted = ed.notes.size() - had;
+    double step = ed.stepS(0);
+    CHECK(painted >= (size_t)std::floor(1.0 / step) && painted <= (size_t)std::ceil(1.0 / step) + 1);
+    CHECK(f.changes == before + 1 && f.clip->notes->size() == ed.notes.size());
+    CHECK(ed.selected.size() == painted);  // (the notes painted: selected, sorted in among the others)
+    for (int i : ed.selected) CHECK((int)ed.notes[(size_t)i].pitch == 72 && ed.notes[(size_t)i].end > ed.notes[(size_t)i].start);
+    // Shift: monophonic: painting the row of 71 over the start takes the other notes there away
+    press(ed.roll, Point((int)ed.xOf(0.01), (int)*ed.yOf(71) + ed.rowH / 2), plat::ModShift);
+    release(ed.roll, Point((int)ed.xOf(0.01), (int)*ed.yOf(71) + ed.rowH / 2), plat::ModShift);
+    int at0 = 0;
+    for (const Note& n : ed.notes) at0 += n.start < step / 2 && n.end > 0;
+    CHECK(at0 == 1);
+    key(ed, plat::Key_Escape);
+    CHECK(!ed.paint);
+    // step input (I): a chord played goes in at the cursor once both keys are let go; the cursor moves a step on
+    key(ed, 'I');
+    CHECK(ed.stepInput && ed.hint->text().rfind("Step input:", 0) == 0);
+    ed.keyT = 3.0;
+    had = ed.notes.size();
+    ed.stepNote(57, 100);
+    ed.stepNote(60, 90);
+    ed.stepNote(57, 0);
+    CHECK(ed.notes.size() == had);  // (60 still held)
+    ed.stepNote(60, 0);
+    CHECK(ed.notes.size() == had + 2 && ed.notes[had].start == 3.0);
+    CHECK(std::fabs(ed.keyT - (3.0 + ed.stepS(3.0))) < 1e-9 && f.clip->notes->size() == ed.notes.size());
+    ed.stepNote(64, 80);
+    ed.stepNote(64, 0);
+    CHECK(ed.notes.size() == had + 3 && std::fabs(ed.notes.back().start - (3.0 + ed.stepS(3.0))) < 1e-9);
+    key(ed, 'I');
+    ed.stepNote(65, 80);
+    ed.stepNote(65, 0);
+    CHECK(!ed.stepInput && ed.notes.size() == had + 3);  // (off: nothing goes in)
+    // Voice-led stamp: a C major chord, then an F major stamped after it takes F/C (the least movement)
+    ed.notes = {note(0, 1, 60), note(0, 1, 64), note(0, 1, 67)};
+    ed.off.clear();
+    ed.selected.clear();
+    ed.commit();
+    ed.setStamp("Major");
+    ed.voiceLed = true;
+    CHECK((ed.chordBefore(2.0) == std::vector<int>{60, 64, 67}));
+    int x = (int)ed.xOf(2.0), fy = (int)*ed.yOf(65) + ed.rowH / 2;
+    press(ed.roll, Point(x, fy));
+    release(ed.roll, Point(x, fy));
+    gTime += 0.05;  // (a double-click: the second press adds the chord)
+    ed.onEvent(nullptr, mouseEv(plat::Event::MouseDown, ed.roll->mapToWindow(Point(x, fy)), plat::LeftButton,
+                                plat::LeftButton));
+    release(ed.roll, Point(x, fy));
+    std::vector<int> stamped;
+    for (const Note& n : ed.notes)
+        if (n.start >= 1.9) stamped.push_back((int)n.pitch);
+    std::sort(stamped.begin(), stamped.end());
+    CHECK((stamped == std::vector<int>{60, 65, 69}));
+    ed.voiceLed = false;
+    ed.setStamp("Off");
+    ed.close();
+    App::get().collectGarbage();
+}
+
 int main() {
     App::get().initHeadless();
     util::makeDirs("build/test-note-tools");
@@ -454,6 +616,7 @@ int main() {
     testEdges();
     testCommands();
     testWithScale();
+    testMakingNotes();
     testHuge();
     App::get().collectGarbage();
     TEST_MAIN_END();

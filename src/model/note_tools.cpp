@@ -5,14 +5,21 @@
 #include <map>
 #include <random>
 
+#include "audio/midi_effects.h"
+
 namespace note_tools {
 
+// the tool's name, as the panel lists it
 const char* toolName(Tool t) {
-    static const char* const NAMES[TOOL_COUNT] = {"Strum",    "Arpeggiate", "Chop",     "Flam",
-                                                  "Legato",   "Quantize",   "Humanize", "Velocity shape"};
+    static const char* const NAMES[TOOL_COUNT] = {
+        "Strum",   "Arpeggiate", "Chop",    "Flam",   "Legato", "Quantize", "Humanize", "Velocity shape", "Reverse",
+        "Invert",  "Stretch",    "Rhythm",  "Euclidean", "Seed", "Shape",   "Stacks",   "Riff",           "Select"};
     int i = (int)t;
     return i >= 0 && i < TOOL_COUNT ? NAMES[i] : "?";
 }
+
+// whether the tool writes new notes (replacing its targets) rather than changing them
+bool generates(Tool t) { return t >= Tool::Rhythm && t <= Tool::Riff; }
 
 namespace {
 
@@ -237,6 +244,42 @@ void velocityShape(const std::vector<Note>& notes, std::vector<int> idx, const P
     }
 }
 
+// the targets mirrored in time inside their own span (the last one first)
+void reverse(const std::vector<Note>& notes, const std::vector<int>& idx, Result& r) {
+    double low = 1e300, high = -1e300;
+    for (int i : idx) low = std::min(low, notes[i].start), high = std::max(high, notes[i].end);
+    for (int i : idx) {
+        Note m = notes[i];
+        m.start = low + high - notes[i].end;
+        m.end = low + high - notes[i].start;
+        add(r, m, i);
+    }
+}
+
+// the targets' pitches mirrored between their lowest and highest, then onto the scale (when one is given)
+void invert(const std::vector<Note>& notes, const std::vector<int>& idx, const Params& p, Result& r) {
+    double low = 1e300, high = -1e300;
+    for (int i : idx) low = std::min(low, notes[i].pitch), high = std::max(high, notes[i].pitch);
+    for (int i : idx) {
+        Note m = notes[i];
+        m.pitch = std::clamp(low + high - m.pitch, 0.0, 127.0);
+        if (!p.scale.empty()) m.pitch = midi_effects::nearestInScale(m.pitch, p.scale);
+        add(r, m, i);
+    }
+}
+
+// the targets' times scaled by p.factor from the first one's start
+void stretch(const std::vector<Note>& notes, const std::vector<int>& idx, const Params& p, Result& r) {
+    double anchor = 1e300, factor = std::max(0.0, p.factor);
+    for (int i : idx) anchor = std::min(anchor, notes[i].start);
+    for (int i : idx) {
+        Note m = notes[i];
+        m.start = anchor + (m.start - anchor) * factor;
+        m.end = std::max(m.start + MIN_LEN, anchor + (notes[i].end - anchor) * factor);
+        add(r, m, i);
+    }
+}
+
 }  // namespace
 
 Result apply(const std::vector<Note>& notes, const std::vector<int>& targets, const Params& p) {
@@ -251,6 +294,13 @@ Result apply(const std::vector<Note>& notes, const std::vector<int>& targets, co
     case Tool::Quantize: quantize(notes, idx, p, r); break;
     case Tool::Humanize: humanize(notes, idx, p, r); break;
     case Tool::VelocityShape: velocityShape(notes, idx, p, r); break;
+    case Tool::Reverse: reverse(notes, idx, r); break;
+    case Tool::Invert: invert(notes, idx, p, r); break;
+    case Tool::Stretch: stretch(notes, idx, p, r); break;
+    case Tool::Select: return others(notes, {}, idx);  // (changes nothing: every note as it was, in its place)
+    default:  // the generators: the targets go, the new notes come
+        for (const Note& n : generate(p)) add(r, n, -1);
+        break;
     }
     return r;
 }
@@ -323,6 +373,40 @@ std::vector<int> row(const std::vector<Note>& notes, int pitch) {
     for (size_t i = 0; i < notes.size(); ++i)
         if ((int)std::lround(notes[i].pitch) == pitch) out.push_back((int)i);
     return out;
+}
+
+std::vector<int> select(const std::vector<Note>& notes, const std::vector<int>& targets, const Params& p) {
+    std::vector<int> idx;
+    others(notes, targets, idx);
+    byStart(notes, idx);
+    std::vector<int> out;
+    int matched = 0;
+    for (int i : idx) {
+        const Note& n = notes[i];
+        bool onBeat = p.onGrid && std::fabs(p.onGrid(n.start) - n.start) < MIN_LEN;
+        if (n.pitch < p.lowPitch || n.pitch > p.highPitch || n.velocity < p.lowVelocity ||
+            n.velocity > p.highVelocity || (p.where == 1 && !onBeat) || (p.where == 2 && onBeat))
+            continue;
+        if (matched++ % std::max(1, p.everyNth) == 0) out.push_back(i);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+Result rotate(const std::vector<Note>& notes, const std::vector<int>& targets, double byS, double fromS, double toS) {
+    std::vector<int> idx;
+    Result r = others(notes, targets, idx);
+    double span = toS - fromS;
+    for (int i : idx) {
+        Note m = notes[i];
+        if (span > MIN_LEN && m.start >= fromS && m.start < toS) {  // (only those starting inside the span move)
+            double start = fromS + std::fmod(std::fmod(m.start - fromS + byS, span) + span, span);
+            m.end += start - m.start;
+            m.start = start;
+        }
+        add(r, m, i);
+    }
+    return r;
 }
 
 }  // namespace note_tools

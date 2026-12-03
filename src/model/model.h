@@ -584,7 +584,13 @@ struct Clip {
     std::shared_ptr<const std::vector<Note>> played;      // the notes as they play: `notes` repeated as far as
                                                           // the clip reaches when looping, after the MIDI effects
     // (pan -1…1, fine in cents and slide: the note's own, for the built-in synth played in real time)
-    struct Event { int64_t on, off; int pitch, velocity; double pan = 0, fine = 0; bool slide = false; };
+    struct Event {  // (release: the note-off velocity)
+        int64_t on, off;
+        int pitch, velocity;
+        double pan = 0, fine = 0;
+        bool slide = false;
+        int release = 0;
+    };
     std::shared_ptr<const std::vector<Event>> events;  // for VST instruments and the synth (frames, from the clip start)
     // MIDI clips linked to each other share it (see "linked MIDI clips" at the end); null = its notes are its own
     std::shared_ptr<ClipLink> link;

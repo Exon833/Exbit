@@ -144,7 +144,8 @@ std::string normRelative(const std::string& p) {
 }
 
 // --- notes: [start, end, pitch, velocity], as the Python program wrote them. A note whose own properties
-// (Note::chance, repeats, slide, pan, fine) aren't all their defaults gets a fifth item: an object holding
+// (Note::chance, repeats, slide, pan, fine, velocityRange, release, group, playOne) aren't all their defaults
+// gets a fifth item: an object holding
 // only the ones that aren't ({"chance": 50, "slide": true}). Unchanged notes are written as they always
 // were, and a project without such notes opens anywhere it did. ---
 
@@ -155,6 +156,10 @@ Json noteProperties(const Note& n) {
     if (n.slide) props.set("slide", Json(true));
     if (n.pan != 0) props.set("pan", Json(n.pan));
     if (n.fine != 0) props.set("fine", wholeOrFloat(n.fine));
+    if (n.velocityRange != 0) props.set("velocityRange", wholeOrFloat(n.velocityRange));
+    if (n.release != 0) props.set("release", wholeOrFloat(n.release));
+    if (n.group != 0) props.set("group", Json(n.group));
+    if (n.group != 0 && n.playOne) props.set("playOne", Json(true));
     return props;
 }
 
@@ -169,6 +174,10 @@ void readNoteProperties(const Json& props, Note& n) {
     n.slide = props.flag("slide", false);
     n.pan = clamped("pan", -1, 1, 0);
     n.fine = clamped("fine", -100, 100, 0);
+    n.velocityRange = clamped("velocityRange", 0, 64, 0);
+    n.release = clamped("release", 0, 127, 0);
+    n.group = (int)std::lround(clamped("group", 0, 1e6, 0));
+    n.playOne = n.group != 0 && props.flag("playOne", false);
 }
 
 Json notesJson(const std::shared_ptr<const std::vector<Note>>& notes) {
