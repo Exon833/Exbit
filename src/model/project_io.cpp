@@ -25,6 +25,7 @@
 #include "audio/synth/sample_oscillator.h"
 #include "audio/md5.h"
 #include "audio/midi_effects.h"
+#include "audio/sampler.h"
 #include "audio/sound_file.h"
 #include "audio/workers.h"
 #include "core/util.h"
@@ -320,7 +321,46 @@ Json describeSampler(const SamplerSettings& s, const AudioFileFn& audioFile) {
         if (s.*f.second != plain.*f.second) j.set(f.first, Json(s.*f.second));
     for (auto& f : SAMPLER_FLAGS)
         if (s.*f.second != plain.*f.second) j.set(f.first, Json(s.*f.second));
+    if (!s.zones.empty()) {  // (multisample: written only when it has zones, so other samplers are saved as ever)
+        Json zones = Json::array();
+        for (const SampleZone& z : s.zones)
+            zones.push(Json::object({
+                {"file", Json(z.sample ? audioFile(*z.sample) : std::string())},
+                {"name", Json(z.sample ? z.sample->name : std::string())},
+                {"low_key", Json(z.lowKey)}, {"high_key", Json(z.highKey)},
+                {"low_velocity", Json(z.lowVelocity)}, {"high_velocity", Json(z.highVelocity)},
+                {"root", Json(z.root)}, {"tune", Json(z.tune)}, {"gain_db", Json(z.gainDb)},
+                {"start", Json(z.start)}, {"end", Json(z.end)}, {"loop_start", Json(z.loopStart)},
+                {"loop_mode", Json(z.loopMode)},
+                {"sequence_length", Json(z.sequenceLength)}, {"sequence_position", Json(z.sequencePosition)},
+            }));
+        j.set("zones", zones);
+    }
     return j;
+}
+
+// a multisample sampler's zones (describeSampler's "zones"), each sample from clipFor(file named, clip name); zones
+// without a file are left out
+void readZones(const Json& j, SamplerSettings& s, const std::function<ClipPtr(const std::string&, const std::string&)>& clipFor) {
+    std::vector<SampleZone> zones;
+    auto within = [](int v, int low, int high) { return std::min(high, std::max(low, v)); };
+    for (const Json& e : j["zones"].items()) {
+        std::string file = e.isObject() ? e.str("file", "") : std::string();
+        if (file.empty()) continue;
+        SampleZone z;
+        z.sample = clipFor(file, e.str("name", util::baseName(file)));
+        z.lowKey = within(e.integer("low_key", 0), 0, 127), z.highKey = within(e.integer("high_key", 127), 0, 127);
+        z.lowVelocity = within(e.integer("low_velocity", 0), 0, 127);
+        z.highVelocity = within(e.integer("high_velocity", 127), 0, 127);
+        z.root = within(e.integer("root", 60), 0, 127);
+        z.tune = e.num("tune", 0), z.gainDb = e.num("gain_db", 0);
+        z.start = e.num("start", 0), z.end = e.num("end", 1), z.loopStart = e.num("loop_start", 0);
+        z.loopMode = within(e.integer("loop_mode", 0), SampleZone::AsSampler, SampleZone::Loop);
+        z.sequenceLength = within(e.integer("sequence_length", 1), 1, 100);
+        z.sequencePosition = within(e.integer("sequence_position", 1), 1, 100);
+        zones.push_back(z);
+    }
+    if (!zones.empty()) sampler::setZones(s, std::move(zones));
 }
 
 // a Pad Kit: its pads that hold a sample or aren't as a new kit has them, each with its place ("pad", from 0),
@@ -1048,6 +1088,17 @@ std::vector<ClipPtr> audioHolders(const Project& project) {
     return out;
 }
 
+namespace {
+// a track's built-in samplers' settings: its sampler's and its Pad Kit's pads' (GUI thread: they stay while it runs)
+std::vector<const SamplerSettings*> samplersOf(const Track& t) {
+    std::vector<const SamplerSettings*> out;
+    if (t.sampler) out.push_back(t.sampler.get());
+    if (t.padKit)
+        for (const Pad& pad : t.padKit->pads) out.push_back(&pad.sound);
+    return out;
+}
+}  // namespace
+
 std::vector<ClipPtr> allAudioHolders(const Project& project) {
     std::vector<ClipPtr> out;
     for (auto& c : project.clips)
@@ -1056,6 +1107,10 @@ std::vector<ClipPtr> allAudioHolders(const Project& project) {
         if (t->frozen && t->frozen->source) out.push_back(t->frozen);
     for (auto& t : project.tracks)
         if (t->sampler && t->sampler->sample && t->sampler->sample->source) out.push_back(t->sampler->sample);
+    for (auto& t : project.tracks)  // (multisample zones: the sampler's, the pads' layers)
+        for (const SamplerSettings* s : samplersOf(*t))
+            for (const SampleZone& z : s->zones)
+                if (z.sample && z.sample->source) out.push_back(z.sample);
     for (auto& t : project.tracks)  // (the built-in synth's sample oscillator's sound)
         if (t->synth && t->synth->sample && t->synth->sample->clip && t->synth->sample->clip->source)
             out.push_back(t->synth->sample->clip);
@@ -1312,8 +1367,12 @@ std::vector<std::string> namedFiles(const Json& data, const std::function<std::s
     auto track = [&](const Json& t) {
         if (!t.isObject()) return;
         add(t["sampler"]);
+        for (const Json& z : t["sampler"]["zones"].items()) add(z);
         add(t["synth"]["sample"]);
-        for (const Json& p : t["pad_kit"]["pads"].items()) add(p);
+        for (const Json& p : t["pad_kit"]["pads"].items()) {
+            add(p);
+            for (const Json& z : p["zones"].items()) add(z);
+        }
         for (const Json& e : t["takes"].items())
             if (e.str("kind") == "audio") add(e);
         add(t["frozen"]);
@@ -1519,6 +1578,11 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
             track.rackCables = rackCables;
             track.automation = readAutomation(track, entry["automation"]);
             track.modCables = readModulation(track, entry["modulation"]);
+            // a sampler's sample (or a zone's) from the file its entry names; missing: a silent stand-in until it is found
+            auto sampleClip = [&](const std::string& name, const std::string& clipName) {
+                std::string file = fileIn(name);
+                return util::fileExists(file) ? audioClip(file, clipName) : missingClip(name, clipName, 0.1);
+            };
             const Json& sampler = entry["sampler"];
             if (sampler.isObject() && sampler.size()) {
                 std::string name = strOf(need(sampler, "file"));
@@ -1528,6 +1592,7 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
                     std::string clipName = sampler.str("name", util::baseName(file));
                     s->sample = util::fileExists(file) ? audioClip(file, clipName) : missingClip(name, clipName, 0.1);
                     readSound(sampler, *s);
+                    readZones(sampler, *s, sampleClip);
                     track.sampler = s;
                 }
             }
@@ -1552,6 +1617,7 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
                     if (!file.empty())  // (its sample missing: a silent stand-in until it is found)
                         pad.sound.sample = util::fileExists(file) ? audioClip(file, p.str("name", util::baseName(file)))
                                                                   : missingClip(name, p.str("name", util::baseName(file)), 0.1);
+                    readZones(p, pad.sound, sampleClip);
                 }
                 track.padKit = kit;
             }

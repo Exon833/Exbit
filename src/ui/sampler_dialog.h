@@ -4,7 +4,7 @@
 // Slice, the root key, tuning, level, velocity, the part played, looping, reverse, normalise, slicing), the amp's
 // envelope and glide (time, mono or poly), the filter (type, cutoff, resonance, envelope amount, key tracking and
 // its own envelope), and the LFO (shape, what it moves, depth, rate in Hz or synced) and warping (on, the sample's
-// tempo, how). Changes are heard at once: the track's clips are rendered again a moment after the last change.
+// tempo, how); under them its zones (a multisample: ui/zone_editor.h; Import SFZ / SF2…). Changes are heard at once: the track's clips are rendered again a moment after the last change.
 // Like the FX windows it doesn't block anything; one per track.
 //
 // IN THE TERMINAL (exbit --tui) the columns are a list, a row per control ("Cutoff   1200 Hz", as a plugin's
@@ -25,6 +25,7 @@
 #include "ui/sample_waveform.h"
 #include "ui/toolkit/controls.h"
 #include "ui/toolkit/dialogs.h"
+#include "ui/zone_editor.h"
 
 namespace sampler_dialog {
 
@@ -53,6 +54,11 @@ std::string noteName(int pitch);  // 60 -> "C4"
 ClipPtr chooseSample(ui::Window* parent, const std::string& startDir = "");
 // settings for a sample just chosen: its root from its file name (a key in it, like "C3", else C4)
 SamplerPtr newSettings(const ClipPtr& sample);
+// an SFZ or SF2 instrument's settings (an SF2's preset asked for when it has several; what was skipped shown), or
+// null (a message said why)
+SamplerPtr loadInstrument(ui::Window* parent, const std::string& path);
+// ask for a sample or an SFZ / SF2 instrument: its settings, or null (the instrument menu's "Built-in sampler…")
+SamplerPtr chooseSampler(ui::Window* parent);
 
 // The sampler's settings as controls in a form (its window's, and a Pad Kit pad's: pad_kit_dialog.h): its
 // root key (unless left out), tuning, level, velocity, envelope, classic or one-shot, looping, start and end.
@@ -139,6 +145,8 @@ public:
     void reload();                 // the track's sampler as it is now (after undo or redo), not a change
     void changed();
     void choose();                 // Choose…: another sample, the settings kept
+    void importInstrument();       // Import SFZ / SF2…: an instrument's zones and envelope, in place of these
+    void zonesChanged();           // the zone editor changed the zones
     void renderClips();
     void playRoot();
     void done(int result) override;
@@ -155,6 +163,7 @@ public:
         *lfoRate, *glide, *bpm;
     ui::ComboBox *sliceGrid, *lfoShape, *lfoTarget, *lfoBeats, *voices, *warpMode;
     ui::CheckBox *reverse, *normalise, *lfoSync, *warp;
+    zone_editor::ZoneEditor* zones;  // the multisample's zones
 
 private:
     void enableControls(const SamplerSettings& s);  // what doesn't apply (the loop in one-shot…) greyed out

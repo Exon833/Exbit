@@ -120,7 +120,17 @@ AudioPtr render(const PadKit& kit, const std::vector<Note>& notes, int sr, doubl
         own->samples.assign(out->samples.size(), 0.0f);
         const Pad& pad = kit.pads[(size_t)index];
         std::vector<Note> whole;  // (notes no other note of their choke group cuts off: rendered together)
-        for (const Note& n : padNotes) {
+        // (each zone's round robin turn for each note of the pad's, kept whether it is cut off or not)
+        std::vector<std::vector<int>> turns = sampler::turnsOf(pad.sound, padNotes);
+        auto turnsFor = [&](const std::vector<size_t>& which) {
+            std::vector<std::vector<int>> out(turns.size());
+            for (size_t z = 0; z < turns.size(); z++)
+                for (size_t i : which) out[z].push_back(turns[z][i]);
+            return out;
+        };
+        std::vector<size_t> wholeOnes;
+        for (size_t i = 0; i < padNotes.size(); i++) {
+            const Note& n = padNotes[i];
             double cut = -1;  // when a later note of its group starts
             if (pad.choke > 0) {
                 const std::vector<double>& starts = groupStarts.at(pad.choke);
@@ -129,6 +139,7 @@ AudioPtr render(const PadKit& kit, const std::vector<Note>& notes, int sr, doubl
             }
             if (cut < 0) {
                 whole.push_back(n);
+                wholeOnes.push_back(i);
                 continue;
             }
             // cut off: rendered alone (as the sampler places it), faded out from the later note's start
@@ -138,7 +149,8 @@ AudioPtr render(const PadKit& kit, const std::vector<Note>& notes, int sr, doubl
             Note alone = n;
             alone.start = 0;
             alone.end = n.end - n.start;
-            AudioPtr sound = sampler::render(pad.sound, {alone}, sr, lengthS - n.start);
+            std::vector<std::vector<int>> turn = turnsFor({i});
+            AudioPtr sound = sampler::render(pad.sound, {alone}, sr, lengthS - n.start, &turn);
             int64_t stop = (int64_t)(cut * sr) - at;  // (frames into the note, where it is let go)
             int64_t n2 = std::min<int64_t>(std::min(sound->frames(), stop + fade), total - at);
             float* o = own->samples.data() + at * 2;
@@ -150,7 +162,8 @@ AudioPtr render(const PadKit& kit, const std::vector<Note>& notes, int sr, doubl
             }
         }
         if (!whole.empty()) {
-            AudioPtr sound = sampler::render(pad.sound, whole, sr, lengthS);
+            std::vector<std::vector<int>> wholeTurns = turnsFor(wholeOnes);
+            AudioPtr sound = sampler::render(pad.sound, whole, sr, lengthS, &wholeTurns);
             addInto(own->samples, *sound, 0, sound->frames());
         }
         return own;
@@ -199,11 +212,13 @@ live::NoteRender noteRenderer(const PadKitPtr& kit) {
     if (!kit) return r;
     r.channels = 2;
     r.oneShot = true;  // (every key is played as its pad says: perKey)
-    r.render = [kit](int pitch, int velocity, double durationS, int sr) {
+    auto turns = std::make_shared<sampler::LiveTurns>();  // (round robin: each layer's hits so far)
+    r.render = [kit, turns](int pitch, int velocity, double durationS, int sr) {
         int pad = padFor(*kit, pitch);
         if (pad < 0) return std::vector<float>();
         const SamplerSettings& s = kit->pads[(size_t)pad].sound;
-        return sampler::renderNote(s, s.root, velocity, durationS, sr);
+        std::vector<int> turn = turns->next(s, s.root, velocity);
+        return sampler::renderNote(s, s.root, velocity, durationS, sr, -1, 0, -1, &turn);
     };
     r.perKey = [kit, render = r.render](int pitch, live::NoteRender& out) {
         out = live::NoteRender();

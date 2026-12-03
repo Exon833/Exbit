@@ -174,10 +174,10 @@ void builtInFromNow(PluginHost& host, const TrackPtr& track) {
 }  // namespace
 
 bool useSampler(ui::Window* parent, PluginHost& host, const TrackPtr& track, std::function<void()> chosen) {
-    if (!track->sampler) {
-        ClipPtr sample = sampler_dialog::chooseSample(parent);
-        if (!sample) return false;
-        std::atomic_store(&track->sampler, sampler_dialog::newSettings(sample));
+    if (!track->sampler) {  // (a sample, or an SFZ / SF2 instrument)
+        SamplerPtr made = sampler_dialog::chooseSampler(parent);
+        if (!made) return false;
+        std::atomic_store(&track->sampler, made);
     }
     std::atomic_store(&track->padKit, PadKitPtr());  // (the sampler rather than the Pad Kit: see the header)
     if (auto* d = synth_dialog::openFor(track.get())) d->close();  // (its patch kept, not heard)

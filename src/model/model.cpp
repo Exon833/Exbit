@@ -126,7 +126,7 @@ bool SamplerSettings::operator==(const SamplerSettings& o) const {
            fAttack == o.fAttack && fDecay == o.fDecay && fSustain == o.fSustain && fRelease == o.fRelease &&
            lfoShape == o.lfoShape && lfoSync == o.lfoSync && lfoRate == o.lfoRate && lfoBeats == o.lfoBeats &&
            lfoDepth == o.lfoDepth && lfoTarget == o.lfoTarget && glide == o.glide && mono == o.mono &&
-           warp == o.warp && bpm == o.bpm && warpMode == o.warpMode;
+           warp == o.warp && bpm == o.bpm && warpMode == o.warpMode && zones == o.zones;
 }
 
 bool Pad::empty() const { return !sound.sample || !sound.sample->source || sound.sample->source->frames() == 0; }
