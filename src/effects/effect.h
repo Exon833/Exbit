@@ -65,6 +65,7 @@ struct Param {
     Scale scale = Scale::Linear;
     std::vector<std::string> choices;  // names: the value is the index of the one chosen
     int decimals = -1;                 // shown after the point (-1: from the range)
+    std::string group;                 // its window shows one group at a time ("Band 3"); "": always shown
 
     // how many steps between its lowest and highest value (0: any value), as plugins report it
     int steps() const;
@@ -91,6 +92,15 @@ struct GridLine {
 struct CurvePoint {
     double x, y;  // x 0…1 left to right, y -1…1 bottom to top
 };
+// A node on the curve that its window lets you drag (a parametric EQ's band): where it is (as the
+// curve's points), and the parameters it moves: across xParam (its normal is x), up and down yParam
+// (its normal is (y + 1) / 2; -1: it stays where it is), the wheel widthParam; onParam is its On.
+struct CurveHandle {
+    double x = 0, y = 0;
+    bool on = false;
+    int xParam = -1, yParam = -1, widthParam = -1, onParam = -1;
+    std::string label;
+};
 
 // Where the song is when a modulator (modulators.cpp) is asked for its value (audio/modulation.h):
 // at the start of a piece of `frames` frames.
@@ -107,7 +117,7 @@ struct ModClock {
 // --- building blocks (effect.py; in double precision as scipy) ---
 
 using Sos = std::array<double, 6>;  // b0 b1 b2 1 a1 a2
-enum class Kind { Flat, Lowpass, Highpass, Peak, Lowshelf, Highshelf };
+enum class Kind { Flat, Lowpass, Highpass, Peak, Lowshelf, Highshelf, Notch, Bandpass };
 // one second-order section (RBJ's cookbook)
 Sos biquad(Kind kind, double freq, double sr, double q = 0.707, double gainDb = 0.0);
 // a 4th-order Linkwitz-Riley low- or high-pass (two 2nd-order Butterworths): out[0], out[1]
@@ -192,6 +202,8 @@ public:
     virtual bool hasCurve() const { return false; }
     virtual std::vector<CurvePoint> curve() const { return {}; }
     std::vector<GridLine> curveXGrid, curveYGrid;
+    // the nodes on its curve that its window lets you drag (none: the curve is only drawn)
+    virtual std::vector<CurveHandle> curveHandles() const { return {}; }
     // a live spectrum behind its curve (the EQ's analyzer): the ways it can listen ({"Off", "Pre",
     // "Post"}; none: no analyzer), the one chosen (kept by the instance, not saved: it changes no
     // sound), and the spectrum now as `count` points (x 0…1 as the curve's, y -1…1), worked out on

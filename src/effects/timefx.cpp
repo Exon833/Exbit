@@ -9,7 +9,10 @@
 //     back up (tape start) over the spin-up length, then it is back on the live sound.
 //   - Stutter: the last slice (1/32 … 1 bar) before the trigger, played again and again until it is
 //     turned off; each repeat can be pitched down (semitones per repeat) or faded (dB per repeat),
-//     and Gate cuts each repeat short (100 %: the whole slice).
+//     and Gate cuts each repeat short (100 %: the whole slice). As Ableton's Beat Repeat, it can
+//     also fire by itself: every Interval (1 beat … 4 bars; Off: only the trigger), Offset 1/16ths
+//     into it, it stutters for its Repeat length (1/16ths), with that Chance. Whether an interval
+//     fires is a hash of its number from the song's start, so a song renders the same every time.
 //   - Half speed: the sound an octave down at half speed. Played slower it falls behind, so every
 //     1, 2 or 4 bars (on the project's bar lines) it starts again from the sound of that moment.
 //
@@ -44,6 +47,20 @@ enum class State { Live, Tape, Stutter, Half };
 const std::vector<std::string> LENGTHS = {"1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars"};
 const std::vector<std::string> SLICES = {"1/32", "1/16", "1/8", "1/4", "1/2", "1 bar"};
 const std::vector<std::string> RESYNCS = {"1 bar", "2 bars", "4 bars"};
+const std::vector<std::string> INTERVALS = {"Off", "1 beat", "2 beats", "1 bar", "2 bars", "4 bars"};
+
+// an interval's beats (0: Off), a bar being `bar` beats
+double intervalBeats(int i, double bar) {
+    i = std::min(5, std::max(0, i));
+    return i < 3 ? (double)i : bar * (1 << (i - 3));
+}
+// a number 0…1 from an interval's index, the same every time (splitmix64's finaliser)
+double chanceOf(int64_t index) {
+    uint64_t z = (uint64_t)index + 0x9E3779B97F4A7C15ull;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    return (double)((z ^ (z >> 31)) >> 11) / 9007199254740992.0;  // (/ 2⁵³)
+}
 
 // a length's beats (quarter notes), a bar being `bar` beats
 double lengthBeats(int i, double bar) {
@@ -81,11 +98,16 @@ public:
                   param("repeat_pitch", "Pitch per repeat", -12, 0, 0, "st", Scale::Linear, 1),
                   param("repeat_fade", "Fade per repeat", 0, 24, 0, "dB", Scale::Linear, 1),
                   param("gate", "Gate", 5, 100, 100, "%", Scale::Linear, 0),
-                  choice("resync", "Re-sync every", RESYNCS)}) {}
+                  choice("resync", "Re-sync every", RESYNCS),
+                  choice("interval", "Interval", INTERVALS),
+                  param("offset", "Offset", 0, 15, 0, "/16", Scale::Int),
+                  param("repeat_length", "Repeat for", 1, 64, 4, "/16", Scale::Int),
+                  param("chance", "Chance", 0, 100, 100, "%")}) {}
     int mode = key("mode"), trigger = key("trigger"), stopLength = key("stop_length"),
         startLength = key("start_length"), curve = key("curve"), slice = key("slice"),
         repeatPitch = key("repeat_pitch"), repeatFade = key("repeat_fade"), gate = key("gate"),
-        resync = key("resync");
+        resync = key("resync"), interval = key("interval"), offset = key("offset"),
+        repeatLength = key("repeat_length"), chance = key("chance");
 
     std::vector<float> ring[2], loop[2];  // the input; a stutter's slice (and a crossfade's worth after it)
     int64_t size = 1, loopSize = 1;
@@ -217,6 +239,15 @@ public:
         double beats = (double)(position() + j) / beatFrames();
         return (int64_t)std::floor(beats / (bars * beatsPerBar()) + 1e-9);
     }
+    // whether an automatic stutter (Interval set, in Stutter mode) is sounding at frame j of this block
+    bool repeatDue(int j) const {
+        double every = intervalBeats((int)v(interval), beatsPerBar());
+        if (every <= 0 || (int)v(mode) != STUTTER) return false;
+        double beats = (double)(position() + j) / beatFrames() - v(offset) / 4;
+        int64_t index = (int64_t)std::floor(beats / every + 1e-9);
+        double into = beats - (double)index * every;
+        return into < std::min(every, v(repeatLength) / 4) && chanceOf(index) < v(chance) / 100;
+    }
     int64_t maxLag() const { return size - maxBlock() - 16; }
 
     void engage(Mode m, int64_t cur, int j) {
@@ -248,7 +279,8 @@ public:
         now += n;
 
         bool playing_ = playing();
-        bool on = playing_ && v(trigger) >= 0.5;
+        bool triggered = v(trigger) >= 0.5, automatic = playing_ && !triggered && intervalBeats((int)v(interval), 4) > 0;
+        bool on = playing_ && (triggered || repeatDue(0));
         Mode m = (Mode)std::min(2, std::max(0, (int)v(mode)));
         State wanted = m == TAPE ? State::Tape : m == STUTTER ? State::Stutter : State::Half;
         if (!playing_)
@@ -259,10 +291,16 @@ public:
             goLive(base);
         double stopStep = 1 / std::max(1.0, lengthBeats((int)v(stopLength), beatsPerBar()) * beatFrames());
         double startStep = 1 / std::max(1.0, lengthBeats((int)v(startLength), beatsPerBar()) * beatFrames());
-        int64_t gateFrames = (int64_t)roundEven(v(gate) / 100 * (double)sliceFrames);
 
         for (int j = 0; j < n; j++) {
             int64_t cur = base + j;
+            if (automatic && j > 0) {  // (an automatic stutter starts and ends on its own frame)
+                bool due = repeatDue(j);
+                if (due && state != State::Stutter)
+                    engage(STUTTER, cur, j);
+                else if (!due && state == State::Stutter)
+                    goLive(cur);
+            }
             switch (state) {
             case State::Live:
                 head = Head{(double)cur, 1, 1, false};
@@ -295,6 +333,7 @@ public:
                 for (; copied < sliceFrames + xfade && copied <= elapsed + 3 && loopStart + copied <= cur; copied++)
                     for (int c = 0; c < 2; c++) loop[c][(size_t)copied] = ringAt(c, loopStart + copied, cur);
                 elapsed++;
+                int64_t gateFrames = (int64_t)roundEven(v(gate) / 100 * (double)sliceFrames);
                 double target = phase < gateFrames ? 1.0 : 0.0;
                 gateEnv += std::max(-1.0 / gateRamp, std::min(1.0 / gateRamp, target - gateEnv));
                 double rate = repeatRate(repeat);

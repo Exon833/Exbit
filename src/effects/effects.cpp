@@ -23,6 +23,7 @@ const std::vector<Entry>& entries() {
             {{"compressor", "Compressor", "Dynamics"}, makeCompressor},
             {{"delay", "Delay", "Delay"}, makeDelay},
             {{"eq", "EQ", "EQ"}, makeEq},
+            {{"parametric_eq", "Parametric EQ", "EQ"}, makeParametricEq},
             {{"filter_motion", "Filter Motion", "Filter"}, makeFilterMotion},
             {{"gate", "Gate", "Dynamics"}, makeGate},
             {{"limiter", "Limiter", "Dynamics"}, makeLimiter},
@@ -39,6 +40,7 @@ const std::vector<Entry>& entries() {
             // (transient shaping and time manipulation: transient.cpp, timefx.cpp)
             {{"transient_shaper", "Transient Shaper", "Dynamics"}, makeTransientShaper},
             {{"time_fx", "Time FX", "Delay"}, makeTimeFx},
+            {{"shifter", "Shifter", "Modulation"}, makeShifter},
         };
         // (Space, Tuner)
         e.push_back({{"space", "Space", "Reverb"}, makeSpace});

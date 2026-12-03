@@ -4,7 +4,9 @@
 // curve) and meters (gain reduction…) when it has them; a Defaults button. An effect with an
 // analyzer (the EQ) shows the live spectrum of its sound behind its curve, with a list to choose
 // what it listens to (Off, Pre, Post); the Tuner's meters are drawn as a tuner (the note large, a
-// needle for the cents). It follows its
+// needle for the cents). An effect with nodes on its curve (the Parametric EQ) lets you drag them
+// there, and shows one group of its parameters (one band) at a time, chosen in a list or by a node;
+// Space has Load impulse… (an impulse-response file) and Use room (back to its room). It follows its
 // parameters as automation moves them (every REFRESH_MS). Changes made here count as the effect's
 // own window's for automation ("recently tweaked": Plugin::windowEdit / edited()).
 //
@@ -32,6 +34,7 @@
 //                 (color, font), ::end-label (−50 / +50: color, font).
 #pragma once
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -66,7 +69,23 @@ public:
     void refreshSpectrum(double dt);
     std::vector<effects::CurvePoint> spectrum;
 
+    // --- the nodes it lets you drag (effect->curveHandles(): a parametric EQ's bands) ---
+    // Press a node to choose it, drag it (across: its xParam, up and down: its yParam), the wheel over it
+    // (its widthParam); double-click where there is none: the first node that is off, there, on.
+    std::vector<effects::CurveHandle> handles;  // as the effect gave them at the last refresh()
+    int selected = -1;                          // the node chosen (drawn ringed), or -1
+    std::function<void(int, double)> edit;      // a parameter moved by a node: its index, its normal
+    std::function<void(int)> chose;             // a node chosen: its index
+    PointF handlePoint(const effects::CurveHandle& handle) const;
+    int handleAt(Point pos) const;  // the node that is on under pos (within a few pixels), or -1
+    bool mousePress(ui::MouseEvent& e) override;
+    bool mouseMove(ui::MouseEvent& e) override;
+    bool mouseRelease(ui::MouseEvent& e) override;
+    bool mouseDoubleClick(ui::MouseEvent& e) override;
+    bool wheel(ui::WheelEvent& e) override;
+
 private:
+    int dragging_ = -1;  // the node being dragged
     struct Look {  // (kept: the analyzer repaints it every REFRESH_MS)
         const css::Style* self = nullptr;
         Color grid, label, analyzerFill, analyzerLine, curve;
@@ -171,6 +190,16 @@ public:
     MeterView* meterView = nullptr;  // (a TunerView for the Tuner)
     ui::ComboBox* analyzerBox = nullptr;  // what the analyzer listens to (an effect with one)
     ui::Button* defaultsButton = nullptr;
+    // an effect whose parameters are in groups (the parametric EQ's bands): a list of them, and only the
+    // chosen group's controls shown (with those in no group); choosing a node on the curve chooses its
+    void showGroup(int index);
+    ui::ComboBox* groupBox = nullptr;
+    // Space: the impulse-response file it plays ("Room (no file)"), Load impulse… and Use room (back to it)
+    ui::Label* impulseLabel = nullptr;
+    ui::Button* impulseButton = nullptr;
+    ui::Button* impulseClearButton = nullptr;
+    bool loadImpulse(const std::string& path);  // false: it can't be read (a message says why; nothing changed)
+    void showImpulse();
 
     // --- presets and MIDI learn (effect_window_presets.cpp; presets_ui.h, midi_learn.h) ---
     // "Presets ▾": save, load, rename or delete its presets, and compare (Keep this, Now / Kept); while
@@ -187,6 +216,8 @@ public:
 private:
     void edit(int index, double normal);
     bool updating_ = false;  // (the controls being set from the effect: not edits)
+    std::vector<ui::Label*> paramLabels_;  // each parameter's name, by index
+    std::vector<std::string> groups_;      // the parameters' groups, in order
     std::vector<double> shown_;
     int timer_ = -1;
     bool closing_ = false;

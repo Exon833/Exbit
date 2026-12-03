@@ -37,7 +37,11 @@
 #include <stdexcept>
 #include <thread>
 
+#include "audio/dsp.h"
 #include "audio/fft.h"
+#include "audio/sound_file.h"
+#include "core/json.h"
+#include "core/util.h"
 #include "effects/builtin.h"
 
 namespace effects {
@@ -267,6 +271,32 @@ public:
     std::vector<float> custom_[2];        // a response set directly
     uint64_t customId_ = 0;
     int customRoom_ = -1;                 // (the room chosen when it was set: choosing another drops it)
+    // an impulse-response file: its path (kept in the state even while the file is missing), its sound
+    // as read (stereo, at its own rate: made again at a new rate)
+    std::string impulsePath_;
+    AudioPtr impulseSound_;
+    int impulseRate_ = 0;
+
+    // the file's sound as the response (custom_), at rate_ (under buildMutex_)
+    void useImpulseSound() {
+        AudioPtr sound = dsp::resample(impulseSound_, impulseRate_, (int)rate_);
+        size_t frames = std::min((size_t)sound->frames(), (size_t)std::ceil(LONGEST_S * rate_));
+        for (int c = 0; c < 2; c++) {
+            custom_[c].resize(frames);
+            for (size_t i = 0; i < frames; i++) custom_[c][i] = sound->frame((int64_t)i)[c];
+        }
+        static std::atomic<uint64_t> ids{1u << 30};
+        customId_ = ++ids;
+        customRoom_ = std::clamp((int)std::lround(v(room)), 0, ROOM_COUNT - 1);
+    }
+    // the response back to the room's (under buildMutex_)
+    void dropImpulse() {
+        customId_ = 0;
+        custom_[0].clear();
+        custom_[1].clear();
+        impulsePath_.clear();
+        impulseSound_.reset();
+    }
 
     std::thread worker_;
     std::mutex wakeMutex_;
@@ -282,11 +312,7 @@ public:
         s.lowCut = v(lowCut);
         s.highCut = v(highCut);
         s.rate = rate_;
-        if (customId_ && s.room != customRoom_) {
-            customId_ = 0;
-            custom_[0].clear();
-            custom_[1].clear();
-        }
+        if ((customId_ || !impulsePath_.empty()) && s.room != customRoom_) dropImpulse();
         s.custom = customId_;
         return s;
     }
@@ -435,6 +461,7 @@ public:
     void allocate(double rate, int) override {
         std::lock_guard<std::mutex> b(buildMutex_);
         rate_ = rate;
+        if (impulseSound_ && customId_) useImpulseSound();  // (the file's response at the new rate)
         maxParts_ = (int)((longest() + P - 1) / P) + 1;
         fdlRe_.assign((size_t)maxParts_ * P, 0.0f);
         fdlIm_.assign((size_t)maxParts_ * P, 0.0f);
@@ -467,9 +494,64 @@ public:
     // a state loaded (a project, undo): its response made at once (on this thread, not the audio's)
     void setState(const std::string& component, const std::string& controller) override {
         Effect::setState(component, controller);
+        std::string path = Json::parse(component.empty() ? "{}" : component)["impulse"].toString();
+        if (!path.empty() && path != impulseFile()) {
+            std::string error;
+            if (!loadFile(path, error)) {  // (a file gone: the room plays, the path kept for the next save)
+                util::debugf("Space: the impulse response %s can't be read (%s): the room plays instead\n", path.c_str(),
+                             error.c_str());
+                std::lock_guard<std::mutex> b(buildMutex_);
+                dropImpulse();
+                impulsePath_ = path;
+                customRoom_ = std::clamp((int)std::lround(v(room)), 0, ROOM_COUNT - 1);
+            }
+        } else if (path.empty() && !impulsePath_.empty()) {
+            std::lock_guard<std::mutex> b(buildMutex_);
+            dropImpulse();
+        }
         std::lock_guard<std::mutex> b(buildMutex_);
         Settings s = wanted();
         if (s != built_) build(s);
+    }
+    // its parameters' values, and the impulse-response file's path ("impulse") if it has one
+    std::string componentState() override {
+        std::string state = Effect::componentState();
+        std::lock_guard<std::mutex> b(buildMutex_);
+        if (impulsePath_.empty()) return state;
+        return state.substr(0, state.size() - 1) + ", \"impulse\": " + Json(impulsePath_).dump() + "}";
+    }
+    // the file playing now ("": the room)
+    std::string impulseFile() {
+        std::lock_guard<std::mutex> b(buildMutex_);
+        return customId_ ? impulsePath_ : "";
+    }
+    // a sound file as the response, its first two channels evened to the rooms' loudness (each side's
+    // energy 1 on average); false: it can't be read or is silent (nothing changed)
+    bool loadFile(const std::string& path, std::string& error) {
+        SoundData data;
+        if (!readSoundFileStart(path, LONGEST_S, data, error)) return false;
+        if (data.frames() < 1 || data.sampleRate <= 0) {
+            error = "it holds no sound";
+            return false;
+        }
+        std::shared_ptr<AudioBuffer> stereo = dsp::toStereo(data.samples.data(), data.frames(), data.channels);
+        double energy = 0;
+        for (float s : stereo->samples) energy += (double)s * s;
+        if (!(energy > 1e-12) || !std::isfinite(energy)) {
+            error = "it is silent";
+            return false;
+        }
+        float scale = (float)(1 / std::sqrt(energy / 2));
+        for (float& s : stereo->samples) s *= scale;
+        std::lock_guard<std::mutex> b(buildMutex_);
+        impulsePath_ = path;
+        impulseSound_ = stereo;
+        impulseRate_ = data.sampleRate;
+        useImpulseSound();
+        build(wanted());
+        util::debugf("Space: playing the impulse response %s (%zu frames at %d Hz)\n", path.c_str(), data.frames(),
+                     data.sampleRate);
+        return true;
     }
 
     // take the kernel waiting, if any: fading to it, or at once (nothing heard since start())
@@ -660,11 +742,26 @@ std::unique_ptr<Effect> makeSpace() { return std::make_unique<Space>(); }
 void setSpaceImpulse(Effect& e, std::vector<float> left, std::vector<float> right) {
     Space& s = asSpace(e);
     std::lock_guard<std::mutex> b(s.buildMutex_);
+    s.dropImpulse();
     s.custom_[0] = std::move(left);
     s.custom_[1] = std::move(right);
     static std::atomic<uint64_t> ids{0};
     s.customId_ = ++ids;
     s.customRoom_ = std::clamp((int)std::lround(s.value(s.room)), 0, ROOM_COUNT - 1);
+    s.build(s.wanted());
+}
+
+bool loadSpaceImpulse(Effect& e, const std::string& path, std::string& error) {
+    error.clear();
+    return asSpace(e).loadFile(path, error);
+}
+
+std::string spaceImpulseFile(Effect& e) { return asSpace(e).impulseFile(); }
+
+void clearSpaceImpulse(Effect& e) {
+    Space& s = asSpace(e);
+    std::lock_guard<std::mutex> b(s.buildMutex_);
+    s.dropImpulse();
     s.build(s.wanted());
 }
 

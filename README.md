@@ -60,9 +60,9 @@ extends; that program is in the repository's history.
 - **Modulators**: an LFO, Random, a Level Follower, a Macro knob and MIDI Control (the mod wheel or any
   controller of a MIDI keyboard), placed in the effects window like
   effects, that move any knob of the track's effects or instrument (see below).
-- **Effects and plugins**: eighteen built-in effects (EQ with a live spectrum, compressor,
+- **Effects and plugins**: twenty built-in effects (EQ with a live spectrum, Parametric EQ, compressor,
   multi-band compressor, gate, limiter, transient shaper, reverb, Space (a convolution reverb),
-  delay, Time FX, chorus, Phaser / Flanger, Tremolo / Pan, Filter Motion, saturation, bit-crusher,
+  delay, Time FX, chorus, Phaser / Flanger, Tremolo / Pan, Shifter, Filter Motion, saturation, bit-crusher,
   utility, tuner), Linux VST3 and VST2 plugins,
   Windows VST3 and VST2 plugins through Wine (Exbit's own bridge, no yabridge needed), each
   placed and wired by hand in a patch space with sidechains and a Mix (dry/wet) control;
@@ -128,12 +128,39 @@ saturation, bit-crusher and utility:
   window): **Tape stop** (slows to a halt over 1/8 to 4 bars, and spins back up when Trigger goes
   off), **Stutter** (repeats the last slice, 1/32 to 1 bar, each repeat lower or quieter if you
   like) or **Half speed** (an octave down, caught up every 1, 2 or 4 bars). Every jump is crossfaded.
-  With Trigger off the sound passes untouched.
+  With Trigger off the sound passes untouched. Like Beat Repeat, Stutter can also fire by itself:
+  every Interval (1 beat to 4 bars), Offset sixteenths into it, for its Repeat length, with a Chance;
+  which intervals fire is fixed by the song position, so every render sounds the same.
 - **Space** (Reverb): a convolution reverb of six made rooms (Small room, Chamber, Hall, Plate,
   Spring, Cathedral) with length, pre-delay, low and high cut, width; no added delay (the first part
   of the room is played directly), and the rooms are built on a thread of their own and crossfaded
-  in, so turning the knobs never stops the sound. (Rooms from your own impulse-response files: not
-  yet.)
+  in, so turning the knobs never stops the sound. **Load impulse…** in its window (or its row in the
+  terminal UI) plays the room of a sound file of your own (an impulse response: WAV, AIFF, FLAC, MP3,
+  Ogg; up to 8 s, resampled and evened to the rooms' loudness), kept with the project; **Use room** goes
+  back to the room. If the file is gone when the project opens, the room plays and the project keeps
+  the file's name.
+- **Parametric EQ** (EQ): eight bands, each a bell, low or high shelf, low or high cut (12 to 48 dB
+  an octave), notch or band-pass, on both sides, the middle, the sides, the left or the right only.
+  Drag a band's numbered node on the curve (frequency and gain), turn the wheel over it (its width),
+  double-click an empty place for a new band; the list above the knobs (or a click on a node) shows
+  that band's settings. A live spectrum behind the curve, as the EQ's. (The EQ stays as it was.)
+- **Shifter** (Modulation): moves every frequency by the same number of hertz, up or down
+  (single-sideband), for bell-like, metallic or slowly phasing sounds, or ring-modulates the sound by
+  a sine (Ring mode). Spread shifts the two sides apart, Drive warms the input, and Feedback through a
+  short delay shifts each echo again into a rising or falling spiral.
+- **Delay**: besides its left/right times, sync, feedback, ping-pong and high cut, the echoes can have
+  a low cut, a slow sway of their time (mod rate and depth, like tape wow), diffusion (each echo
+  smeared into a wash) and drive (a soft saturation growing with each repeat). Ducking turns the
+  echoes down while you play and lets them back up afterwards; Mid/Side puts the left time on the
+  middle of the sound and the right time on its sides.
+- **Limiter**: a mastering maximiser: look-ahead from 0.5 to 10 ms (made up for by delay
+  compensation), a character (Clean; Auto release, slow after long loud passages and fast after lone
+  peaks; or Soft clip before limiting), linked or unlinked sides, and Multi-band: three bands
+  (crossovers adjustable), each limited on its own and then together.
+- **Compressor**: Range (the most it turns down), a high-pass on what it listens to (so the bass
+  pumps it less) and a soft clip on its output.
+- **Saturation**: Curve swaps the Shape for Asymmetric (even harmonics), Rectify (the octave above) or
+  Waveshaper (a bright, overshooting knee).
 - **Tuner** (Utility): shows the note played, how many cents off and its frequency, with the pitch of
   A (415–466 Hz); the sound passes untouched.
 - The **EQ** window shows a live spectrum of the sound behind its curve (Off, before or after the
