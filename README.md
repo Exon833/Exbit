@@ -53,7 +53,8 @@ extends; that program is in the repository's history.
   track sounds now (waveform with the note's name, or spectrum: the Scope button shows or hides it); Scala tunings: a .scl scale and .kbm keyboard map from the Voice section's ▾; 48 presets by
   category), the Drawn synth (nothing to set: draw one cycle of its wave on a canvas,
   and every key plays it), the sampler (Classic, One-shot or Slice; a filter with its envelope, an
-  LFO, glide, warp, reverse, normalise) and Pad Kit (a sample per pad, choke groups; any pad on its own track, or Pads to tracks; slice a
+  LFO, glide, warp, reverse, normalise; multisample zones on keys and velocities with round robin; SFZ and
+  SoundFont 2 instruments imported) and Pad Kit (a sample per pad, velocity layers and round robin, choke groups; any pad on its own track, or Pads to tracks; slice a
   loop onto one by its hits, a grid or by hand, hearing each slice); MIDI effects (arpeggiator, chord, scale, note length, velocity, random, pitch, groove), also on notes
   played live, and committed into the notes (this clip, every clip, or onto a new track); MIDI keyboards (several ports at once: Options → MIDI ports…; a
   track can listen to one port and channel), hardware synths (External synth: notes out, audio back, its delay
@@ -229,6 +230,17 @@ saturation, bit-crusher and utility:
   line of its tooltip); a message the program shows wins while it lasts. Options → Hints in the status
   bar turns it off.
 
+## Multisample sampler, SFZ and SoundFont
+
+The built-in sampler can play many samples, each on its own keys and velocities (a zone): its window's
+**Zones** list and map (keys across, velocities up). Add samples… makes each a zone, its root key from its file
+name ("Piano C4.wav"); Spread keys gives every key to the nearest root; Velocity layers and Round robin arrange
+them as layers or as samples taking turns; each zone's keys, velocities, root, tuning, volume and turn can be set by
+hand. **Import SFZ / SF2…** (or choosing an .sfz or .sf2 file in the instrument menu's Built-in sampler…) reads an
+SFZ instrument's regions (keys, velocities, roots, tuning, volume, sample start and end, loops, round robin, its
+envelope) or a SoundFont preset's zones; anything it can't use is listed, never a crash. The terminal (--tui)
+shows the same list and boxes.
+
 ## Pad Kit
 
 A drum kit made of samples: choose **Pad Kit…** in a MIDI track's instrument menu (▾ next to 🎹). Its window
@@ -237,7 +249,9 @@ key, and its choke group's colour. Click a pad to hear it and select it; its set
 pan, envelope, one-shot, start and end) are below. Drop sound files from the Explorer or the file
 manager onto a pad (several fill the pads from there on), or right-click a pad: Load sample…, Clear,
 Choke group ▸ (a pad of a group cuts off the others of the group: an open and a closed hi-hat). The
-MIDI editor's keys and Steps rows show the pads' names. It plays live and in clips alike, and is saved
+MIDI editor's keys and Steps rows show the pads' names. Under the pads, **Layers** gives the selected pad
+more samples: Add samples…, then Velocity layers (soft to hard, the velocities split evenly) or Round robin
+(each hit the next sample), or set each layer's velocities and turn by hand. It plays live and in clips alike, and is saved
 with the project (its samples in the project's audio folder).
 
 **Slice to a Pad Kit**: right-click an audio clip → Slice to a Pad Kit…: the hits it finds are drawn as

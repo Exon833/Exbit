@@ -263,6 +263,30 @@ struct MidiEffect {
     static const std::vector<std::pair<std::string, std::vector<Param>>>& kinds();
 };
 
+// --- one zone of a multisample sampler (audio/sampler.h MULTISAMPLE): a sample on a range of keys and velocities ---
+// SFZ's region, SoundFont's instrument zone, DirectWave's zone. Its start, end and loop start are fractions of the
+// sampler's own part played (start … end); its tuning and level add to the sampler's.
+struct SampleZone {
+    ClipPtr sample;
+    int lowKey = 0, highKey = 127;            // the keys it plays on (both included)
+    int lowVelocity = 0, highVelocity = 127;  // the velocities it plays at (both included): velocity layers
+    int root = 60;                            // the key that plays its sample as it is
+    double tune = 0;                          // semitones (fractions: cents), added to the sampler's transpose
+    double gainDb = 0;                        // added to the sampler's volume
+    double start = 0, end = 1, loopStart = 0; // fractions of the sampler's part played
+    enum LoopMode { AsSampler = 0, NoLoop, OneShot, Loop };
+    int loopMode = AsSampler;                 // the sampler's own mode, or its own (SFZ loop_mode, SF2 sampleModes)
+    // round robin: of each sequenceLength notes on its keys (in time order) it plays the sequencePosition-th (1…)
+    int sequenceLength = 1, sequencePosition = 1;
+    bool operator==(const SampleZone& o) const {
+        return sample == o.sample && lowKey == o.lowKey && highKey == o.highKey && lowVelocity == o.lowVelocity &&
+               highVelocity == o.highVelocity && root == o.root && tune == o.tune && gainDb == o.gainDb &&
+               start == o.start && end == o.end && loopStart == o.loopStart && loopMode == o.loopMode &&
+               sequenceLength == o.sequenceLength && sequencePosition == o.sequencePosition;
+    }
+    bool operator!=(const SampleZone& o) const { return !(*this == o); }
+};
+
 // --- the built-in sampler of a MIDI track (audio/sampler.py's SamplerSettings) ---
 // Replaced on every change (never changed in place), so undo and the audio thread see whole ones.
 struct SamplerSettings {
@@ -311,6 +335,9 @@ struct SamplerSettings {
     bool warp = false;
     double bpm = 120;
     int warpMode = 0;        // warp::Mode
+    // multisample (audio/sampler.h MULTISAMPLE): the zones that play, `sample` then being the first's; none: `sample`
+    // across every key, as ever
+    std::vector<SampleZone> zones;
     bool operator==(const SamplerSettings& o) const;
     bool operator!=(const SamplerSettings& o) const { return !(*this == o); }
 };
@@ -321,6 +348,8 @@ struct SamplerSettings {
 // held, the part played; its `root` is not used: a pad's key plays the sample at its own pitch, `transpose`
 // tunes it). A pad in a CHOKE GROUP (1…CHOKE_GROUPS; 0: none) cuts off every pad of its group still
 // sounding when it starts (an open hi-hat cut off by the closed one). Pads sharing a key play together.
+// VELOCITY LAYERS AND ROUND ROBIN: a pad's sound.zones (audio/sampler.h MULTISAMPLE, every key, on its root): the
+// layer a hit's velocity falls in plays, the layers of a round robin taking turns (sound.sample: the first layer).
 // Replaced as a whole on every change (never changed in place), as SamplerSettings is.
 struct Pad {
     SamplerSettings sound;   // sound.sample null: an empty pad (silent)

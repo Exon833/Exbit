@@ -2,6 +2,7 @@
 #include "model/relink.h"
 
 #include <algorithm>
+#include <map>
 #include <set>
 
 #include "audio/file_io.h"
@@ -21,10 +22,15 @@ void eachHolder(const Project& project, Fn fn) {
             fn(c, "clip \xe2\x80\x9c" + c->name + "\xe2\x80\x9d" + (t ? " (" + t->name + ")" : std::string()));
         }
     for (auto& t : project.tracks) {
-        if (t->sampler && t->sampler->sample) fn(t->sampler->sample, t->name + ": sampler");
+        // a sampler's sample and its zones' (the first zone's is its sample: listed once)
+        auto sound = [&](const SamplerSettings& s, const std::string& label) {
+            if (s.sample) fn(s.sample, label);
+            for (size_t z = 0; z < s.zones.size(); z++)
+                if (s.zones[z].sample && s.zones[z].sample != s.sample) fn(s.zones[z].sample, label + " zone " + std::to_string(z + 1));
+        };
+        if (t->sampler) sound(*t->sampler, t->name + ": sampler");
         if (t->padKit)
-            for (size_t i = 0; i < t->padKit->pads.size(); i++)
-                if (t->padKit->pads[i].sound.sample) fn(t->padKit->pads[i].sound.sample, t->name + ": pad " + std::to_string(i + 1));
+            for (size_t i = 0; i < t->padKit->pads.size(); i++) sound(t->padKit->pads[i].sound, t->name + ": pad " + std::to_string(i + 1));
         for (auto& take : t->takes)
             if (take->kind != Kind::Midi && take->source) fn(take, t->name + ": take \xe2\x80\x9c" + take->name + "\xe2\x80\x9d");
     }
@@ -255,27 +261,37 @@ int apply(Project& project, const Found& found, int sr, std::string& error) {
                 prepareLive(take);
             }
         bool changed = false;
-        if (SamplerPtr s = std::atomic_load(&t->sampler); s && s->sample && got(*s->sample)) {
+        // a sampler's sound (a copy) with the samples found put in, its sample and its zones' (a clip shared by both:
+        // one copy); false if none was
+        auto refill = [&](SamplerSettings& sound) {
+            std::map<const Clip*, ClipPtr> made;
+            auto put = [&](ClipPtr& clip) {
+                const project_io::Decoded* d = clip ? got(*clip) : nullptr;
+                if (!d) return;
+                ClipPtr& c = made[clip.get()];
+                if (!c) {
+                    c = copyClip(clip);
+                    in.insert(c->missing->path);
+                    fill(*c, *d);
+                }
+                clip = c;
+            };
+            put(sound.sample);
+            for (SampleZone& z : sound.zones) put(z.sample);
+            return !made.empty();
+        };
+        if (SamplerPtr s = std::atomic_load(&t->sampler)) {
             auto made = std::make_shared<SamplerSettings>(*s);
-            made->sample = copyClip(s->sample);
-            in.insert(made->sample->missing->path);
-            fill(*made->sample, *got(*s->sample));
-            std::atomic_store(&t->sampler, SamplerPtr(made));  // replaced whole: live notes use it at once
-            changed = true;
+            if (refill(*made)) {
+                std::atomic_store(&t->sampler, SamplerPtr(made));  // replaced whole: live notes use it at once
+                changed = true;
+            }
         }
         if (PadKitPtr k = std::atomic_load(&t->padKit)) {
-            std::shared_ptr<PadKit> made;
-            for (size_t i = 0; i < k->pads.size(); i++) {
-                const ClipPtr& sample = k->pads[i].sound.sample;
-                const project_io::Decoded* d = sample ? got(*sample) : nullptr;
-                if (!d) continue;
-                if (!made) made = std::make_shared<PadKit>(*k);
-                ClipPtr c = copyClip(sample);
-                in.insert(c->missing->path);
-                fill(*c, *d);
-                made->pads[i].sound.sample = c;
-            }
-            if (made) {
+            auto made = std::make_shared<PadKit>(*k);
+            bool any = false;
+            for (Pad& pad : made->pads) any = refill(pad.sound) || any;
+            if (any) {
                 std::atomic_store(&t->padKit, PadKitPtr(made));
                 changed = true;
             }

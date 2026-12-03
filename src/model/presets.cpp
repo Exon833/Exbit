@@ -296,6 +296,8 @@ bool saveTrack(const Track& track, int sr, const std::string& name, std::string&
     if (track.sampler) {  // (a copy of its sample's clip: saving points that one at the preset's audio)
         auto s = std::make_shared<SamplerSettings>(*track.sampler);
         if (s->sample) s->sample = copyClip(s->sample);
+        for (SampleZone& z : s->zones)  // (its zones' too; the first's is its sample)
+            if (z.sample) z.sample = z.sample == track.sampler->sample ? s->sample : copyClip(z.sample);
         t->sampler = s;
     }
     holder.tracks = std::vector<TrackPtr>{t};

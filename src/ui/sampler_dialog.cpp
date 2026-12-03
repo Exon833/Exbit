@@ -12,6 +12,7 @@
 #include "audio/warp.h"
 #include "effects/svf.h"
 #include "core/util.h"
+#include "importers/sampler_import.h"
 #include "ui/theme.h"
 #include "ui/toolkit/layout.h"
 
@@ -43,12 +44,15 @@ void renderTrackClips(const TrackPtr& track) {
 std::string noteName(int pitch) { return sampler::noteName(pitch); }
 int rootFromName(const std::string& name) { return sampler::rootFromName(name); }
 
-ClipPtr chooseSample(ui::Window* parent, const std::string& startDir) {
+namespace {
+std::string audioPatterns() {
     std::string patterns;
     for (const std::string& e : file_io::AUDIO_EXTENSIONS) patterns += (patterns.empty() ? "*" : " *") + e;
-    std::string path = ui::files::openFile(parent, "Sample for the built-in sampler", startDir,
-                                           "Audio files (" + patterns + ")");
-    if (path.empty()) return nullptr;
+    return patterns;
+}
+
+// a sound file as an audio clip, or null (a message said why)
+ClipPtr sampleFile(ui::Window* parent, const std::string& path) {
     AudioPtr data;
     int sr = 0;
     std::string error;
@@ -62,6 +66,47 @@ ClipPtr chooseSample(ui::Window* parent, const std::string& startDir) {
     clip->source = data;
     clip->sourceSr = sr;
     return clip;
+}
+}  // namespace
+
+ClipPtr chooseSample(ui::Window* parent, const std::string& startDir) {
+    std::string path = ui::files::openFile(parent, "Sample for the built-in sampler", startDir,
+                                           "Audio files (" + audioPatterns() + ")");
+    return path.empty() ? nullptr : sampleFile(parent, path);
+}
+
+SamplerPtr loadInstrument(ui::Window* parent, const std::string& path) {
+    int preset = 0;
+    if (util::extension(path) == ".sf2") {
+        std::string error;
+        std::vector<std::string> presets = sampler_import::sf2Presets(path, error);
+        if (presets.size() > 1 && !ui::getItem(parent, "SoundFont preset", "Which preset of " + util::baseName(path) + "?",
+                                               presets, preset))
+            return nullptr;
+    }
+    sampler_import::Loaded got = sampler_import::load(path, preset);
+    std::string skipped;
+    for (const std::string& m : got.skipped) skipped += m + "\n";
+    if (!got.settings) {
+        ui::msg::box(parent, ui::msg::Icon::Warning, "Cannot import instrument", path + "\n\n" + got.error, ui::msg::Ok,
+                     ui::msg::Ok, skipped);
+        return nullptr;
+    }
+    if (!skipped.empty())
+        ui::msg::box(parent, ui::msg::Icon::Information, "Instrument imported",
+                     util::baseName(path) + ": " + std::to_string(got.settings->zones.size()) +
+                         " zones. Some of it couldn't be carried over (see the details).",
+                     ui::msg::Ok, ui::msg::Ok, skipped);
+    return got.settings;
+}
+
+SamplerPtr chooseSampler(ui::Window* parent) {
+    std::string path = ui::files::openFile(parent, "Sample or instrument for the built-in sampler", "",
+                                           "Audio files and SFZ / SF2 instruments (" + audioPatterns() + " *.sfz *.sf2)");
+    if (path.empty()) return nullptr;
+    if (sampler_import::isInstrumentFile(path)) return loadInstrument(parent, path);
+    ClipPtr sample = sampleFile(parent, path);
+    return sample ? newSettings(sample) : nullptr;
 }
 
 SamplerPtr newSettings(const ClipPtr& sample) {
@@ -342,7 +387,7 @@ bool ControlPage::listRows(std::vector<std::string>& out, int& current) const {
 // =================================================================================================
 
 SamplerDialog::SamplerDialog(ui::Window* window, TrackPtr track_)
-    : ui::Dialog(window, "Built-in sampler \xe2\x80\x94 " + track_->name, 1000, 640), track(std::move(track_)) {
+    : ui::Dialog(window, "Built-in sampler \xe2\x80\x94 " + track_->name, 1000, 790), track(std::move(track_)) {
     deleteOnClose = true;
     setStyleType("SamplerDialog");
     ui::VBox* col = ui::styleRoom(ui::vbox(this, 9, 6), computedStyle());
@@ -451,6 +496,17 @@ SamplerDialog::SamplerDialog(ui::Window* window, TrackPtr track_)
         for (const SoundControls::Row& r : controls.rows)
             if (r.form == form) page->rows.emplace_back(r.name, r.control);
     for (auto& r : page->rows) r.second->raise();  // (Tab goes from row to row in the list's order)
+    ui::Label* zonesHeading = add<ui::Label>("Zones");
+    zonesHeading->addStyleClass("heading");
+    col->addWidget(zonesHeading);
+    zones = add<zone_editor::ZoneEditor>(true);
+    zones->setMinimumHeight(theme::metric("zone-editor-height", 170));
+    col->addWidget(zones);
+    zones->changed = [this] { zonesChanged(); };
+    zones->importInstrument = [this] { importInstrument(); };
+    zones->list->currentRowChanged.connect([this](int) {  // (the waveform: the selected zone's sample)
+        if (track->sampler) showWaveform(*track->sampler);
+    });
     root = controls.root, transpose = controls.transpose, gain = controls.gain, velocity = controls.velocity;
     attack = controls.attack, decay = controls.decay, sustain = controls.sustain, release = controls.release;
     start = controls.start, end = controls.end, mode = controls.mode, loop = controls.loop;
@@ -498,18 +554,24 @@ void SamplerDialog::enableControls(const SamplerSettings& s) {
     voices->setEnabled(!s.slice);
     bpm->setEnabled(s.warp || (s.slice && s.sliceGrid > 0));
     warpMode->setEnabled(s.warp);
+    root->setEnabled(s.zones.empty());  // (each zone has its own)
 }
 
 void SamplerDialog::showWaveform(const SamplerSettings& s) {
     // (as it plays: reversed, normalised; not warped, which would take a while)
-    SamplerSettings shown = s;
+    // (a multisample: the selected zone's sample, as it plays; its handles not dragged: the zone's part is its own)
+    bool zoned = !s.zones.empty() && zones->selected >= 0 && zones->selected < (int)s.zones.size();
+    SamplerSettings shown = zoned ? sampler::zoneSettings(s, s.zones[(size_t)zones->selected]) : s;
+    waveform->handles = !zoned;
     shown.warp = false;
     int sr = s.sample && s.sample->sourceSr > 0 ? s.sample->sourceSr : 48000;
-    AudioPtr sound = s.sample ? sampler::soundAt(shown, sr) : nullptr;
-    waveform->setAudio(sound, s.sample ? s.sample->name : std::string(), sr);
-    waveform->start = s.start;
-    waveform->end = s.end;
-    waveform->loopStart = s.loop && !s.oneShot && !s.slice ? std::max(s.start, s.loopStart) : -1;
+    if (zoned && shown.sample && shown.sample->sourceSr > 0) sr = shown.sample->sourceSr;
+    AudioPtr sound = shown.sample ? sampler::soundAt(shown, sr) : nullptr;
+    std::string zone = zoned ? "Zone " + std::to_string(zones->selected + 1) + ": " : std::string();
+    waveform->setAudio(sound, zone + (shown.sample ? shown.sample->name : std::string()), sr);
+    waveform->start = shown.start;
+    waveform->end = shown.end;
+    waveform->loopStart = shown.loop && !shown.oneShot && !shown.slice ? std::max(shown.start, shown.loopStart) : -1;
     waveform->slices.clear();
     if (s.slice && sound && sound->frames() > 0) {
         int engineSr = gHost.engine ? gHost.engine->sr : sr;
@@ -526,6 +588,7 @@ void SamplerDialog::showSettings(const SamplerSettings& s) {
     std::string name = s.sample ? s.sample->name : std::string();
     sampleName->setText(name + "  (" + fixed(seconds, 2) + " s)");
     controls.show(s);
+    zones->show(s);
     const std::pair<ui::SpinBox*, double> values[] = {
         {loopStart, std::max(s.start, s.loopStart) * 100}, {sensitivity, s.sensitivity * 100}, {filterEnv, s.filterEnv},
         {keyTrack, s.keyTrack * 100}, {fAttack, s.fAttack * 1000}, {fDecay, s.fDecay * 1000},
@@ -600,7 +663,7 @@ void SamplerDialog::changed() {
     bool sound = !before || before->reverse != s.reverse || before->normalise != s.normalise ||
                  before->slice != s.slice || before->sliceGrid != s.sliceGrid || before->sensitivity != s.sensitivity ||
                  before->bpm != s.bpm || before->loop != s.loop || before->oneShot != s.oneShot;
-    if (sound) {
+    if (sound || !s.zones.empty()) {
         showWaveform(s);
     } else {
         waveform->start = s.start;
@@ -626,6 +689,24 @@ void SamplerDialog::choose() {
         showSettings(*track->sampler);
         renderClips();
     }
+}
+
+void SamplerDialog::importInstrument() {
+    std::string path = ui::files::openFile(this, "Import an SFZ or SoundFont instrument", "",
+                                           "SFZ / SF2 instruments (*.sfz *.sf2);;All files (*)");
+    SamplerPtr made = path.empty() || !track->sampler ? nullptr : loadInstrument(this, path);
+    if (!made) return;
+    std::atomic_store(&track->sampler, made);  // replaced whole: live notes use it at once
+    showSettings(*made);
+    renderClips();
+}
+
+void SamplerDialog::zonesChanged() {
+    if (!track->sampler || reloading_) return;
+    auto s = std::make_shared<SamplerSettings>(*track->sampler);
+    sampler::setZones(*s, zones->zones);
+    std::atomic_store(&track->sampler, SamplerPtr(s));
+    changed();  // (rendered again a moment later; the waveform the selected zone's)
 }
 
 void SamplerDialog::renderClips() { renderTrackClips(track); }

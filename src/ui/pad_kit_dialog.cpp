@@ -256,7 +256,14 @@ PadKitDialog::PadKitDialog(ui::Window* window, TrackPtr track_)
     hint->setWordWrap(true);
     hint->setProperty("hint", "true");  // (the skin's hint colour)
     left->addWidget(hint);
-    left->addStretch(1);
+    left->addSpacing(6);  // (the hint above is the pads', not the layers')
+    ui::Label* layersHeading = add<ui::Label>("Layers");
+    layersHeading->addStyleClass("heading");
+    left->addWidget(layersHeading);
+    layers = add<zone_editor::ZoneEditor>(false);
+    layers->setMinimumHeight(theme::metric("zone-editor-height", 120));
+    layers->changed = [this] { layersChanged(); };
+    left->addWidget(layers, 1);
     // the selected pad's settings (right)
     auto* right = nest<ui::VBox>(columns, 2);
     right->setSpacing(6);
@@ -377,7 +384,19 @@ void PadKitDialog::showPad() {
     key->setValueSilently(p.note);
     choke->setCurrentIndexSilently(std::min(PadKit::CHOKE_GROUPS, std::max(0, p.choke)));
     controls.show(p.sound);
+    layers->show(p.sound);
     reloading_ = false;
+}
+
+void PadKitDialog::layersChanged() {
+    if (reloading_ || !track->padKit) return;
+    PadKitPtr k = kit();
+    Pad p = k->pads[(size_t)selected];
+    std::vector<SampleZone> made = layers->zones;
+    for (SampleZone& z : made) z.root = p.sound.root;  // (a pad sounds at its own pitch: its notes play its root)
+    sampler::setZones(p.sound, made);
+    setKit(padkit::withPad(*k, selected, p));
+    showPad();
 }
 
 void PadKitDialog::changed() {

@@ -10,6 +10,7 @@
 // fill that pad and the ones after it. Right-click a pad: Load sample…, Clear, Choke group ▸ None / 1…8, Output ▸
 // The kit / Its own track, and Pads to tracks (every used pad on a track of its own: model/pad_tracks.h; also the
 // window's "Pads to tracks" button, and the track's instrument menu). A pad on its own track shows "→" by its key.
+// Under the pads, the selected pad's LAYERS (ui/zone_editor.h): velocity layers and round robin, each a sample.
 // Every change replaces the track's kit as a whole (undo sees it; live notes play the new one at once) and
 // renders the track's clips again a moment after the last one, as the sampler's window does. Like the FX
 // windows it doesn't block anything; one per track.
@@ -100,12 +101,14 @@ public:
     ui::SpinBox* key;
     ui::ComboBox* choke;
     sampler_dialog::SoundControls controls;
+    zone_editor::ZoneEditor* layers;  // the selected pad's velocity layers and round robin
 
 private:
     int renderTimer_ = -1;
     bool reloading_ = false;
     void showPad();                   // the selected pad's settings in the controls
     void changed();                   // the controls changed the selected pad
+    void layersChanged();             // the layer editor changed the selected pad's layers
     void scheduleRender();
 };
 

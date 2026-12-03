@@ -29,12 +29,21 @@
 //             the others. Played live, a note glides from the last key played on the track (live.h glideFrom).
 //   WARP      the sample, at its own tempo `bpm`, is rendered at the song's (warp.h, on every core: a rendering per
 //             pitch, kept), so a key changes its pitch, not its length.
+// MULTISAMPLE (zones: model.h SampleZone; none: one sample across the keys, as ever, bit for bit). A note plays every
+//           zone its key and velocity fall in (overlapping zones layer), each as the sampler would play that zone's
+//           sample with the zone's root, tuning, level, part and loop mode (zoneSettings). ROUND ROBIN (SFZ's seq_length,
+//           seq_position): a zone with a sequence of n plays the k-th of every n notes it covers (its keys and
+//           velocities), counted in time order (a clip's: turnsOf; live: LiveTurns, as they are played). Velocity layers and round robin are a Pad Kit pad's too (its sound's zones,
+//           on its root). shortcut: notes played live through MIDI effects that change timing (live_fx) are rendered
+//           once per key at full velocity, so they play the loudest layer's first turn; upgrade: a bank per layer.
 // Notes are rendered as they always were, ahead of time (a clip's, on the worker that prepares it; a live note's
 // on the GUI thread): the audio thread only copies them, so it never allocates. The song's tempo is its first
 // bar's (clip_hooks::currentTempoMap); shortcut: tempo changes later in the song don't move the LFO or warp.
 //
 // GUI thread (sampleAt keeps the resampled samples in use; it locks, so any thread may call it).
 #pragma once
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -70,12 +79,44 @@ bool followsTempo(const SamplerSettings& s);
 // One note, including its release (or to the sample's end, one-shot), stereo interleaved. tailS >= 0: the
 // most it may go on after the note (< 0: as long as it sounds). cents: its fine tuning (Note::fine). fromPitch
 // >= 0: it glides from that pitch over the settings' glide.
+// turns: (zones) each zone's round robin turn for the note (null: every zone's first).
 std::vector<float> renderNote(const SamplerSettings& s, int pitch, double velocity, double durationS, int sr,
-                              double tailS = -1, double cents = 0, double fromPitch = -1);
+                              double tailS = -1, double cents = 0, double fromPitch = -1,
+                              const std::vector<int>* turns = nullptr);
 // Stereo audio of all notes, as long as the clip plus the releases (at most MAX_TAIL_S), as synth::render is:
 // each note panned and fine-tuned by its own properties, and a sliding note gliding from the previous note's
 // pitch (taking its voice over while it still sounds: the sample plays on, its speed gliding).
-AudioPtr render(const SamplerSettings& s, const std::vector<Note>& notes, int sr, double lengthS);
+// turns: (zones) each zone's round robin turn for each note, [zone][note] (null: turnsOf(s, notes)).
+AudioPtr render(const SamplerSettings& s, const std::vector<Note>& notes, int sr, double lengthS,
+                const std::vector<std::vector<int>>* turns = nullptr);
+
+// --- multisample (see the top) ---
+// the settings a zone plays with: its sample, root and loop mode, its tuning and level added, its part within the
+// sampler's (no zones of its own)
+SamplerSettings zoneSettings(const SamplerSettings& s, const SampleZone& zone);
+// does the zone play a note of this key and velocity on its `turn` (the notes it covered before it)?
+bool zonePlays(const SampleZone& zone, int pitch, double velocity, int turn);
+// [zone][note]: how many notes the zone covers start before that note (in time order; at the same time: list order)
+std::vector<std::vector<int>> turnsOf(const SamplerSettings& s, const std::vector<Note>& notes);
+// live round robin: each zone's notes so far, counted as notes are played (any thread)
+struct LiveTurns {
+    // each zone's turn for a note of this key and velocity of `s` (the sound kept while it is counted)
+    std::vector<int> next(const SamplerSettings& s, int pitch, double velocity);
+
+private:
+    std::mutex lock_;
+    std::map<std::pair<const SamplerSettings*, size_t>, int> counts_;  // (sound, zone) -> its notes so far
+};
+// the sampler's zones replaced (its `sample` the first's, what its window names and old readers find; none: kept)
+void setZones(SamplerSettings& s, std::vector<SampleZone> zones);
+// a zone playing `sample` on every key and velocity, its root from its file name ("Piano C4.wav")
+SampleZone newZone(const ClipPtr& sample);
+// the zones sorted by root, each key going to the nearest root (the keys between two roots split half way)
+std::vector<SampleZone> spreadKeys(std::vector<SampleZone> zones);
+// the zones as velocity layers, in their order: 0…127 split evenly (the first the softest)
+std::vector<SampleZone> spreadVelocities(std::vector<SampleZone> zones);
+// the zones taking turns (round robin), in their order
+std::vector<SampleZone> roundRobin(std::vector<SampleZone> zones);
 // frames after which a looping sample's note repeats (its loop at the note's pitch); < 0: none
 double loopPeriod(const SamplerSettings& s, int pitch, int sr);
 

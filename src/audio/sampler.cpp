@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <map>
 #include <mutex>
 #include <limits>
@@ -407,8 +408,23 @@ std::vector<float> renderVoice(const SamplerSettings& s, const std::vector<Note>
 }
 }  // namespace
 
+namespace {
+// add `part` into `out`, `out` made as long as it if it is shorter
+void addLonger(std::vector<float>& out, const std::vector<float>& part) {
+    if (part.size() > out.size()) out.resize(part.size(), 0.0f);
+    for (size_t k = 0; k < part.size(); k++) out[k] += part[k];
+}
+}  // namespace
+
 std::vector<float> renderNote(const SamplerSettings& s, int pitch, double velocity, double durationS, int sr,
-                              double tailS, double cents, double fromPitch) {
+                              double tailS, double cents, double fromPitch, const std::vector<int>* turns) {
+    if (!s.zones.empty()) {  // (multisample: every zone the note falls in, together)
+        std::vector<float> out;
+        for (size_t i = 0; i < s.zones.size(); i++)
+            if (const SampleZone& z = s.zones[i]; zonePlays(z, pitch, velocity, turns && i < turns->size() ? (*turns)[i] : 0))
+                addLonger(out, renderNote(zoneSettings(s, z), pitch, velocity, durationS, sr, tailS, cents, fromPitch));
+        return out;
+    }
     bool glides = fromPitch >= 0 && !s.slice;
     if (glides || lfoMovesPitch(s)) {  // (its pitch moving: played as a voice)
         Note note;
@@ -463,7 +479,24 @@ std::vector<float> renderNote(const SamplerSettings& s, int pitch, double veloci
     return out;
 }
 
-AudioPtr render(const SamplerSettings& s, const std::vector<Note>& notes, int sr, double lengthS) {
+AudioPtr render(const SamplerSettings& s, const std::vector<Note>& notes, int sr, double lengthS,
+                const std::vector<std::vector<int>>* turns) {
+    if (!s.zones.empty()) {  // (multisample: each zone renders the notes it plays, the sum as long as the longest)
+        std::vector<std::vector<int>> own = turns && turns->size() == s.zones.size() ? *turns : turnsOf(s, notes);
+        SamplerSettings silent = s;
+        silent.zones.clear(), silent.sample = nullptr;
+        AudioPtr out = render(silent, {}, sr, lengthS);  // (silence as long as the sampler's rendering would be)
+        auto sum = std::make_shared<AudioBuffer>(*out);
+        for (size_t zi = 0; zi < s.zones.size(); zi++) {
+            const SampleZone& z = s.zones[zi];
+            std::vector<Note> mine;
+            for (size_t i = 0; i < notes.size(); i++)
+                if (zonePlays(z, (int)notes[i].pitch, notes[i].velocity, i < own[zi].size() ? own[zi][i] : 0))
+                    mine.push_back(notes[i]);
+            if (!mine.empty()) addLonger(sum->samples, render(zoneSettings(s, z), mine, sr, lengthS)->samples);
+        }
+        return sum;
+    }
     // (one-shot: every note plays to the sample's end, however short it is: only the clip's tail limits it)
     bool oneShot = s.oneShot || s.slice;
     double tail = oneShot ? MAX_TAIL_S : std::min(MAX_TAIL_S, std::max(synth::RELEASE_S, s.release));
@@ -538,6 +571,11 @@ AudioPtr render(const SamplerSettings& s, const std::vector<Note>& notes, int sr
 }
 
 double loopPeriod(const SamplerSettings& s, int pitch, int sr) {
+    if (!s.zones.empty()) {  // (the first zone a loud note of the key plays)
+        for (const SampleZone& z : s.zones)
+            if (zonePlays(z, pitch, 127, 0)) return loopPeriod(zoneSettings(s, z), pitch, sr);
+        return -1;
+    }
     if (s.lfoDepth > 0) {  // (the LFO is what is heard repeating)
         double hz = lfoHz(s);
         return hz > 0 ? sr / hz : -1;
@@ -561,8 +599,10 @@ live::NoteRender noteRenderer(const Track& track) {
     if (kit && track.playsPadKit()) return padkit::noteRenderer(kit);  // (each key its pad)
     SamplerPtr s = std::atomic_load(&track.sampler);
     if (!s || !track.playsSampler()) return r;  // (the built-in synth)
-    r.render = [s](int pitch, int velocity, double durationS, int sr) {
-        return renderNote(*s, pitch, velocity, durationS, sr);
+    auto turns = std::make_shared<LiveTurns>();  // (round robin: each zone's notes so far)
+    r.render = [s, turns](int pitch, int velocity, double durationS, int sr) {
+        std::vector<int> turn = turns->next(*s, pitch, velocity);
+        return renderNote(*s, pitch, velocity, durationS, sr, -1, 0, -1, &turn);
     };
     if (s->glide > 0 && !s->slice)  // (a live note gliding from the one played before it)
         r.glideFrom = [s](int pitch, int velocity, double durationS, int sr, double from) {
@@ -575,6 +615,88 @@ live::NoteRender noteRenderer(const Track& track) {
     r.velocityFloor = 1 - s->velocity;  // (renderNote's level: 1 - velocity + velocity * v / 127)
     r.period = [s](int pitch, int sr) { return loopPeriod(*s, pitch, sr); };
     return r;
+}
+
+SamplerSettings zoneSettings(const SamplerSettings& s, const SampleZone& z) {
+    SamplerSettings out = s;
+    out.zones.clear();
+    out.sample = z.sample;
+    out.root = z.root;
+    out.transpose = s.transpose + z.tune;
+    out.gainDb = s.gainDb + z.gainDb;
+    double from = s.start, span = s.end - s.start;
+    auto within = [&](double f) { return from + span * std::min(1.0, std::max(0.0, f)); };
+    out.start = within(z.start), out.end = within(z.end), out.loopStart = within(z.loopStart);
+    if (z.loopMode == SampleZone::NoLoop) out.oneShot = false, out.loop = false;
+    else if (z.loopMode == SampleZone::OneShot) out.oneShot = true, out.loop = false;
+    else if (z.loopMode == SampleZone::Loop) out.oneShot = false, out.loop = true;
+    return out;
+}
+
+namespace {
+// is the note within the zone's keys and velocities (and has it a sample)?
+bool covers(const SampleZone& z, int pitch, double velocity) {
+    long v = std::lround(velocity);
+    return pitch >= z.lowKey && pitch <= z.highKey && v >= z.lowVelocity && v <= z.highVelocity && z.sample;
+}
+}  // namespace
+
+bool zonePlays(const SampleZone& z, int pitch, double velocity, int turn) {
+    int n = std::max(1, z.sequenceLength);
+    return covers(z, pitch, velocity) && (n == 1 || std::max(0, turn) % n == (std::max(1, z.sequencePosition) - 1) % n);
+}
+
+std::vector<std::vector<int>> turnsOf(const SamplerSettings& s, const std::vector<Note>& notes) {
+    std::vector<size_t> order(notes.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return notes[a].start < notes[b].start; });
+    std::vector<std::vector<int>> out(s.zones.size(), std::vector<int>(notes.size(), 0));
+    for (size_t z = 0; z < s.zones.size(); z++) {
+        int seen = 0;
+        for (size_t i : order)
+            if (covers(s.zones[z], (int)notes[i].pitch, notes[i].velocity)) out[z][i] = seen++;
+    }
+    return out;
+}
+
+std::vector<int> LiveTurns::next(const SamplerSettings& s, int pitch, double velocity) {
+    std::lock_guard<std::mutex> hold(lock_);
+    std::vector<int> out(s.zones.size(), 0);
+    for (size_t z = 0; z < s.zones.size(); z++)
+        if (covers(s.zones[z], pitch, velocity)) out[z] = counts_[{&s, z}]++;
+    return out;
+}
+
+void setZones(SamplerSettings& s, std::vector<SampleZone> zones) {
+    if (!zones.empty()) s.sample = zones.front().sample;
+    s.zones = std::move(zones);
+}
+
+SampleZone newZone(const ClipPtr& sample) {
+    SampleZone z;
+    z.sample = sample;
+    z.root = sample ? rootFromName(util::stem(sample->name)) : 60;
+    return z;
+}
+
+std::vector<SampleZone> spreadKeys(std::vector<SampleZone> zones) {
+    std::stable_sort(zones.begin(), zones.end(), [](const SampleZone& a, const SampleZone& b) { return a.root < b.root; });
+    for (size_t i = 0; i < zones.size(); i++) {
+        zones[i].lowKey = i == 0 ? 0 : zones[i - 1].highKey + 1;
+        zones[i].highKey = i + 1 == zones.size() ? 127 : std::max(zones[i].lowKey, (zones[i].root + zones[i + 1].root) / 2);
+    }
+    return zones;
+}
+
+std::vector<SampleZone> spreadVelocities(std::vector<SampleZone> zones) {
+    int n = (int)zones.size();
+    for (int i = 0; i < n; i++) zones[(size_t)i].lowVelocity = 128 * i / n, zones[(size_t)i].highVelocity = 128 * (i + 1) / n - 1;
+    return zones;
+}
+
+std::vector<SampleZone> roundRobin(std::vector<SampleZone> zones) {
+    for (size_t i = 0; i < zones.size(); i++) zones[i].sequenceLength = (int)zones.size(), zones[i].sequencePosition = (int)i + 1;
+    return zones;
 }
 
 bool followsTempo(const SamplerSettings& s) { return s.warp || (s.lfoSync && s.lfoDepth > 0) || (s.slice && s.sliceGrid > 0); }
