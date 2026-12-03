@@ -17,10 +17,12 @@
 // terminal): Osc's wavetables, Sample's sound, LFO's drawn shape, Voice's tuning (a Scala scale and keyboard map:
 // audio/synth/tuning.h; the heading then says "tuned to <its files' names>").
 //
-// THE WAVE DISPLAYS: each Osc section shows one cycle of what it plays (its wave or wavetable frame, morphed, through
-// its warp: audio/synth/oscillator_cycle.h; faint while the oscillator is silent), redrawn as its knobs move; in the
-// terminal its Wave row ends in that cycle as a sparkline. Under the page, the window's scope (ui/scope_view.h, keyed to
-// the track): what the track sounds now, as a waveform (its note's name and pitch) or a spectrum; right-click it for
+// THE SHAPE DISPLAYS: each Osc section shows two cycles of what it plays (its wave or wavetable frame, morphed, through
+// its warp: audio/synth/oscillator_cycle.h), each Env section its envelope from the key's press to the end of its
+// release (fitted to the strip, the sustain held for a fifth of it), each LFO section two cycles of its shape with its
+// phase, fade-in and mode (audio/synth/modulator_shapes.h); faint while not heard (an oscillator at level 0, an
+// envelope or LFO no routing uses), redrawn as the knobs move. In the terminal a section's first row ends in its shape
+// as a sparkline. Under the page, the window's scope (ui/scope_view.h, keyed to the track): what the track sounds now, as a waveform (its note's name and pitch) or a spectrum; right-click it for
 // its options (kept with the program's settings, "options/synth_scope", for every synth window).
 //
 // THE MODULATION VIEW (the window's "Modulation" button; "Synth" goes back): every routing as a row (source →
@@ -84,7 +86,7 @@ public:
     std::function<void(const std::string& section, Point globalAt)> sectionAction;
     static bool hasActions(const std::string& section);
     Rect actionsOf(const std::string& section) const;  // its title's ▾ (empty: none, or not on this page)
-    Rect waveOf(int osc) const;  // Osc n's cycle, under its title (empty: not on this page)
+    Rect stripOf(const std::string& section) const;  // its shape, under its title (empty: none, or not on this page)
 
     int current = 0;  // the control with the keyboard (an index into order())
     const std::vector<int>& order() const;  // the page's controls, as it shows them
@@ -141,7 +143,7 @@ private:
     std::map<int, Rect> chips_;  // the sources' chips (every page)
     void layoutCells();
     void chooseFrom(int param);  // a choice's list
-    void paintWave(Painter& p, int osc, Color text);  // Osc n's cycle on its strip
+    void paintShape(Painter& p, const std::string& section, Color text);  // a section's shape on its strip
 };
 
 class SynthDialog : public ui::Dialog {

@@ -9,6 +9,7 @@
 #include "audio/live.h"
 #include "audio/synth/custom_wavetable.h"
 #include "audio/synth/lfo.h"
+#include "audio/synth/modulator_shapes.h"
 #include "audio/synth/oscillator_cycle.h"
 #include "ui/line_shape_canvas.h"
 #include "audio/synth/sample_oscillator.h"
@@ -69,14 +70,59 @@ Path arc(PointF c, float r, double n0, double n1) {
 }
 std::string pad(const std::string& s, size_t n) { return s.size() >= n ? s + " " : s + std::string(n - s.size(), ' '); }
 
-// the oscillator a section is ("Osc 2": 1), else -1
-int oscOf(const std::string& section) {
-    if (section.size() != 5 || section.rfind("Osc ", 0) != 0) return -1;
-    int osc = section[4] - '1';
-    return osc >= 0 && osc < OSCILLATORS ? osc : -1;
+// which of `count` numbered sections a section is ("Env 3" for prefix "Env ": 2), else -1
+int numberOf(const std::string& section, const std::string& prefix, int count) {
+    if (section.size() != prefix.size() + 1 || section.rfind(prefix, 0) != 0) return -1;
+    int number = section.back() - '1';
+    return number >= 0 && number < count ? number : -1;
 }
 
-constexpr int SPARK_POINTS = 16;  // an oscillator's cycle in the terminal: so many characters
+// whether a section has a shape on a strip (an oscillator, an envelope or an LFO)
+bool hasShape(const std::string& section) {
+    return numberOf(section, "Osc ", OSCILLATORS) >= 0 || numberOf(section, "Env ", ENVELOPES) >= 0 ||
+           numberOf(section, "LFO ", LFOS) >= 0;
+}
+
+// a section's shape for its strip, `points` of them: an oscillator's two cycles, an envelope (0…1: `unipolar`) or an
+// LFO's two cycles; false: the section has none
+bool shapeOf(const Patch& patch, const std::string& section, int points, std::vector<float>& out, bool& unipolar) {
+    unipolar = false;
+    if (int osc = numberOf(section, "Osc ", OSCILLATORS); osc >= 0) {
+        out = oscillatorCycle(patch, osc, std::max(2, points / 2));
+        out.insert(out.end(), out.begin(), out.end());
+        return true;
+    }
+    if (int env = numberOf(section, "Env ", ENVELOPES); env >= 0) {
+        unipolar = true;
+        out = envelopeShape(patch, env, points);
+        return true;
+    }
+    if (int lfo = numberOf(section, "LFO ", LFOS); lfo >= 0) {  // (synced: at the song's first tempo)
+        TempoMapPtr song = clip_hooks::currentTempoMap();
+        return out = lfoShape(patch, lfo, points, song ? song->beatSAt(0) : 0.5), true;
+    }
+    return false;
+}
+
+// whether a section's shape is heard (else it is drawn faint): an oscillator with a level (or its level modulated), an
+// envelope or LFO a routing uses (Env 1 always: it is the level; Env 2 too with a filter's Env amount)
+bool shapeHeard(const Patch& patch, const std::string& section) {
+    int source = -1, level = -1;
+    if (int osc = numberOf(section, "Osc ", OSCILLATORS); osc >= 0) {
+        if (patch[OSC[osc].level] > 0 || patch.drawn) return true;
+        level = OSC[osc].level;
+    } else if (int env = numberOf(section, "Env ", ENVELOPES); env >= 0) {
+        if (env == 0 || (env == 1 && (patch[F_ENV] != 0 || patch[F2_ENV] != 0))) return true;
+        source = ENV_SOURCE[env];
+    } else if (int lfo = numberOf(section, "LFO ", LFOS); lfo >= 0) {
+        source = LFO_SOURCE[lfo];
+    }
+    for (const Mod& m : patch.mods)
+        if (m.target == level || m.source == source) return true;
+    return false;
+}
+
+constexpr int SPARK_POINTS = 16;  // a section's shape in the terminal: so many characters
 // a cycle as block characters, ▁ (-1) to █ (1)
 std::string sparkline(const std::vector<float>& cycle) {
     std::string out;
@@ -165,7 +211,7 @@ void SynthPage::layoutCells() {
         for (Section& sec : pages_[pg].sections) {
             int count = std::max(1, (int)sec.params.size());
             int rows = (count + ROW_CELLS - 1) / ROW_CELLS, cols = (count + rows - 1) / rows;
-            int strip = oscOf(sec.title) >= 0 ? WAVE_H : 0;  // (an Osc section: its cycle under its title)
+            int strip = hasShape(sec.title) ? WAVE_H : 0;  // (its shape under its title)
             int w = cols * CELL_W + 8, h = TITLE_H + strip + rows * CELL_H + 4;
             if (x > PAD && x + w > PAGE_W - PAD) x = PAD, y += rowH + GAP, rowH = 0;
             sec.box = Rect(x, y, w, h);
@@ -210,9 +256,10 @@ Rect SynthPage::actionsOf(const std::string& section) const {
     return Rect();
 }
 
-Rect SynthPage::waveOf(int osc) const {
+Rect SynthPage::stripOf(const std::string& section) const {
+    if (!hasShape(section)) return Rect();
     for (auto& sec : pages_[(size_t)page_].sections)
-        if (oscOf(sec.title) == osc) return Rect(sec.box.x + 6, sec.box.y + TITLE_H, sec.box.w - 12, WAVE_H - 4);
+        if (sec.title == section) return Rect(sec.box.x + 6, sec.box.y + TITLE_H, sec.box.w - 12, WAVE_H - 4);
     return Rect();
 }
 
@@ -316,8 +363,7 @@ void SynthPage::paint(Painter& p) {
             PointF m = PointF(actionsOf(sec.title).center());
             p.fillPolygon({PointF(m.x - 5, m.y - 3), PointF(m.x + 5, m.y - 3), PointF(m.x, m.y + 3)}, titleColor);
         }
-        int osc = oscOf(sec.title);
-        if (osc >= 0) paintWave(p, osc, text);
+        paintShape(p, sec.title, text);
     }
     for (auto& kv : cells_) {
         int param = kv.first;
@@ -547,25 +593,26 @@ bool SynthPage::keyPress(ui::KeyEvent& e) {
     }
 }
 
-// Osc n's cycle on its strip, twice (so its shape reads where it wraps): the centre line, the cycle (faint while the
-// oscillator is silent)
-void SynthPage::paintWave(Painter& p, int osc, Color text) {
-    Rect strip = waveOf(osc);
-    if (strip.empty()) return;
+// a section's shape on its strip (an oscillator's or LFO's two cycles about the centre line, an envelope up from the
+// bottom), faint while it isn't heard
+void SynthPage::paintShape(Painter& p, const std::string& section, Color text) {
+    Rect strip = stripOf(section);
+    std::vector<float> shape;
+    bool unipolar;
+    if (strip.empty() || !shapeOf(patch, section, std::max(2, strip.w - 4), shape, unipolar)) return;
     const css::Style& look = computedStyle("wave");
     Color line = ui::style::color(look, "color", theme::c("highlight"));
     float lineW = (float)look.length("stroke-width", 1.5);
     ui::style::box(p, strip, look);
-    float mid = strip.y + strip.h / 2.0f, half = strip.h / 2.0f - 2;
-    p.drawHLine(strip.x + 2, strip.x + strip.w - 2, (int)mid, text.withAlpha(60));
-    bool silent = patch[OSC[osc].level] <= 0 && !patch.drawn;
-    for (const Mod& m : patch.mods) silent = silent && m.target != OSC[osc].level;
-    if (silent) line = line.withAlpha(90);
-    int width = std::max(2, (strip.w - 4) / 2);
-    std::vector<float> cycle = oscillatorCycle(patch, osc, width);
+    // (the zero line: the middle, or an envelope's bottom)
+    // (+0.5: on a pixel's centre, so a flat stretch of the line is one solid row, not two half-covered ones)
+    float zero = (unipolar ? (float)(strip.bottom() - 3) : strip.y + strip.h / 2.0f) + 0.5f;
+    float reach = unipolar ? strip.h - 5.0f : strip.h / 2.0f - 2;  // (from the zero line to 1)
+    p.drawHLine(strip.x + 2, strip.x + strip.w - 2, (int)zero, text.withAlpha(60));
+    if (!shapeHeard(patch, section)) line = line.withAlpha(90);
     std::vector<PointF> points;
-    for (int i = 0; i <= 2 * width; i++)
-        points.push_back({(float)(strip.x + 2 + i), mid - std::clamp(cycle[(size_t)(i % width)], -1.0f, 1.0f) * half});
+    for (size_t i = 0; i < shape.size(); i++)
+        points.push_back({(float)(strip.x + 2 + i), zero - std::clamp(shape[i], -1.0f, 1.0f) * reach});
     p.drawPolyline(points, line, lineW);
 }
 
@@ -573,14 +620,21 @@ bool SynthPage::listRows(std::vector<std::string>& rows, int& cur) const {
     size_t sectionW = 7, nameW = 10;  // (the page's widest section and name, so its columns line up)
     for (int param : order())
         sectionW = std::max(sectionW, strlen(info(param).section) + 1), nameW = std::max(nameW, strlen(info(param).name) + 1);
+    std::string lastSection;
     for (int param : order()) {
         const ParamInfo& in = info(param);
         std::string row = pad(in.section, sectionW) + pad(in.name, nameW) + pad(valueText(param, patch[param]), 10);
         for (int s = 0; s < SOURCES; s++)
             if (const Mod* m = patch.modOf(s, param))
                 row += std::string(" ~") + sourceName(s) + " " + depthText(m->depth) + (m->bypass ? " (off)" : "");
-        int osc = oscOf(in.section);
-        if (osc >= 0 && param == OSC[osc].wave) row += " " + sparkline(oscillatorCycle(patch, osc, SPARK_POINTS));
+        std::vector<float> shape;
+        bool unipolar;
+        if (in.section != lastSection && shapeOf(patch, in.section, SPARK_POINTS, shape, unipolar)) {  // (its first row)
+            if (unipolar)
+                for (float& v : shape) v = 2 * v - 1;
+            row += " " + sparkline(shape);
+        }
+        lastSection = in.section;
         rows.push_back(row);
     }
     cur = current;

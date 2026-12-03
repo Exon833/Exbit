@@ -799,7 +799,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   (`color`), `::handle` (`background-color`, `color`), `::chip` (a modulation source's chip in the strip along the
   top: `background-color`, `border`, `border-radius`, `color`), `::env1`, `::env2`, `::env3`, `::lfo`, `::lfo2`,
   `::lfo3`, `::env4`, `::env5`, `::env6`, `::lfo4`, `::lfo5`, `::lfo6`, `::lfo7`, `::lfo8`, `::velocity`, `::key`, `::random`, `::macro1`, `::macro2`, `::macro3`, `::macro4`, `::modwheel`, `::bend`, `::pressure`, `::timbre` (each source's
-  modulation rings and ⊕: `color`, `stroke-width`; made darker or lighter where needed to keep 3:1 against the page), `::wave` (an oscillator's cycle on its section: `background-color`, `border-radius`, `color`,
+  modulation rings and ⊕: `color`, `stroke-width`; made darker or lighter where needed to keep 3:1 against the page), `::wave` (an oscillator's, envelope's or LFO's shape on its section: `background-color`, `border-radius`, `color`,
   `stroke-width`; the centre line is the text's colour, faint). The window's scope is a `Scope`, as the master's.
 - **`LineShapeCanvas`** (an LFO's drawn shape, the synth's LFO ▾ Draw its shape…): `background-color`, `color` (the
   line). Parts `::grid` (`color`), `::point` (a point's handle: `color`), `::selected` (the keyboard's point: `color`),

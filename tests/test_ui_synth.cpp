@@ -14,6 +14,7 @@
 #include "audio/automation_write.h"
 #include "audio/engine.h"
 #include "audio/metering.h"
+#include "audio/synth/lfo.h"
 #include "audio/synth/synth_lanes.h"
 #include "audio/synth/wavetable.h"
 #include "ui/scope_view.h"
@@ -575,11 +576,12 @@ static void testWaveDisplays() {
     ui::App::get().doLayouts();
     CHECK(d->scope->key == track.get() && d->scope->isVisible() && d->scope->width() >= d->page->width() - 2);
     // the page's Osc sections: a wave strip each, inside the section
-    for (int o = 0; o < OSCILLATORS; o++) {
-        Rect strip = d->page->waveOf(o);
+    for (const char* osc : {"Osc 1", "Osc 2", "Osc 3"}) {
+        Rect strip = d->page->stripOf(osc);
         CHECK(!strip.empty() && strip.h >= 16);
     }
-    CHECK(d->page->waveOf(0).y > 0 && d->page->waveOf(0).y < d->page->cellOf(O1_WAVE).y);
+    CHECK(d->page->stripOf("Osc 1").y > 0 && d->page->stripOf("Osc 1").y < d->page->cellOf(O1_WAVE).y);
+    CHECK(d->page->stripOf("Noise").empty() && d->page->stripOf("Env 1").empty());  // (no shape; not on this page)
     // the scope: a 220 Hz sine shows its note; drawn in the terminal as a trace with its label
     std::vector<float> sine(9600);
     for (size_t i = 0; i < sine.size(); i++) sine[i] = 0.5f * (float)std::sin(2 * 3.14159265358979 * 220 * i / SR);
@@ -608,6 +610,33 @@ static void testWaveDisplays() {
     int cur = 0;
     d->page->listRows(rows, cur);
     CHECK(!rows.empty() && rows[0].find("Wave") != std::string::npos && rows[0].find("\xe2\x96\x81") != std::string::npos);
+    // the envelopes' and LFOs' pages: a strip on each Env and LFO section (none on a Macro's), a sparkline on its
+    // first row; an LFO routed somewhere is drawn in full, the rest faint
+    Patch routed = d->page->patch;
+    routed.v[ENV[1].sustain] = 0.4;
+    routed.setMod(LFO2, CUTOFF, 0.3);
+    routed.v[LFO_PARAMS[1].shape] = LFO_SQUARE;
+    d->apply(routed, true);
+    d->showPage(2);
+    ui::App::get().doLayouts();
+    for (const char* env : {"Env 1", "Env 2", "Env 3", "Env 4", "Env 5", "Env 6"}) CHECK(!d->page->stripOf(env).empty());
+    CHECK(d->page->stripOf("Macro 1").empty() && d->page->stripOf("Env 1").y < d->page->cellOf(E1_A).y);
+    savePicture(*d, "shapes-envelopes");
+    rows.clear();
+    d->page->listRows(rows, cur);
+    CHECK(!rows.empty() && rows[0].find("Env 1") != std::string::npos && rows[0].find("\xe2\x96\x81") != std::string::npos);
+    d->showPage(3);
+    ui::App::get().doLayouts();
+    for (int l = 0; l < LFOS; l++) CHECK(!d->page->stripOf("LFO " + std::to_string(l + 1)).empty());
+    savePicture(*d, "shapes-lfos");
+    rows.clear();
+    d->page->listRows(rows, cur);
+    size_t lfo2 = 0;
+    while (lfo2 < rows.size() && rows[lfo2].find("LFO 2") == std::string::npos) lfo2++;
+    // (a square: only its lowest and highest blocks)
+    CHECK(lfo2 < rows.size() && rows[lfo2].find("\xe2\x96\x88") != std::string::npos &&
+          rows[lfo2].find("\xe2\x96\x84") == std::string::npos);
+    d->showPage(0);
     // closed: the track no longer watched (its audio no longer kept)
     d->close();
     ui::App::get().collectGarbage();  // (the window deleted: its scope lets the track go)

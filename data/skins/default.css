@@ -1033,8 +1033,8 @@ SynthPage::knob { background-color: var(--button); }
 SynthPage::pointer { color: var(--button-text); stroke-width: 2px; }
 SynthPage::arc { color: var(--accent); stroke-width: 2px; }
 SynthPage::choice { background-color: var(--base); border: 1px solid var(--field-edge); border-radius: 3px; color: var(--text); }
-/* an oscillator's cycle on its section (::wave: its strip's background, the cycle's color and stroke-width; the
-   centre line is the text's colour, faint; a silent oscillator's cycle is drawn faint) */
+/* an oscillator's, envelope's or LFO's shape on its section (::wave: its strip's background, the cycle's color and stroke-width; the
+   centre line is the text's colour, faint; one not heard is drawn faint) */
 SynthPage::wave { background-color: var(--base); border-radius: 3px; color: var(--accent); stroke-width: 1.5px; }
 SynthPage::current, SynthPage::target { color: var(--selected-note); }
 SynthPage::handle { color: var(--window); }

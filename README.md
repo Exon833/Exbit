@@ -48,7 +48,8 @@ extends; that program is in the repository's history.
   envelopes, eight LFOs (drawn shapes too), four macros, effects; it plays in real time, so a knob turned is heard
   at once, and its knobs, the mod wheel, pitch bend, aftertouch and timbre can be automated; MPE (Voice: MPE on):
   each note's own bend, pressure and timbre from an MPE controller; drag a source onto a knob to modulate it; each oscillator's
-  cycle drawn on its section (its wave or wavetable frame, morph and warp, as the knobs move) and a scope of what the
+  cycle, envelope and LFO drawn on its section (the wave or wavetable frame, morph and warp; the envelope from key
+  press to release; the LFO's shape, phase, fade-in and mode; redrawn as the knobs move) and a scope of what the
   track sounds now (waveform with the note's name, or spectrum: the Scope button shows or hides it); Scala tunings: a .scl scale and .kbm keyboard map from the Voice section's ▾; 48 presets by
   category), the Drawn synth (nothing to set: draw one cycle of its wave on a canvas,
   and every key plays it), the sampler (Classic, One-shot or Slice; a filter with its envelope, an

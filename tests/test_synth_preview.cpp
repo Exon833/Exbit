@@ -1,11 +1,15 @@
 // The synth window's wave pictures (audio/synth/oscillator_cycle.h): Init's saw looks like the voice's saw, a
 // wavetable's first frame like its sine, a morph and a warp change the picture, the oscillator's own table without
 // one is a saw (as the voice plays it), an FM warp shows the oscillator's own cycle, a Drawn synth shows its
-// drawing, and bad input gives a flat line.
+// drawing, and bad input gives a flat line. The envelopes' and LFOs' pictures (audio/synth/modulator_shapes.h): an
+// envelope rises to 1, holds its sustain for SUSTAIN_SHARE of the picture and falls to 0, fitted whatever its times;
+// an LFO's two cycles follow its shape and phase, a one shot holds its end; bad input gives a flat line.
 #include <cmath>
 #include <limits>
 #include <vector>
 
+#include "audio/synth/lfo.h"
+#include "audio/synth/modulator_shapes.h"
 #include "audio/synth/oscillator_cycle.h"
 #include "audio/synth/wavetable.h"
 #include "audio/synth_patch.h"
@@ -113,6 +117,88 @@ void testFailSafes() {
     p.v[O1_WARP] = wavetable::WARP_BEND;
     CHECK(allFinite(oscillatorCycle(p, 0, POINTS)));
 }
+void setEnvelope(Patch& p, int e, double delay, double attack, double hold, double decay, double sustain, double release) {
+    const EnvParams& ep = ENV[e];
+    p.v[ep.delay] = delay, p.v[ep.attack] = attack, p.v[ep.hold] = hold, p.v[ep.decay] = decay;
+    p.v[ep.sustain] = sustain, p.v[ep.release] = release, p.v[ep.attackCurve] = 0;
+}
+
+void testEnvelopeShape() {
+    Patch p;
+    setEnvelope(p, 1, 0, 0.1, 0, 0.3, 0.5, 0.4);
+    std::vector<float> env = envelopeShape(p, 1, POINTS);
+    CHECK(env.size() == (size_t)POINTS && allFinite(env));
+    double peak = 0;
+    bool inRange = true;
+    for (float v : env) peak = std::max(peak, (double)v), inRange = inRange && v >= 0 && v <= 1.0001f;
+    CHECK(inRange);
+    printf("  Env 2: starts %.3f, peak %.3f, ends %.4f\n", env.front(), peak, env.back());
+    CHECK(env.front() == 0 && peak > 0.99 && env.back() < 0.02);
+    // (0.8 s of times, the sustain SUSTAIN_SHARE of the whole: 1 s in all, held from 0.4 s to 0.6 s)
+    size_t held = (size_t)(0.58 * POINTS);
+    printf("  Env 2 held at %.3f (sustain 0.5)\n", env[held]);
+    CHECK(std::fabs(env[held] - 0.5) < 0.03);
+    // a ten-second attack still reaches its top within the picture
+    setEnvelope(p, 2, 0, 10, 0, 0.1, 0.2, 0.1);
+    env = envelopeShape(p, 2, POINTS);
+    peak = 0;
+    for (float v : env) peak = std::max(peak, (double)v);
+    CHECK(peak > 0.99 && env.back() < 0.02);
+    // all times zero: still a picture (the sustain, then nothing)
+    setEnvelope(p, 3, 0, 0, 0, 0, 0.7, 0);
+    env = envelopeShape(p, 3, POINTS);
+    CHECK(allFinite(env) && env[POINTS / 2] > 0.6);
+}
+
+void testLfoShape() {
+    Patch p;
+    const LfoParams& lp = LFO_PARAMS[0];
+    p.v[lp.shape] = LFO_SINE, p.v[lp.phase] = 0, p.v[lp.mode] = LFO_MODE_REPEAT;
+    std::vector<float> lfo = lfoShape(p, 0, POINTS);
+    CHECK(lfo.size() == (size_t)POINTS && allFinite(lfo));
+    double error = 0;  // (two cycles: point i at phase 2i/POINTS, as the voice's LFO plays it)
+    for (int i = 0; i < POINTS; i++)
+        error = std::max(error, std::fabs(lfo[(size_t)i] - lfoShapeValue(LFO_SINE, 2.0 * i / POINTS, 0, 0)));
+    CHECK(error < 1e-4);
+    // a one shot: its first cycle, then its end held
+    p.v[lp.shape] = LFO_SAW, p.v[lp.mode] = LFO_MODE_ONE_SHOT;
+    lfo = lfoShape(p, 0, POINTS);
+    CHECK(std::fabs(lfo[POINTS * 3 / 4] - lfo[POINTS - 1]) < 1e-6 && std::fabs(lfo[POINTS / 4] - lfo[POINTS / 8]) > 0.1);
+    // a fade-in of one cycle's time (2 Hz, 0.5 s): the first cycle grows, the second at full depth
+    p.v[lp.shape] = LFO_SINE, p.v[lp.mode] = LFO_MODE_REPEAT, p.v[lp.sync] = 0, p.v[lp.rate] = 2, p.v[lp.fade] = 0.5;
+    lfo = lfoShape(p, 0, POINTS);
+    double early = 0, late = 0;
+    for (int i = 0; i < POINTS / 8; i++) early = std::max(early, (double)std::fabs(lfo[(size_t)i]));
+    for (int i = POINTS / 2; i < POINTS; i++) late = std::max(late, (double)std::fabs(lfo[(size_t)i]));
+    printf("  a fading LFO: %.2f in its first eighth, %.2f in its second cycle\n", early, late);
+    CHECK(early < 0.3 && late > 0.95);
+    // synced (a beat a cycle): the same fade over a beat's time, at 120 BPM (0.5 s) as at 60 BPM (1 s)
+    p.v[lp.sync] = 4;
+    CHECK(SYNC_BEATS[4] > 0);
+    p.v[lp.fade] = 0.5 * SYNC_BEATS[4];
+    std::vector<float> at120 = lfoShape(p, 0, POINTS, 0.5);
+    p.v[lp.fade] = 1.0 * SYNC_BEATS[4];
+    CHECK(same(at120, lfoShape(p, 0, POINTS, 1.0)));
+    p.v[lp.sync] = 0, p.v[lp.fade] = 0;
+    // a drawn shape (none drawn: the default triangle) and chaos: finite
+    p.v[lp.mode] = LFO_MODE_REPEAT;
+    for (int shape : {(int)LFO_DRAWN, (int)LFO_CHAOS, (int)LFO_RANDOM}) {
+        p.v[lp.shape] = shape;
+        CHECK(allFinite(lfoShape(p, 0, POINTS)));
+    }
+}
+
+void testShapeFailSafes() {
+    Patch p;
+    CHECK(envelopeShape(p, -1, POINTS) == std::vector<float>(POINTS, 0.0f));
+    CHECK(envelopeShape(p, ENVELOPES, POINTS) == std::vector<float>(POINTS, 0.0f));
+    CHECK(lfoShape(p, LFOS, POINTS) == std::vector<float>(POINTS, 0.0f));
+    CHECK(lfoShape(p, 0, 0).size() == 2 && envelopeShape(p, 0, 1).size() == 2);
+    p.v[ENV[0].attack] = std::numeric_limits<double>::quiet_NaN();
+    p.v[ENV[0].release] = std::numeric_limits<double>::infinity();
+    p.v[LFO_PARAMS[0].phase] = std::numeric_limits<double>::quiet_NaN();
+    CHECK(allFinite(envelopeShape(p, 0, POINTS)) && allFinite(lfoShape(p, 0, POINTS)));
+}
 }  // namespace
 
 int main() {
@@ -122,5 +208,8 @@ int main() {
     testOwnTableWithoutOneIsASaw();
     testDrawnShowsTheDrawing();
     testFailSafes();
+    testEnvelopeShape();
+    testLfoShape();
+    testShapeFailSafes();
     TEST_MAIN_END();
 }
