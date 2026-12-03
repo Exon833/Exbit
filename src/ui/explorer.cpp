@@ -9,8 +9,14 @@
 #include <thread>
 
 #include "audio/file_io.h"
+#include "audio/sound_features.h"
+#include "audio/tempo_detect.h"
+#include "audio/warp.h"
 #include "core/util.h"
 #include "model/presets.h"
+#include "model/project_io.h"
+#include "ui/explorer_tags.h"
+#include "ui/toolkit/menu.h"
 #include "ui/theme.h"
 #include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/layout.h"
@@ -21,6 +27,7 @@ namespace explorer {
 const char* const FOLDERS_KEY = "explorer/folders";
 const char* const PREVIEW_KEY = "explorer/preview";
 const char* const LOOP_KEY = "explorer/loop";
+const char* const SYNC_KEY = "explorer/sync";
 
 std::vector<std::string> loadFolders() {
     Json stored = settings::get(FOLDERS_KEY);
@@ -88,6 +95,21 @@ bool walk(const std::string& dir, std::vector<Indexed>& found, size_t limit, con
     return true;
 }
 
+// does a file match one term of a search (lower case: tag:name, type:kind, or a word of its name or its tags)?
+bool matchesTerm(const Indexed& entry, const std::vector<std::string>& tags, const std::string& term) {
+    if (util::startsWith(term, "tag:")) return std::find(tags.begin(), tags.end(), term.substr(4)) != tags.end();
+    if (util::startsWith(term, "type:")) {
+        std::string kind = term.substr(5);
+        if (kind == "midi") return file_io::isMidi(entry.name);
+        if (kind == "audio") return !file_io::isMidi(entry.name);
+        return util::extension(entry.name) == "." + kind;
+    }
+    if (entry.name.find(term) != std::string::npos) return true;
+    for (const std::string& tag : tags)
+        if (tag.find(term) != std::string::npos) return true;
+    return false;
+}
+
 size_t codepoints(const std::string& s) {
     size_t n = 0;
     for (unsigned char c : s)
@@ -107,16 +129,34 @@ std::vector<Indexed> indexFolders(const std::vector<std::string>& folders, size_
 
 std::vector<std::string> search(const std::vector<Indexed>& index, const std::string& text, size_t limit,
                                 size_t& total) {
-    std::vector<std::string> words = util::splitWords(util::lower(text));
+    // the query: alternatives (OR) of terms that must all match (or, negated, must not)
+    struct Term {
+        std::string text;
+        bool negated;
+    };
+    std::vector<std::vector<Term>> alternatives(1);
+    bool negateNext = false;
+    for (const std::string& word : util::splitWords(text)) {
+        if (word == "OR" || word == "|") {
+            if (!alternatives.back().empty()) alternatives.emplace_back();
+        } else if (word == "NOT") {
+            negateNext = true;
+        } else {
+            bool minus = word.size() > 1 && word[0] == '-';
+            alternatives.back().push_back({util::lower(minus ? word.substr(1) : word), negateNext || minus});
+            negateNext = false;
+        }
+    }
+    if (alternatives.size() > 1 && alternatives.back().empty()) alternatives.pop_back();  // ("kick OR": as "kick")
     std::vector<const Indexed*> hits;
     for (const Indexed& entry : index) {
-        bool all = true;
-        for (auto& w : words)
-            if (entry.name.find(w) == std::string::npos) {
-                all = false;
+        std::vector<std::string> tags = explorer_tags::of(entry.path);
+        for (auto& terms : alternatives)
+            if (std::all_of(terms.begin(), terms.end(),
+                            [&](const Term& t) { return matchesTerm(entry, tags, t.text) != t.negated; })) {
+                hits.push_back(&entry);
                 break;
             }
-        if (all) hits.push_back(&entry);
     }
     std::stable_sort(hits.begin(), hits.end(), [](const Indexed* a, const Indexed* b) {
         size_t la = codepoints(a->name), lb = codepoints(b->name);
@@ -127,6 +167,40 @@ std::vector<std::string> search(const std::vector<Indexed>& index, const std::st
     std::vector<std::string> out;
     for (size_t i = 0; i < hits.size() && i < limit; ++i) out.push_back(hits[i]->path);
     return out;
+}
+
+AudioPtr synced(const std::string& path, const AudioPtr& audio, int sr, double songBpm, key_detect::FileKey songKey,
+                std::string& what) {
+    what = "\xe2\x99\xa9 Sync: ";
+    if (!audio || file_io::isMidi(path) || songBpm <= 0) {
+        what += file_io::isMidi(path) ? "a MIDI file plays as it is" : "as it is";
+        return audio;
+    }
+    tempo_detect::Acid acid = tempo_detect::acid(path);
+    double bpm = acid.oneShot ? 0 : acid.bpm;
+    std::string from = "acid chunk";
+    if (!acid.oneShot && bpm <= 0 && (bpm = tempo_detect::nameTempo(path)) > 0) from = "file name";
+    key_detect::FileKey fileKey = key_detect::fileKey(path);
+    int semitones = key_detect::semitonesBetween(fileKey, songKey);
+    if (bpm <= 0 && semitones == 0) {
+        what += "no tempo or key to change: as it is";
+        return audio;
+    }
+    warp::Job job;
+    job.source = audio;
+    job.sourceSr = job.sr = sr;
+    job.bpm = bpm > 0 ? bpm : songBpm;
+    job.mode = fileKey.key >= 0 ? warp::Mode::Complex : warp::Mode::Beats;  // (a key: something tonal)
+    job.semitones = semitones;
+    job.map = std::make_shared<const TempoMap>(songBpm);
+    char text[160];
+    if (bpm > 0) std::snprintf(text, sizeof text, "%.1f BPM (%s) at %.1f", bpm, from.c_str(), songBpm);
+    else std::snprintf(text, sizeof text, "its tempo kept");
+    what += text;
+    if (semitones) what += ", " + std::string(semitones > 0 ? "+" : "") + std::to_string(semitones) + " semitones into the song's key";
+    util::debugf("explorer: %s: %s\n", util::baseName(path).c_str(), what.c_str());
+    AudioPtr played = warp::render(job);
+    return played && played->frames() > 0 ? played : audio;  // (a failed rendering: as it is)
 }
 
 ui::DragData fileUrls(const std::vector<std::string>& paths) {
@@ -371,7 +445,12 @@ void FileView::addResult(const std::string& path, const std::string& folderText)
 void FileView::resizeColumnToContents() {
     const Font& f = look().font;
     int w = ui::style::textWidth(f, "Name") + 12;
-    for (Item* r : rows_) w = std::max(w, ui::style::textWidth(f, r->name) + 12);
+    for (Item* r : rows_) {  // (with its ★ and tags)
+        std::string tags = explorer_tags::shown(r->path);
+        int extra = (explorer_tags::isFavourite(r->path) ? ui::style::textWidth(f, "\xe2\x98\x85 ") : 0) +
+                    (tags.empty() ? 0 : ui::style::textWidth(f, tags) + 8);
+        w = std::max(w, ui::style::textWidth(f, r->name) + extra + 12);
+    }
     col0_ = w;
     update();
 }
@@ -484,6 +563,18 @@ const FileView::Look& FileView::look() {
     return look_;
 }
 
+// a row's name: ★ before it when the file is a favourite, its tags after it (in the icons' colour)
+void FileView::drawName(Painter& p, Rect r, const Item& it, Color c, bool selected) {
+    const Look& look = this->look();
+    std::string name = !it.isDir && explorer_tags::isFavourite(it.path) ? "\xe2\x98\x85 " + it.name : it.name;
+    ui::style::text(p, r, AlignLeft | AlignVCenter, name, look.font, c, true);
+    std::string tags = it.isDir ? "" : explorer_tags::shown(it.path);
+    int used = ui::style::textWidth(look.font, name) + 8;
+    if (!tags.empty() && used < r.w)
+        ui::style::text(p, Rect(r.x + used, r.y, r.w - used, r.h), AlignLeft | AlignVCenter, tags, look.font,
+                        selected ? look.iconSelected : look.icon, true);
+}
+
 void FileView::paint(Painter& p) {
     const Look& look = this->look();
     ui::style::box(p, rect(), *look.self);
@@ -514,10 +605,10 @@ void FileView::paint(Painter& p) {
             if (it->isDir) folderIcon(p, (float)x, y + (rowHeight - 16) / 2.f, ic, look.folderAlpha);
             else fileIcon(p, (float)x, y + (rowHeight - 16) / 2.f, ic);
             x += 16 + 4;
-            ui::style::text(p, Rect(x, y, std::max(0, vw - x - 4), rowHeight), AlignLeft | AlignVCenter, it->name, f, tc, true);
+            drawName(p, Rect(x, y, std::max(0, vw - x - 4), rowHeight), *it, tc, sel);
         } else {
             int c0 = std::min(col0_, std::max(40, vw - 40));
-            ui::style::text(p, Rect(4, y, std::max(0, c0 - 8), rowHeight), AlignLeft | AlignVCenter, it->name, f, tc, true);
+            drawName(p, Rect(4, y, std::max(0, c0 - 8), rowHeight), *it, tc, sel);
             ui::style::text(p, Rect(c0 + 6, y, std::max(0, vw - c0 - 10), rowHeight), AlignLeft | AlignVCenter, it->folder,
                             f, tc, true);
         }
@@ -579,6 +670,7 @@ bool FileView::mousePress(ui::MouseEvent& e) {
         pressPos_ = e.pos;
     }
     if (changed) currentChanged.emit(it->path);
+    if (e.button == plat::RightButton) menuRequested.emit(e.globalPos);
     return true;
 }
 
@@ -730,6 +822,8 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
 
     searchBox = add<ui::LineEdit>();
     searchBox->setPlaceholder("Search samples\xe2\x80\xa6");
+    searchBox->setToolTip("Every word in a file's name or tags. kick OR snare: either; -loop or NOT loop: without; "
+                          "tag:drums: that tag; type:midi, type:audio, type:wav: that kind");
     searchBox->setClearButton(true);
     searchBox->textChanged.connect([this](const std::string&) {  // search once typing pauses
         if (searchTimer_ >= 0) ui::App::get().cancelTimer(searchTimer_);
@@ -740,6 +834,20 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
             runSearch();
         });
     });
+    filterButton = smallButton(this, "\xe2\x96\xbe", "Add a filter to the search: audio or MIDI files, \xe2\x98\x85 favourites, a tag", nullptr);
+    filterMenu_ = std::make_unique<ui::Menu>();
+    filterMenu_->aboutToShow = [this](ui::Menu* menu) {
+        menu->clear();
+        fillFilterMenu(*menu);
+    };
+    filterButton->clicked.connect([this] {  // (not setMenu: its own ▾ indicator would be drawn beside the text's)
+        Point at = filterButton->mapToGlobal(Point(0, 0));
+        filterMenu_->popupBelow(Rect(at.x, at.y, filterButton->width(), filterButton->height()), filterButton);
+    });
+    auto searchRow = std::make_unique<ui::HBox>();
+    searchRow->spacing = top->spacing;
+    searchRow->addWidget(searchBox, 1);
+    searchRow->addWidget(filterButton);
 
     stack_ = add<Stack>();
     tree = stack_->add<FileView>(FileView::Mode::Tree);
@@ -748,6 +856,13 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
         view->doubleClicked.connect([this](const std::string& path) { openPath(path); });
         view->clicked.connect([this](const std::string& path) { preview(path); });
         view->currentChanged.connect([this](const std::string& path) { preview(path); });
+        view->menuRequested.connect([this, view](Point at) {
+            std::vector<std::string> paths = view->selectedPaths();
+            if (paths.empty()) return;
+            fileMenu_ = std::make_unique<ui::Menu>();
+            fillFileMenu(*fileMenu_, paths);
+            fileMenu_->popup(at, view);
+        });
     }
     results->setVisible(false);
     status = add<WrapLabel>();
@@ -764,10 +879,18 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     loopButton->setCheckedSilently(settings::value(explorer::LOOP_KEY, Json(false)).toBool(false));
     loopButton->setProperty("accent", "true");
     loopButton->toggled.connect([this](bool on) { setLoopOn(on); });
+    syncButton = ui::toolButton(this, "\xe2\x99\xa9 Sync", nullptr,
+                                "Play loops at the song's tempo, and in its key when both keys are known (the tempo and key from "
+                                "the file's acid chunk or its name, as \"Loop 120bpm Am.wav\")");
+    syncButton->setCheckable(true);
+    syncButton->setCheckedSilently(settings::value(explorer::SYNC_KEY, Json(false)).toBool(false));
+    syncButton->setProperty("accent", "true");
+    syncButton->toggled.connect([this](bool on) { settings::set(explorer::SYNC_KEY, Json(on)); });
     auto previewRow = std::make_unique<ui::HBox>();
     previewRow->spacing = ui::style::px(computedStyle("preview-row"), "column-gap", 6);
     previewRow->addWidget(previewButton);
     previewRow->addWidget(loopButton);
+    previewRow->addWidget(syncButton);
     previewRow->addWidget(stopButton);
     previewRow->addStretch(1);
 
@@ -780,7 +903,7 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     col->setContentsMargins(pad.left, pad.top, pad.right, pad.bottom);
     col->addWidget(waveform);
     col->addLayout(std::move(top));
-    col->addWidget(searchBox);
+    col->addLayout(std::move(searchRow));
     col->addLayout(std::move(previewRow));
     col->addWidget(stack_, 1);
     col->addWidget(status);
@@ -794,6 +917,7 @@ Explorer::~Explorer() {
     if (positionTimer_ >= 0) app.cancelTimer(positionTimer_);
     if (searchTimer_ >= 0) app.cancelTimer(searchTimer_);
     if (indexCancel_) indexCancel_->store(true);
+    if (similarCancel_) similarCancel_->store(true);
 }
 
 // --- folders ---
@@ -811,21 +935,23 @@ void Explorer::fillFolderBox(const std::string& current) {
     // the track presets (presets.h): drag one onto a track, or double-click it for the selected track
     std::string presetPlace = presets::tracksFolder();  // (made when the first one is saved)
     folderBox->addItem("Presets (track presets)", presetPlace);
-    int at = 0;
-    for (size_t i = 0; i < folders.size(); ++i)
-        if (folders[i] == current) at = (int)i;
-    if (!current.empty() && current == presetPlace) at = folderBox->count() - 1;
-    folderBox->setCurrentIndexSilently(at);
+    // the lists: favourites, the song's samples, a collection per tag
+    folderBox->addItem("\xe2\x98\x85 Favourites", ":favourites");
+    folderBox->addItem("This project", ":project");
+    for (const std::string& tag : explorer_tags::all())
+        if (tag != explorer_tags::FAVOURITE) folderBox->addItem("# " + tag, ":tag:" + tag);
+    int at = current.empty() ? -1 : folderBox->findData(current);
+    folderBox->setCurrentIndexSilently(std::max(0, at));
     filling_ = false;
     removeButton->setEnabled(!folders.empty());
     showFolder();
 }
 
 void Explorer::showFolder() {
-    std::string folder = folderBox->currentData();
-    if (!folder.empty() && folder != tree->rootPath()) tree->setRootPath(folder);
-    if (folder.empty() && !tree->rootPath().empty()) tree->setRootPath("");
-    tree->setVisible(!folder.empty() && !showingResults());
+    std::string place = folderBox->currentData();
+    std::string folder = isListPlace(place) ? "" : place;
+    if (folder != tree->rootPath()) tree->setRootPath(folder);
+    runSearch();  // (a list's files; the tree or a search's results shown)
 }
 
 void Explorer::addFolder() {
@@ -884,22 +1010,141 @@ void Explorer::onIndexed(int generation, std::vector<explorer::Indexed> found) {
     runSearch();
 }
 
-bool Explorer::showingResults() const { return !util::trim(searchBox->text()).empty(); }
+bool Explorer::showingResults() const {
+    return !util::trim(searchBox->text()).empty() || isListPlace(folderBox->currentData()) || !listTitle_.empty();
+}
 
 void Explorer::runSearch() {
-    std::string text = util::trim(searchBox->text());
-    results->setVisible(!text.empty());
-    tree->setVisible(text.empty() && !folderBox->currentData().empty());
+    listTitle_.clear();
+    std::string text = util::trim(searchBox->text()), place = folderBox->currentData();
+    bool list = isListPlace(place);
+    results->setVisible(!text.empty() || list);
+    tree->setVisible(text.empty() && !list && !place.empty());
     results->clear();
-    if (!text.empty()) {
+    if (!text.empty() || list) {
+        std::vector<explorer::Indexed> listed;  // (a list place: only its files are searched)
+        if (list)
+            for (const std::string& path : placeFiles(place)) listed.push_back({util::lower(util::baseName(path)), path});
         size_t total = 0;
-        std::vector<std::string> paths = explorer::search(index, text, config::EXPLORER_MAX_RESULTS, total);
+        std::vector<std::string> paths = explorer::search(list ? listed : index, text, config::EXPLORER_MAX_RESULTS, total);
         for (auto& path : paths) results->addResult(path, explorer::resultFolder(path, folders));
         results->resizeColumnToContents();
         showStatus((long)paths.size(), (long)total);
     } else {
         showStatus();
     }
+}
+
+void Explorer::fillFilterMenu(ui::Menu& menu) {
+    auto addTerm = [this](const std::string& term) {
+        std::string text = util::trim(searchBox->text());
+        std::vector<std::string> words = util::splitWords(text);
+        if (std::find(words.begin(), words.end(), term) == words.end()) searchBox->setText(text.empty() ? term : text + " " + term);
+    };
+    menu.addAction("Audio files", [addTerm] { addTerm("type:audio"); });
+    menu.addAction("MIDI files", [addTerm] { addTerm("type:midi"); });
+    menu.addAction("\xe2\x98\x85 Favourites", [addTerm] { addTerm(std::string("tag:") + explorer_tags::FAVOURITE); });
+    for (const std::string& tag : explorer_tags::all())
+        if (tag != explorer_tags::FAVOURITE) menu.addAction("# " + tag, [addTerm, tag] { addTerm("tag:" + tag); });
+    menu.addSeparator();
+    menu.addAction("Clear the search", [this] { searchBox->setText(""); });
+}
+
+// --- lists, tags, favourites, similar sounds ---
+
+std::vector<std::string> Explorer::placeFiles(const std::string& place) const {
+    if (place == ":favourites") return explorer_tags::files(explorer_tags::FAVOURITE);
+    if (util::startsWith(place, ":tag:")) return explorer_tags::files(place.substr(5));
+    std::vector<std::string> paths;
+    if (place == ":project" && project)
+        for (const ClipPtr& clip : project_io::allAudioHolders(*project))
+            if (!clip->sourcePath.empty() && util::fileExists(clip->sourcePath) &&
+                std::find(paths.begin(), paths.end(), clip->sourcePath) == paths.end())
+                paths.push_back(clip->sourcePath);
+    return paths;
+}
+
+void Explorer::showList(const std::string& title, const std::vector<std::string>& paths) {
+    results->clear();
+    for (auto& path : paths) results->addResult(path, explorer::resultFolder(path, folders));
+    results->resizeColumnToContents();
+    results->setVisible(true);
+    tree->setVisible(false);
+    listTitle_ = title;
+    status->setText(title);
+}
+
+void Explorer::fillFileMenu(ui::Menu& menu, const std::vector<std::string>& paths) {
+    bool allFavourite = std::all_of(paths.begin(), paths.end(), [](const std::string& p) { return explorer_tags::isFavourite(p); });
+    menu.addCheckable("\xe2\x98\x85 Favourite", allFavourite, [this, paths](bool on) { setFavourite(paths, on); });
+    menu.addAction(paths.size() == 1 ? "Tags\xe2\x80\xa6" : "Tags of the " + std::to_string(paths.size()) + " files\xe2\x80\xa6",
+                   [this, paths] { editTags(paths); });
+    std::string first = paths.front();
+    ui::Action* similar = menu.addAction("Find similar sounds", [this, first] { findSimilar(first); });
+    similar->setEnabled(paths.size() == 1 && file_io::isSample(first) && !file_io::isMidi(first));
+}
+
+void Explorer::setFavourite(const std::vector<std::string>& paths, bool on) {
+    for (const std::string& path : paths) explorer_tags::setFavourite(path, on);
+    tagsChanged();
+}
+
+void Explorer::editTags(const std::vector<std::string>& paths) {
+    if (paths.empty()) return;
+    std::string text = explorer_tags::join(explorer_tags::of(paths.front()));
+    std::string label = paths.size() == 1 ? "Tags of " + util::baseName(paths.front()) + ", with commas between them:"
+                                          : "Tags of the " + std::to_string(paths.size()) + " files, with commas between them:";
+    if (!ui::getText(window(), "Tags", label, text)) return;
+    for (const std::string& path : paths) explorer_tags::set(path, explorer_tags::parse(text));
+    tagsChanged();
+}
+
+void Explorer::tagsChanged() {
+    std::string title = listTitle_;
+    std::vector<std::string> listed;  // (similar sounds shown: kept)
+    for (int row = 0; !title.empty() && row < results->rowCount(); ++row) listed.push_back(results->itemAtRow(row)->path);
+    fillFolderBox(folderBox->currentData());  // (its collections; a list's files afresh)
+    if (!title.empty()) showList(title, listed);
+    tree->update();
+}
+
+void Explorer::findSimilar(const std::string& path) {
+    std::vector<std::string> candidates;
+    if (showingResults())
+        for (int row = 0; row < results->rowCount(); ++row) candidates.push_back(results->itemAtRow(row)->path);
+    else
+        for (const explorer::Indexed& entry : index) candidates.push_back(entry.path);
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+                                    [&](const std::string& c) { return c == path || file_io::isMidi(c); }),
+                     candidates.end());
+    if (candidates.size() > explorer::SIMILAR_MOST) candidates.resize(explorer::SIMILAR_MOST);
+    status->setText("Comparing the sound of " + util::baseName(path) + " with " + std::to_string(candidates.size()) +
+                    " files\xe2\x80\xa6");
+    if (similarCancel_) similarCancel_->store(true);  // a newer request wins
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    similarCancel_ = cancel;
+    std::weak_ptr<int> alive = life_;
+    std::thread([this, alive, path, candidates, cancel] {
+        std::vector<float> target = sound_features::ofFile(path);
+        std::vector<std::vector<float>> features(candidates.size());
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> workers;  // (every core)
+        for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); ++t)
+            workers.emplace_back([&] {
+                for (size_t i; (i = next++) < candidates.size() && !cancel->load();) features[i] = sound_features::ofFile(candidates[i]);
+            });
+        for (auto& worker : workers) worker.join();
+        if (cancel->load()) return;
+        std::vector<std::string> nearest;
+        for (size_t i : sound_features::nearest(target, features, explorer::SIMILAR_SHOWN)) nearest.push_back(candidates[i]);
+        util::debugf("explorer: %zu sounds like %s\n", nearest.size(), path.c_str());
+        bool analysed = !target.empty();
+        plat::postToMain([this, alive, path, nearest, cancel, analysed] {
+            if (!alive.lock() || cancel->load()) return;
+            if (!analysed) status->setText(util::baseName(path) + ": no sound to compare (silent or unreadable).");
+            else showList("Sounds like " + util::baseName(path) + " (" + std::to_string(nearest.size()) + ")", nearest);
+        });
+    }).detach();
 }
 
 void Explorer::showStatus(long shown, long total) {
@@ -927,30 +1172,43 @@ void Explorer::setLoopOn(bool on) {
     if (voice_ && voice == voice_) voice->loop = on;  // the preview playing now follows at once
 }
 
-void Explorer::preview(const std::string& path) {
+void Explorer::preview(const std::string& path, bool hearAnyway) {
     if (path.empty() || !file_io::isSample(path) || !util::fileExists(path) || util::isDir(path)) return;
     double now = ui::App::get().now();
     if (lastPreviewPath_ == path && now - lastPreviewTime_ < explorer::REPEAT_GAP_S) return;  // (a press and its click both ask)
     lastPreviewPath_ = path;
     lastPreviewTime_ = now;
+    hearAnyway_ = hearAnyway;
     int generation = ++previewGeneration_;
     int sr = engine.sr;
-    if (!shownPath_.empty() && shownPath_ == path && shownSr_ == sr) {
-        onPreviewLoaded(generation, path, shownAudio_);
+    // ♩ Sync: the song's tempo where it is heard, and its key (major or minor; another scale: its root)
+    double songBpm = 0;
+    key_detect::FileKey songKey;
+    if (syncButton->isChecked() && project) {
+        songBpm = project->timing.map()->bpmAt((double)engine.heardPos() / sr);
+        const std::string& scale = project->timing.scale;
+        if (!scale.empty()) songKey = {project->timing.key, scale == "Minor" ? 1 : scale == "Major" ? 0 : -1};
+    }
+    std::string playedFor = path + "|" + std::to_string(songBpm) + "|" + std::to_string(songKey.key) + std::to_string(songKey.minor);
+    AudioPtr have = shownPath_ == path && shownSr_ == sr ? shownAudio_ : nullptr;
+    if (have && playedFor == playedFor_) {
+        onPreviewLoaded(generation, path, have, playedAudio_, playedFor, "");
         return;
     }
     std::weak_ptr<int> alive = life_;
-    std::thread([this, alive, generation, path, sr] {
-        AudioPtr audio;
-        std::string error;
-        if (!file_io::loadPlayable(path, sr, audio, error)) audio.reset();  // unreadable: no waveform, stay silent
-        plat::postToMain([this, alive, generation, path, audio] {
-            if (alive.lock()) onPreviewLoaded(generation, path, audio);
+    std::thread([this, alive, generation, path, sr, have, songBpm, songKey, playedFor] {
+        AudioPtr audio = have;
+        std::string error, what;
+        if (!audio && !file_io::loadPlayable(path, sr, audio, error)) audio.reset();  // unreadable: no waveform, stay silent
+        AudioPtr played = songBpm > 0 ? explorer::synced(path, audio, sr, songBpm, songKey, what) : audio;
+        plat::postToMain([this, alive, generation, path, audio, played, playedFor, what] {
+            if (alive.lock()) onPreviewLoaded(generation, path, audio, played, playedFor, what);
         });
     }).detach();
 }
 
-void Explorer::onPreviewLoaded(int generation, const std::string& path, AudioPtr audio) {
+void Explorer::onPreviewLoaded(int generation, const std::string& path, AudioPtr audio, AudioPtr played,
+                               const std::string& playedFor, const std::string& what) {
     if (generation != previewGeneration_) return;  // only the latest one asked for
     if (shownPath_ != path || shownAudio_ != audio) {
         shownPath_ = path;
@@ -958,11 +1216,14 @@ void Explorer::onPreviewLoaded(int generation, const std::string& path, AudioPtr
         shownAudio_ = audio;
         waveform->setAudio(audio, util::baseName(path), engine.sr);
     }
-    if (audio && previewButton->isChecked()) playFrom(0.0);
+    playedAudio_ = played;
+    playedFor_ = playedFor;
+    if (!what.empty()) status->setText(what);
+    if (played && (previewButton->isChecked() || hearAnyway_)) playFrom(0.0);
 }
 
 void Explorer::playFrom(double fraction) {
-    AudioPtr audio = shownAudio_;
+    AudioPtr audio = playedAudio();
     if (!audio) return;
     int64_t first = (int64_t)(fraction * audio->frames());
     engine.preview(audio, first, loopButton->isChecked(), config::PREVIEW_GAIN);  // (a loop starts over from the beginning)
@@ -977,7 +1238,7 @@ void Explorer::playFrom(double fraction) {
 }
 
 void Explorer::showPosition() {
-    AudioPtr audio = shownAudio_;
+    AudioPtr audio = playedAudio();
     if (!voice_ || engine.previewVoice() != voice_ || !audio || audio->frames() == 0) {
         voice_.reset();
         if (positionTimer_ >= 0) ui::App::get().cancelTimer(positionTimer_);

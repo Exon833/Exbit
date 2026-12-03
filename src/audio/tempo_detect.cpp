@@ -18,11 +18,11 @@ uint32_t le32(const unsigned char* p) { return p[0] | (p[1] << 8) | (p[2] << 16)
 bool plausible(double bpm) { return std::isfinite(bpm) && bpm >= 20 && bpm <= 999; }
 }  // namespace
 
-double acidTempo(const std::string& path) {
+Acid acid(const std::string& path) {
+    Acid found;
     FILE* f = std::fopen(path.c_str(), "rb");
-    if (!f) return 0;
+    if (!f) return found;
     unsigned char head[12];
-    double bpm = 0;
     if (std::fread(head, 1, 12, f) == 12 && !std::memcmp(head, "RIFF", 4) && !std::memcmp(head + 8, "WAVE", 4)) {
         unsigned char chunk[8];
         for (int guard = 0; guard < 4096 && std::fread(chunk, 1, 8, f) == 8; guard++) {
@@ -30,18 +30,22 @@ double acidTempo(const std::string& path) {
             if (!std::memcmp(chunk, "acid", 4) && size >= 24) {
                 unsigned char acid[24];
                 if (std::fread(acid, 1, 24, f) != 24) break;
-                uint32_t bits = le32(acid + 20);
+                uint32_t flags = le32(acid), bits = le32(acid + 20);
                 float tempo;
                 std::memcpy(&tempo, &bits, 4);
-                if (plausible(tempo)) bpm = tempo;
+                if (plausible(tempo)) found.bpm = tempo;
+                found.oneShot = flags & 1;
+                if (flags & 2) found.rootNote = (acid[4] | acid[5] << 8) % 12;  // (C is 48 or 60: either way 0)
                 break;
             }
             if (std::fseek(f, (long)size + (size & 1), SEEK_CUR) != 0) break;
         }
     }
     std::fclose(f);
-    return bpm;
+    return found;
 }
+
+double acidTempo(const std::string& path) { return acid(path).bpm; }
 
 double nameTempo(const std::string& fileName) {
     std::string name = util::lower(util::baseName(fileName));

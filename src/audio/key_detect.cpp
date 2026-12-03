@@ -5,6 +5,8 @@
 #include <cmath>
 
 #include "audio/midi_effects.h"
+#include "audio/tempo_detect.h"
+#include "core/util.h"
 
 namespace key_detect {
 
@@ -110,6 +112,50 @@ std::vector<Candidate> detect(const std::vector<Note>& notes, int count) {
 std::string name(const Candidate& c) {
     std::string scale = c.scale == "Major" ? "major" : c.scale == "Minor" ? "minor" : c.scale;
     return std::string(midi_effects::KEYS[((c.key % 12) + 12) % 12]) + " " + scale;
+}
+
+FileKey nameKey(const std::string& fileName) {
+    std::string name = util::baseName(fileName);
+    size_t dot = name.rfind('.');
+    if (dot != std::string::npos && dot > 0) name = name.substr(0, dot);
+    for (char& c : name)
+        if (c == '_' || c == '-' || c == '.' || c == '(' || c == ')' || c == '[' || c == ']') c = ' ';
+    std::vector<std::string> words = util::splitWords(name);
+    for (size_t w = 0; w < words.size(); ++w) {
+        const std::string& word = words[w];
+        char letter = (char)toupper((unsigned char)word[0]);
+        if (letter < 'A' || letter > 'G') continue;
+        static const int ROOTS[] = {9, 11, 0, 2, 4, 5, 7};  // A B C D E F G
+        int key = ROOTS[letter - 'A'];
+        size_t at = 1;
+        bool accidental = at < word.size() && (word[at] == '#' || word[at] == 'b');
+        if (accidental) key += word[at++] == '#' ? 1 : -1;
+        std::string mode = util::lower(word.substr(at));
+        bool upper = word[0] == letter;
+        std::string next = w + 1 < words.size() ? util::lower(words[w + 1]) : "";
+        if (mode.empty() && upper && (next == "min" || next == "minor" || next == "maj" || next == "major")) mode = next;  // ("F# minor")
+        FileKey found{(key + 12) % 12, -1};
+        if (mode == "min" || mode == "minor" || (mode == "m" && upper && word.substr(at) == "m")) found.minor = 1;
+        else if (mode == "maj" || mode == "major") found.minor = 0;
+        else if (!(mode.empty() && upper && accidental)) continue;  // ("C" alone, "cm", "dance": not a key)
+        return found;
+    }
+    return {};
+}
+
+FileKey fileKey(const std::string& path) {
+    FileKey found = nameKey(path);
+    int root = tempo_detect::acid(path).rootNote;
+    if (root >= 0 && (found.key < 0 || found.key != root)) found = {root, -1};  // (the chunk says it; the name's mode only with its root)
+    return found;
+}
+
+int semitonesBetween(const FileKey& from, const FileKey& to) {
+    if (from.key < 0 || to.key < 0) return 0;
+    bool bothSaid = from.minor >= 0 && to.minor >= 0;
+    int source = bothSaid && from.minor ? from.key + 3 : from.key, target = bothSaid && to.minor ? to.key + 3 : to.key;
+    int shift = ((target - source) % 12 + 12) % 12;
+    return shift > 5 ? shift - 12 : shift;
 }
 
 }  // namespace key_detect
