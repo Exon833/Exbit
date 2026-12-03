@@ -738,9 +738,9 @@ void Engine::advance(int frames, std::vector<Part>& parts) {
     pos = p + frames - offset;
 }
 
-void Engine::playPreview(float* out, int frames, const std::shared_ptr<PreviewVoice>& voice) {
-    // add the next buffer of the preview to outputs 1/2; forget it once done (a looping one starts over)
-    int width = std::min(2, channels);
+void Engine::playPreview(float* out, int frames, const std::shared_ptr<PreviewVoice>& voice, int width) {
+    // add the next buffer of the preview to outputs 1/2 (or the cue pair); forget it once done (a looping one starts over)
+    width = std::min(width, channels);
     const AudioBuffer* data = voice->data.get();
     int64_t total = data ? data->frames() : 0;
     int64_t p = voice->pos;
@@ -870,12 +870,14 @@ void Engine::callback(const float* in, float* out, int frames) {
                 setError("unknown error");
             }
         }
-        if (voice) playPreview(out, frames, voice);
+        int previewAt = cuePair(previewOutput.load()), clickAt = cuePair(clickOutput.load());  // (CUE OUTPUT)
+        if (voice && previewAt < 0) playPreview(out, frames, voice);
         float gain = masterMute ? 0.0f : (float)masterGain.load();
         size_t total = (size_t)frames * channels;
         if (gain != 1.0f)
             for (size_t i = 0; i < total; i++) out[i] *= gain;
         if (metered) m->tapInterleaved(MASTER, out, channels, 0, frames);
+        if (voice && previewAt >= 0) playPreview(out + previewAt, frames, voice);
         auto clicks = std::atomic_load(&clicks_);
         if (isPlaying && clicks) {
             // in time with what is heard (delay compensation), never before where playback started; on the
@@ -884,8 +886,9 @@ void Engine::callback(const float* in, float* out, int frames) {
             TempoMapPtr map = project.timing.audioMap();
             for (const Part& part : parts_)
                 if (part.hasStart)
-                    metronome::addClicks(out + (size_t)part.offset * channels, channels, part.frames, part.start - lat,
-                                         *clicks, *map, sr, gain, playFrom_, beats_);
+                    metronome::addClicks(out + (size_t)part.offset * channels + std::max(0, clickAt), channels,
+                                         part.frames, part.start - lat, *clicks, *map, sr, clickAt < 0 ? gain : 1.0f,
+                                         playFrom_, beats_);
         }
     }
     if (auto mo = std::atomic_load(&midiOut_)) {  // MIDI out (midi_out.h): clock, Start/Stop, External synths' notes

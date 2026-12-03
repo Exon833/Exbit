@@ -40,6 +40,7 @@
 #include "ui/master_strip.h"
 #include "ui/midi_input.h"
 #include "ui/midi_ports_dialog.h"
+#include "ui/cue_output.h"
 #include "ui/midi_learn.h"
 #include "ui/presets_ui.h"
 #include "ui/computer_keyboard.h"
@@ -187,6 +188,7 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
         end = timeline->selection.range->end;
         return true;
     };
+    xh.selectedTracks = [this] { return panel ? panel->selected : std::vector<TrackPtr>(); };
     exporter = std::make_unique<MixExporter>(xh, engine);
 
     RecordingHost ch;
@@ -476,6 +478,10 @@ void MainWindow::buildFileMenu() {
         {"Open &recent", "submenu:recent", nullptr},
         {"&Save", "Ctrl+S", [this] { saveProject(); }},
         {"Save &as…", "Ctrl+Shift+S", [this] { saveProjectAs(); }},
+        {"Save new &version", "Ctrl+Alt+S", [this] {  // (Song.json → Song_2.json, the original left as it is)
+             if (projectPath.empty()) saveProjectAs();
+             else saveProjectFile(project_io::nextVersion(projectPath));
+         }},
         {"Save as t&emplate…", nullptr, [this] { templates::saveAsTemplate(*this); }},
         {"Co&llect and save", nullptr, [this] { project_safety::collectAndSave(*this); }},
         {"Save as arc&hive…", nullptr, [this] { project_safety::saveArchive(*this); }},
@@ -716,6 +722,11 @@ void MainWindow::buildOptionsMenu() {
     menu->addAction("&Audio properties…", [this] { showAudioProperties(); });
     addMidiOptions(menu);  // Recording offset…, MIDI input…, Computer keyboard
     addPresetOptions(menu);  // MIDI controller links…
+    ui::Menu* cue = menu->addMenu("C&ue output");  // (pre-listening on another pair: cue_output.h)
+    cue->aboutToShow = [this](ui::Menu* m) { cue_output::fillMenu(m, engine); };
+    cue_output::apply(engine);
+    ui::Menu* saving = menu->addMenu("Autosave and &backups");  // (how often, how many kept: autosave.h SETTINGS)
+    saving->aboutToShow = [](ui::Menu* m) { autosave::fillMenu(m); };
     ui::Menu* starts = menu->addMenu("&New projects start from");  // (an empty project, or a template: templates.h)
     starts->aboutToShow = [this](ui::Menu* m) { templates::fillDefaultMenu(m, *this); };
     menu->addAction("&VST2 plugin folders…", [this] { chooseVst2Folders(); });
@@ -1846,7 +1857,8 @@ void MainWindow::openBackup() {
     if (path.empty() || project_io::backups(path).empty()) {
         ui::msg::information(this, "Open a backup",
                              "There are no backups of this project yet. Each time you save over a project, the "
-                             "version it replaces is kept in a folder next to it (“<name>_backups”), the newest 10.");
+                             "version it replaces is kept in a folder next to it (“<name>_backups”), the newest " +
+                                 std::to_string(autosave::backupsKept()) + " (Options → Autosave and backups).");
         return;
     }
     if (!confirmDiscard()) return;
@@ -1885,7 +1897,7 @@ bool MainWindow::saveProjectFile(const std::string& path, const std::function<vo
     if (!engine.isOpen())  // with a device open, the audio thread keeps the plugins processing (in sync)
         for (auto& slot : project.pluginSlots()) plugin_audio::syncState(*slot, engine.sr);
     std::string error, backup;
-    if (!project_io::keepBackup(path, backup, error)) {  // (the version being replaced: File → Open a backup…)
+    if (!project_io::keepBackup(path, backup, error, autosave::backupsKept())) {  // (the version replaced: File → Open a backup…)
         int answer = ui::msg::question(this, "Cannot keep a backup",
                                        "The version of " + path + " being replaced couldn't be kept as a backup:\n\n" +
                                            error + "\n\nSave over it anyway?");
@@ -1919,6 +1931,7 @@ void MainWindow::onFrame() {
                                     : "The audio device is back: " + engine.deviceName());
     }
     if (midiInput) midiInput->poll();  // (what the MIDI keyboards played)
+    if (learner) learner->sendFeedback();  // (linked values back to the controllers: midi_learn.h)
     midiFrame();  // (External synths, Sync)
     if (recording) recording->tick();  // (the MIDI effects' notes played since, the loop's passes, monitoring)
     automation::resolve(project);  // (parameters of plugins just loaded)

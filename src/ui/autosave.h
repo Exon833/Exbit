@@ -13,6 +13,10 @@
 // cut): on start, if one holds work, Exbit offers to open it (Open it / Discard it / Not now).
 // Opened, it becomes this run's folder, and its project counts as unsaved (Save puts it back where it
 // came from).
+//
+// SETTINGS (Options → Autosave and backups, FL Studio's): how often (every 1, 2, 5, 10 or 15 minutes; the timer
+// ticks every AUTOSAVE_S and writes every that many ticks) and how many backups each project keeps
+// (project_io::keepBackup). Remembered; a value out of range (a damaged setting) is brought into it.
 #pragma once
 #include <functional>
 #include <future>
@@ -26,6 +30,7 @@
 
 namespace ui {
 class Window;
+class Menu;
 }
 
 namespace autosave {
@@ -34,6 +39,13 @@ constexpr int AUTOSAVE_S = 60;
 constexpr const char* PROJECT_FILE = "recovered.json";
 constexpr const char* AUDIO_FOLDER = "recovered_audio";
 constexpr const char* LOCK_FILE = "lock";
+
+constexpr const char* MINUTES_KEY = "options/autosave_minutes";
+constexpr const char* BACKUPS_KEY = "options/backups_kept";
+int intervalMinutes();  // 1…60 (default 1)
+int backupsKept();      // 1…100 (default project_io::BACKUPS_KEPT)
+// Options → Autosave and backups: the intervals and backup counts to choose from (filled each time it opens)
+void fillMenu(ui::Menu* menu);
 
 std::string recoveryDir();  // paths::dataDir("recovery")
 // remove a folder and everything in it (true if it is gone)
@@ -120,6 +132,7 @@ private:
     std::unique_ptr<Json> last_;                  // the snapshot autosaved last
     std::future<std::string> pending_;            // the autosave being written (its error)
     int timer_ = -1;
+    int minutes_ = 0;  // (timer ticks since the last autosave check)
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };
 

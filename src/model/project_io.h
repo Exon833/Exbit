@@ -103,6 +103,9 @@ std::vector<Backup> backups(const std::string& jsonPath);
 // False (and `error`) if it couldn't be kept. The main window calls it before saveProject() over a file
 // (File → Save), and asks whether to save anyway when it fails.
 bool keepBackup(const std::string& path, std::string& backupPath, std::string& error, int kept = BACKUPS_KEPT);
+// File → Save new version (FL Studio's): the next free numbered name beside `path`: "Song.json" → "Song_2.json",
+// "Song_2.json" → "Song_3.json" (a number in use skipped)
+std::string nextVersion(const std::string& path);
 
 // Every clip holding audio a saved project keeps: audio clips, frozen tracks' renderings, the built-in
 // samplers' samples, recorded audio takes. (Save as template: saveProject points them at the files it
@@ -192,8 +195,12 @@ const std::vector<std::string>& scaleNames();
 // --- MIDI controller links (model.h MidiLink, ui/midi_learn.h): the project's "midi_links", written only when
 // there are any (older files and projects without links unchanged): [{"controller": name, "channel": c, "cc": n,
 // "track": <its index> | "master", "plugin": "track" (its volume / pan) | "instrument" | ["rack", i] | <effect
-// index>, "param": name}]. Links whose track or plugin is gone are left out; reading leaves out those that name
-// nothing there. ---
+// index>, "param": name} | a command's: {…, "command": "Transport/Play"}], each with, when not the defaults:
+// "source" (MIDI_LINK_SOURCES), "mode" (MIDI_LINK_MODES), "min" and "max" (0…1), "pickup": true, "feedback": an
+// output's name. Links whose track or plugin is gone are left out; reading leaves out those that name nothing
+// there; a source or mode another version wrote reads as an absolute CC. ---
+constexpr const char* MIDI_LINK_SOURCES[] = {"cc", "cc14", "note", "bend"};  // (MidiLink::Source order)
+constexpr const char* MIDI_LINK_MODES[] = {"absolute", "relative2c", "relative64", "relativesign", "toggle", "momentary"};
 Json describeMidiLinks(const Project& project);
 std::vector<MidiLink> readMidiLinks(const Json& entries, const std::vector<TrackPtr>& tracks,
                                     const std::vector<SlotPtr>& masterEffects);

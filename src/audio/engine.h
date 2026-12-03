@@ -30,7 +30,7 @@
 // keeps the notes in a MidiTake (every note where it was heard as it was played: heardNow()), and
 // finish() ends the notes still held where recording stopped. Every take, audio or MIDI, is kept with
 // its track too (keepTake: Track::takes, for comping).
-// It also plays the Explorer's sample preview (preview()), on outputs 1/2, playing or not, and the
+// It also plays the Explorer's sample preview (preview()), on outputs 1/2 (or the cue output), playing or not, and the
 // metronome while playing (setMetronome(), metronome.h), after the master meters so it never counts
 // towards the master's level or LUFS.
 //
@@ -180,6 +180,10 @@ public:
     std::atomic<int64_t> countIn{0};  // frames the transport still waits (count-in) after play(); then it starts
     std::atomic<double> masterGain{1.0};
     std::atomic<bool> masterMute{false};
+    // CUE OUTPUT (Options → Cue output): the first output of the pair the Explorer's preview / the metronome play on
+    // instead of the mix, at their own level (not the master's volume, never metered); -1, or a pair the device hasn't:
+    // with the mix on outputs 1/2, as before
+    std::atomic<int> previewOutput{-1}, clickOutput{-1};
     std::shared_ptr<Metering> metering;  // replaced when a device opens
     CpuMeter cpu;
     TrackCpu trackCpu;             // each track's share of a core (cpu.h)
@@ -309,7 +313,9 @@ public:
 private:
     class Tap;
     void inputCallback(const float* in, int frames);
-    void playPreview(float* out, int frames, const std::shared_ptr<PreviewVoice>& voice);
+    // the preview's next buffer added to `out` (`width` of its channels: 1 or 2)
+    void playPreview(float* out, int frames, const std::shared_ptr<PreviewVoice>& voice, int width = 2);
+    int cuePair(int first) const { return first >= 0 && first % 2 == 0 && first + 1 < channels ? first : -1; }
     bool hasPlugins() const;
     bool synthsSounding() const;  // (audio thread) a track's synth played in real time still sounding?
     void checkDropout(double now, int frames, double budget, bool underflow);
