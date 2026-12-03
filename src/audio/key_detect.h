@@ -33,4 +33,17 @@ std::vector<Candidate> detect(const std::vector<Note>& notes, int count = 5);
 // "A minor", "D Dorian"
 std::string name(const Candidate& c);
 
+// A sample's key from what its file says (for previews at the song's key: the Explorer's Sync): its WAV acid
+// chunk's root note, else a key word in its name ("Am", "C#min", "F#_minor", "Ebmaj", "Bb"; a lone letter, or a
+// lower-case one before "m", isn't taken for one). key -1: none said; minor 1 minor, 0 major, -1 not said.
+struct FileKey {
+    int key = -1;
+    int minor = -1;
+};
+FileKey nameKey(const std::string& fileName);
+FileKey fileKey(const std::string& path);
+// the semitones (-6…+5) that move a sound in `from` to `to`; a minor key counts as its relative major when the
+// other's mode is said (A minor to C major: 0). Either key -1: 0
+int semitonesBetween(const FileKey& from, const FileKey& to);
+
 }  // namespace key_detect

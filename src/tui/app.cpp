@@ -31,6 +31,8 @@
 #include "ui/clipboard.h"
 #include "ui/commands.h"
 #include "ui/computer_keyboard.h"
+#include "ui/explorer.h"
+#include "ui/explorer_tags.h"
 #include "ui/recording.h"
 #include "ui/record_arm.h"
 #include "ui/transport_bar.h"
@@ -564,10 +566,67 @@ bool Front::transportKey(const Key& k) {
     return true;
 }
 
+// the Explorer's row `i`: its path, and whether it is a folder (the window's list shown: a search, a list place, similar
+// sounds; else the folder)
+std::string Front::explorerPath(int i, bool* isDir) const {
+    Explorer& ex = *w_.explorer;
+    bool listing = ex.showingResults();
+    int n = listing ? ex.results->rowCount() : (int)entries.size();
+    if (isDir) *isDir = !listing && i >= 0 && i < n && entries[(size_t)i].isDir;
+    if (i < 0 || i >= n) return "";
+    return listing ? ex.results->itemAtRow(i)->path : util::joinPath(folder, entries[(size_t)i].name);
+}
+
+// the Explorer's F2: the file's menu (★, Tags…, Find similar sounds), a filter for the search, the places, ♩ Sync
+void Front::explorerMenu() {
+    Explorer& ex = *w_.explorer;
+    auto menu = std::make_unique<ui::Menu>();
+    bool isDir = false;
+    std::string path = explorerPath(entry, &isDir);
+    if (!path.empty() && !isDir) ex.fillFileMenu(*menu, {path});
+    ex.fillFilterMenu(*menu->addMenu("Filter the search"));
+    ui::Menu* places = menu->addMenu("Go to");
+    for (int i = 0; i < ex.folderBox->count(); i++) {
+        std::string place = ex.folderBox->itemData(i);
+        if (!place.empty())
+            places->addAction(ex.folderBox->itemText(i), [this, &ex, i, place] {
+                ex.searchBox->setText("");
+                ex.folderBox->setCurrentIndexSilently(i);
+                ex.showFolder();
+                if (!Explorer::isListPlace(place)) showFolder(place);
+                entry = entryTop = 0;
+            });
+    }
+    menu->addCheckable("Previews at the song's tempo and key (\xe2\x99\xa9 Sync)", ex.syncButton->isChecked(),
+                       [&ex](bool on) { ex.syncButton->setChecked(on); });
+    showOwnMenu(std::move(menu));
+}
+
 bool Front::explorerKey(const Key& k) {
-    int n = (int)entries.size();
-    auto pathOf = [&](int i) { return util::joinPath(folder, entries[(size_t)i].name); };
+    Explorer& ex = *w_.explorer;
+    bool listing = ex.showingResults();
+    int n = listing ? ex.results->rowCount() : (int)entries.size();
+    auto pathOf = [&](int i) { return explorerPath(i); };
     switch (k.key) {
+    case '/': {  // search (the window's search box)
+        std::string text = ex.searchBox->text();
+        if (ui::getText(&w_, "Search", "Search samples (every word; OR; -word: without; tag:name; type:midi):", text)) {
+            ex.searchBox->setText(text);
+            ex.runSearch();
+            entry = entryTop = 0;
+        }
+        return true;
+    }
+    case '*': {  // ★ the file, or no more
+        std::string path = pathOf(entry);
+        bool isDir = false;
+        explorerPath(entry, &isDir);
+        if (!path.empty() && !isDir) {
+            ex.setFavourite({path}, !explorer_tags::isFavourite(path));
+            w_.showStatus(explorer_tags::isFavourite(path) ? "\xe2\x98\x85 " + util::baseName(path) : "Not a favourite: " + util::baseName(path), 3000);
+        }
+        return true;
+    }
     case plat::Key_Up: entry = std::max(0, entry - 1); return true;
     case plat::Key_Down: entry = std::max(0, std::min(n - 1, entry + 1)); return true;  // (an empty folder: 0)
     case plat::Key_PageUp: entry = std::max(0, entry - 10); return true;
@@ -576,6 +635,13 @@ bool Front::explorerKey(const Key& k) {
     case plat::Key_End: entry = std::max(0, n - 1); return true;
     case plat::Key_Left:
     case plat::Key_Backspace: {
+        if (listing) {  // back to the folder
+            ex.searchBox->setText("");
+            if (Explorer::isListPlace(ex.folderBox->currentData())) ex.folderBox->setCurrentIndexSilently(0);
+            ex.showFolder();
+            entry = entryTop = 0;
+            return true;
+        }
         std::string up = util::dirName(folder);
         std::string was = util::baseName(folder);
         if (up.empty() || up == folder) return true;
@@ -589,10 +655,13 @@ bool Front::explorerKey(const Key& k) {
     case plat::Key_Enter: {
         if (entry < 0 || entry >= n) return true;
         std::string path = pathOf(entry);
-        if (entries[(size_t)entry].isDir) {
+        if (!listing && entries[(size_t)entry].isDir) {
             showFolder(path);
         } else if (k.key != plat::Key_Right) {
-            if (util::extension(path) == ".json") {
+            if (listing) {
+                ex.openPath(path);
+                w_.showStatus("Added " + util::baseName(path), 3000);
+            } else if (util::extension(path) == ".json") {
                 if (w_.confirmDiscard()) w_.openProjectFile(path);
             } else {
                 w_.timeline->addFile(path, w_.timeline->cursor);
@@ -607,11 +676,11 @@ bool Front::explorerKey(const Key& k) {
             w_.engine.stopPreview();
             return true;
         }
-        if (entry < 0 || entry >= n || entries[(size_t)entry].isDir) return true;
-        AudioPtr audio;
-        std::string error;
-        if (file_io::loadPlayable(pathOf(entry), w_.engine.sr, audio, error)) w_.engine.preview(audio);
-        else w_.showStatus(error, 4000);
+        bool isDir = false;
+        std::string path = explorerPath(entry, &isDir);
+        if (path.empty() || isDir) return true;
+        if (file_io::isSample(path)) ex.preview(path, true);  // (loaded in the background; ♩ Sync followed)
+        else w_.showStatus("Not a sample: " + util::baseName(path), 4000);
         return true;
     }
     case plat::Key_Escape: w_.engine.stopPreview(); return true;
@@ -1170,6 +1239,10 @@ void Front::closeMenus() {
 }
 
 void Front::contextMenu() {
+    if (pane == Pane::Explorer) {
+        explorerMenu();
+        return;
+    }
     if (pane == Pane::Transport) {
         if (control == C_RECORD) w_.recording->showSettings();
         else if (control == C_GRID) {
@@ -1482,22 +1555,34 @@ void Front::drawTransport(Screen& s) {
 
 void Front::drawExplorer(Screen& s, int x, int y, int w, int h) {
     bool focused = pane == Pane::Explorer;
+    Explorer& ex = *w_.explorer;
+    bool listing = ex.showingResults();
+    int n = listing ? ex.results->rowCount() : (int)entries.size();
+    std::string search = util::trim(ex.searchBox->text());
+    std::string where = !listing                   ? folder
+                        : !ex.listTitle().empty() ? ex.listTitle()
+                        : !search.empty()         ? "Search: " + search
+                                                  : ex.folderBox->currentText();
     s.fill(x, y, w, 1, U' ', focused ? kFocusTitle : kTitle);
     s.text(x, y, " Explorer", focused ? kFocusTitle : kTitle, w);
-    s.text(x, y + 1, fit(folder, w), style(Cyan), w);
+    s.text(x, y + 1, fit(where, w), style(Cyan), w);
     int rows = h - 2;
     if (entry < entryTop) entryTop = entry;
     if (entry >= entryTop + rows) entryTop = entry - rows + 1;
-    for (int i = 0; i < rows && entryTop + i < (int)entries.size(); i++) {
+    for (int i = 0; i < rows && entryTop + i < n; i++) {
         int k = entryTop + i;
-        const auto& e = entries[(size_t)k];
-        std::string name = e.isDir ? e.name + "/" : e.name;
+        bool isDir = false;
+        std::string path = explorerPath(k, &isDir);
+        std::string name = isDir ? util::baseName(path) + "/" : util::baseName(path);
+        if (!isDir && explorer_tags::isFavourite(path)) name = "\xe2\x98\x85 " + name;
+        std::string tags = isDir ? "" : explorer_tags::shown(path);
+        if (!tags.empty()) name += "  " + tags;
         bool sel = k == entry;
         Style st = sel ? (focused ? kSelFocus : kSelIdle) : kPane;
         if (sel) s.fill(x, y + 2 + i, w, 1, U' ', st);
         s.text(x, y + 2 + i, (sel ? ">" : " ") + fit(name, w - 1), st, w);
     }
-    if (entries.empty()) s.text(x + 1, y + 2, "(nothing to open here)", kPane, w - 1);
+    if (n == 0) s.text(x + 1, y + 2, listing ? "(nothing found)" : "(nothing to open here)", kPane, w - 1);
 }
 
 void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
@@ -1831,7 +1916,7 @@ void Front::drawStatus(Screen& s) {
                                        : "Left/Right: a control  Enter: use it  Up/Down: change it  F2: its settings (Rec, Click, "
                                          "Grid, Key, Swing, Sync)  " + keysOf("Transport/Record") + ": record  Ctrl+P: commands";
             break;
-        case Pane::Explorer: msg = "Enter: open / add at the cursor  Space or P: hear it  Backspace: up  Tab: next part"; break;
+        case Pane::Explorer: msg = "Enter: open / add  Space: hear it  /: search  *: favourite  F2: tags, similar, go to  Backspace: up"; break;
         case Pane::Timeline:
             if (laneRow < 0)
                 msg = "The ruler: Enter: the tempo change at the cursor (tempo, ramp, time signature), or a new one at this "
@@ -2039,6 +2124,10 @@ void Front::drawHelp(Screen& s) {
         "  F2                its menu: Add track (in it), Fold only (no bus), Output, Put in group, Ungroup",
         "Explorer",
         "  Enter             open a folder or project; add a sample at the cursor    Space: hear it",
+        "  /                 search every folder: words in names or tags, OR, -word (without), tag:name, type:midi",
+        "  *                 the file a favourite (\xe2\x98\x85), or no more    Backspace: from a list back to the folder",
+        "  F2                Tags\xe2\x80\xa6, Find similar sounds, Filter the search, Go to (folders, \xe2\x98\x85 Favourites, This",
+        "                    project, a tag's collection), previews at the song's tempo and key (\xe2\x99\xa9 Sync)",
         "The built-in synth (I on a MIDI track: Synth…; Shift+I while it plays it)",
         "  [ ]               the page before / after: Oscillators, Filters, Envelopes, LFOs, Effects",
         "  Up/Down           a control (its section, name, value, and what modulates it: ~LFO 1 +25 %)",

@@ -23,6 +23,14 @@ struct Found {
     std::string from;  // "acid chunk", "file name", "analysis"
 };
 
+// a WAV file's acid chunk (Acidized loops): its tempo (0: none), its root note's pitch class (0 = C; -1: none set),
+// whether it is a one-shot (not a loop)
+struct Acid {
+    double bpm = 0;
+    int rootNote = -1;
+    bool oneShot = false;
+};
+Acid acid(const std::string& path);
 double acidTempo(const std::string& path);   // a WAV file's acid chunk tempo (0: none)
 double nameTempo(const std::string& name);   // a BPM in a file name (0: none)
 double analyse(const AudioBuffer& audio, int sr);  // the tempo its sound has (0: none found)

@@ -4,14 +4,21 @@
 //
 // The folders are the ones you add with "+" (remembered between runs). Browsing shows one folder at
 // a time as a tree, with only audio and MIDI files. Searching looks through all folders and their
-// subfolders for files whose names contain every word typed. The list of files to search is built
+// subfolders (search(): every word typed, in a file's name or its tags; OR, -word / NOT word, tag:name,
+// type:audio / midi / wav…; ▾ beside the box adds a filter). The list of files to search is built
 // in a background thread (indexFolders), when the explorer opens and whenever the folders change or
 // you press ⟳, so typing stays instant even for big libraries.
+//
+// After the folders and the track presets the folder box has LISTS (places of files from anywhere): ★ Favourites,
+// This project (the samples the song uses) and a collection per tag (explorer_tags.h); typing there searches only
+// them. A file's right-click menu (the terminal: F2) stars it, edits its tags, or lists the sounds most like it
+// (Find similar sounds: sound_features.h, worked out on every core).
 //
 // Clicking a sample, or moving to it with the arrow keys, shows its waveform at the top
 // (sample_waveform.h; loaded in a background thread) and, with 🔊 Preview on (remembered), plays it
 // through the engine (Engine::preview, outputs 1/2): once, or over and over with ⟲ Loop on
-// (remembered); ■ stops it. Click the waveform to play from that point.
+// (remembered); ■ stops it. Click the waveform to play from that point. With ♩ Sync on (remembered) a
+// loop plays at the song's tempo and in its key (synced(); what isn't known about the file plays as it is).
 //
 // The main window puts it in the left dock (config::EXPLORER_W wide, its width draggable).
 #pragma once
@@ -24,6 +31,7 @@
 #include <vector>
 
 #include "audio/engine.h"
+#include "audio/key_detect.h"
 #include "config.h"
 #include "ui/panel_style.h"
 #include "ui/sample_waveform.h"
@@ -34,6 +42,9 @@ namespace explorer {
 extern const char* const FOLDERS_KEY;  // "explorer/folders" (the settings keys of the Python program)
 extern const char* const PREVIEW_KEY;  // "explorer/preview"
 extern const char* const LOOP_KEY;     // "explorer/loop"
+extern const char* const SYNC_KEY;     // "explorer/sync"
+constexpr size_t SIMILAR_SHOWN = 50;   // Find similar sounds: the nearest this many
+constexpr size_t SIMILAR_MOST = 20000; // compared with at most this many files
 constexpr double REPEAT_GAP_S = 0.3;   // a press and its click both ask to preview the same sample: play it once
 constexpr int SMALL_BUTTON = 24;       // px: the +, −, ⟳ and ■ buttons
 
@@ -48,10 +59,16 @@ struct Indexed {
 // `cancel` (if given) set stops it early (a newer index is wanted)
 std::vector<Indexed> indexFolders(const std::vector<std::string>& folders, size_t limit = config::EXPLORER_MAX_FILES,
                                   const std::atomic<bool>* cancel = nullptr);
-// paths whose file name contains every word of `text` (any case), shortest names first; `total`:
-// how many matched in all
+// paths matching `text`, shortest names first; `total`: how many matched in all. Words must all be in the
+// file's name or one of its tags (any case); "OR" (or "|") between words gives alternatives; "-word" or
+// "NOT word": without it; "tag:name": that tag; "type:audio", "type:midi" or "type:wav" (an extension)
 std::vector<std::string> search(const std::vector<Indexed>& index, const std::string& text,
                                 size_t limit, size_t& total);
+// the sample as ♩ Sync plays it: at `songBpm` when its tempo is known (its acid chunk's or name's; not an acid
+// one-shot; its sound isn't asked: analysis takes any short sound for some tempo) and moved into `songKey` when its
+// key is known (key_detect::fileKey); `what` says what was done. A MIDI file, or nothing known: `audio` as it is.
+AudioPtr synced(const std::string& path, const AudioPtr& audio, int sr, double songBpm, key_detect::FileKey songKey,
+                std::string& what);
 // drag data for files: the same as dragging them from the file manager
 ui::DragData fileUrls(const std::vector<std::string>& paths);
 // the folder the result's own folder is shown as: relative to the explorer folder holding it ("." for
@@ -106,6 +123,7 @@ public:
     ui::Signal<const std::string&> clicked;         // released over the row it was pressed on
     ui::Signal<const std::string&> doubleClicked;
     ui::Signal<const std::string&> currentChanged;  // moved to with the mouse or the keys
+    ui::Signal<Point> menuRequested;                // right-clicked on a row (where, on the screen)
 
     int rowHeight = 20;
     int indent = 16;
@@ -146,6 +164,7 @@ private:
     int top() const { return mode_ == Mode::Results ? headerH() : 0; }
     int viewWidth() const;
     void selectRange(Item* a, Item* b);
+    void drawName(Painter& p, Rect r, const Item& it, Color c, bool selected);
     // what it is drawn with, from the stylesheets (kept: it repaints as the mouse moves over it)
     struct Look {
         // (its boxes: kept until parts_.refresh() answers true)
@@ -181,8 +200,10 @@ public:
     ui::Button* removeButton;
     ui::Button* rescanButton;
     ui::LineEdit* searchBox;
+    ui::Button* filterButton;                // ▾: adds a filter to the search (fillFilterMenu)
     ui::Button* previewButton;
     ui::Button* loopButton;
+    ui::Button* syncButton;                  // ♩ Sync: previews at the song's tempo and key
     ui::Button* stopButton;
     FileView* tree;
     FileView* results;
@@ -198,16 +219,29 @@ public:
 
     // --- searching ---
     void reindex();                          // list every sample in the folders, in a background thread; a newer request wins
-    void runSearch();
+    void runSearch();                        // (a list place shown: its files, searched)
     void showStatus(long shown = -1, long total = -1);
-    bool showingResults() const;
+    bool showingResults() const;             // the results' list (a search, a list place, similar sounds), not a folder
+    void fillFilterMenu(ui::Menu& menu);     // Audio, MIDI, ★, each tag: added to the search
+
+    // --- lists, tags, favourites, similar sounds ---
+    const Project* project = nullptr;        // the song: its tempo and key (♩ Sync), its samples (This project)
+    static bool isListPlace(const std::string& place) { return !place.empty() && place[0] == ':'; }
+    std::vector<std::string> placeFiles(const std::string& place) const;  // ":favourites", ":project", ":tag:name"
+    void showList(const std::string& title, const std::vector<std::string>& paths);  // in the results' list
+    // ★ Favourite, Tags…, Find similar sounds (the right-click menu; the terminal's F2)
+    void fillFileMenu(ui::Menu& menu, const std::vector<std::string>& paths);
+    void setFavourite(const std::vector<std::string>& paths, bool on);
+    void editTags(const std::vector<std::string>& paths);  // asks (the first one's tags given; all get the answer)
+    void tagsChanged();                      // the folder box's collections and the rows shown afresh
+    void findSimilar(const std::string& path);  // in a background thread: the sounds of the list shown (else every sample)
 
     // --- previewing ---
     void setPreviewOn(bool on);
     void setLoopOn(bool on);
     // a sample was selected: show its waveform and, if previewing is on, play it once. Loading
     // happens in a thread; the sample shown last is kept, so selecting it again plays at once.
-    void preview(const std::string& path);
+    void preview(const std::string& path, bool hearAnyway = false);  // (hearAnyway: plays even with 🔊 off: the terminal)
     void playFrom(double fraction);          // preview the shown sample from `fraction` (0…1) of the way in
     void showPosition();                     // move the waveform's line with the preview
     void stopPreview();
@@ -218,9 +252,11 @@ public:
     std::function<void(const std::string& path)> openPreset;
     void presetsChanged();                   // presets saved, renamed or deleted: their list shown afresh
 
-    // the sample in the waveform
+    // the sample in the waveform, and what plays (♩ Sync: at the song's tempo and key)
     const std::string& shownPath() const { return shownPath_; }
     AudioPtr shownAudio() const { return shownAudio_; }
+    AudioPtr playedAudio() const { return playedAudio_ ? playedAudio_ : shownAudio_; }
+    const std::string& listTitle() const { return listTitle_; }  // similar sounds' title, while shown
 
 private:
     int generation_ = 0, previewGeneration_ = 0;
@@ -229,6 +265,12 @@ private:
     std::string shownPath_;
     int shownSr_ = 0;
     AudioPtr shownAudio_;
+    AudioPtr playedAudio_;                   // (♩ Sync's rendering of it)
+    std::string playedFor_;                  // (what it was rendered for: the path, the song's tempo and key)
+    bool hearAnyway_ = false;
+    std::string listTitle_;
+    std::unique_ptr<ui::Menu> filterMenu_, fileMenu_;
+    std::shared_ptr<std::atomic<bool>> similarCancel_;
     bool filling_ = false;                   // (fillFolderBox: no showFolder per item)
     std::shared_ptr<audio::PreviewVoice> voice_;  // the engine's voice while previewing
     int positionTimer_ = -1, searchTimer_ = -1;
@@ -236,7 +278,8 @@ private:
     std::shared_ptr<int> life_;              // posted results check it is still alive
     ui::Widget* stack_;
     void onIndexed(int generation, std::vector<explorer::Indexed> index);
-    void onPreviewLoaded(int generation, const std::string& path, AudioPtr audio);
+    void onPreviewLoaded(int generation, const std::string& path, AudioPtr audio, AudioPtr played,
+                         const std::string& playedFor, const std::string& what);
 };
 
 // The Explorer's dock (QDockWidget "Explorer", the main window's): a title bar with ✕ over the Explorer (`content`,

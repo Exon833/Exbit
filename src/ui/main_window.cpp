@@ -230,6 +230,7 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
     overview = add<Overview>(project, engine, timeline, scroll, prefs.overviewH);
     overview->resizedTo.connect([this](int h) { overviewResized(h); });
     explorer = new Explorer([this](const std::string& path) { timeline->addFile(path, timeline->cursor); }, engine);
+    explorer->project = &project;  // (♩ Sync: its tempo and key; This project: its samples)
     status = add<ui::StatusBar>();
     status->followHints(prefs.statusHints);  // (Options → Hints in the status bar)
     plugins->statusBar = status;

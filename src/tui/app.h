@@ -114,6 +114,8 @@ private:
     void moveFocus(int dir);
     bool transportKey(const Key& k);
     bool explorerKey(const Key& k);
+    std::string explorerPath(int i, bool* isDir = nullptr) const;
+    void explorerMenu();
     bool timelineKey(const Key& k);
     bool panelKey(const Key& k);
     void forward(const Key& k);  // to the main window (its shortcuts; the timeline's keys)
