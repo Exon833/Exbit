@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "plugins/plugin.h"
+#include "ui/commands.h"
 #include "ui/effect_window.h"
 #include "ui/explorer.h"
 #include "ui/lane_panel.h"
@@ -75,6 +76,27 @@ void MainWindow::setUpPresets() {
     learner->mixerMoved = [this](const TrackPtr& track) { showMixerOf(track); };
     learner->pluginMoved = [this](const SlotPtr&) { plugins->edited = true; };  // (its settings may differ from the saved)
     learner->inputReady = [this] { return midiInput && midiInput->hub.anyInputOpen(); };
+    // a button running a command (any of the command list's), and values sent back to the controller
+    learner->runCommand = [this](const std::string& id) { return commands && commands->run(id); };
+    learner->commandIds = [this] {
+        std::vector<std::string> ids;
+        if (commands)
+            for (auto& c : commands->list()) ids.push_back(c.id);
+        return ids;
+    };
+    learner->sendMidi = [this](const std::string& port, const std::vector<uint8_t>& bytes) {
+        const midi_ports::Port* p = midiInput ? midiInput->hub.find(port, false) : nullptr;
+        if (!p || !p->open) return false;
+        midiInput->hub.sendNow(p->slot, bytes.data(), (int)bytes.size());
+        return true;
+    };
+    learner->outputPorts = [this] {
+        std::vector<std::string> names;
+        if (midiInput)
+            for (auto& p : midiInput->hub.ports())
+                if (!p.input) names.push_back(p.key);
+        return names;
+    };
     midi_learn::setActive(learner.get());
     if (midiInput)
         midiInput->controlHook = [this](const midi_in::Event& e) {

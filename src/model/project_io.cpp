@@ -987,6 +987,19 @@ bool writeJson(const std::string& path, const Json& data, std::string& error) {
     return true;
 }
 
+std::string nextVersion(const std::string& path) {
+    std::string extension = util::extension(path), base = path.substr(0, path.size() - extension.size());
+    size_t underscore = base.rfind('_');
+    int number = 1;
+    std::string numeral = underscore == std::string::npos ? "" : base.substr(underscore + 1);
+    if (!numeral.empty() && numeral.size() < 9 && numeral.find_first_not_of("0123456789") == std::string::npos)
+        number = std::atoi(numeral.c_str()), base.resize(underscore);  // (Song_2: Song, 2)
+    std::string next;
+    do next = base + "_" + std::to_string(++number) + extension;
+    while (util::fileExists(next));
+    return next;
+}
+
 bool keepBackup(const std::string& path, std::string& backupPath, std::string& error, int kept) {
     backupPath.clear();
     if (!util::fileExists(path) || util::isDir(path)) return true;
@@ -1764,9 +1777,10 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
 Json describeMidiLinks(const Project& project) {
     Json out = Json::array();
     for (const MidiLink& link : project.midiLinks) {
-        if (!link.slot || link.param.empty()) continue;
+        if (link.command.empty() && (!link.slot || link.param.empty())) continue;
         Json track, plugin;
-        if (!link.track) {
+        if (!link.command.empty()) {
+        } else if (!link.track) {
             int fx = project.masterEffects.indexOf(link.slot);
             if (fx < 0) continue;  // (gone)
             track = Json("master");
@@ -1783,14 +1797,33 @@ Json describeMidiLinks(const Project& project) {
             else if (fx >= 0) plugin = Json(fx);
             else continue;
         }
-        out.push(Json::object({{"controller", Json(link.controller)},
-                               {"channel", Json(link.channel)},
-                               {"cc", Json(link.cc)},
-                               {"track", track},
-                               {"plugin", plugin},
-                               {"param", Json(link.param)}}));
+        Json entry = Json::object({{"controller", Json(link.controller)}, {"channel", Json(link.channel)}, {"cc", Json(link.cc)}});
+        if (link.command.empty()) {
+            entry.set("track", track);
+            entry.set("plugin", plugin);
+            entry.set("param", Json(link.param));
+        } else {
+            entry.set("command", Json(link.command));
+        }
+        // (the settings beyond an absolute CC: only when not the defaults, so such links save as before)
+        if (link.source != MidiLink::Control) entry.set("source", Json(MIDI_LINK_SOURCES[link.source]));
+        if (link.mode != MidiLink::Absolute) entry.set("mode", Json(MIDI_LINK_MODES[link.mode]));
+        if (link.minimum != 0 || link.maximum != 1) {
+            entry.set("min", Json(link.minimum));
+            entry.set("max", Json(link.maximum));
+        }
+        if (link.pickUp) entry.set("pickup", Json(true));
+        if (!link.feedbackPort.empty()) entry.set("feedback", Json(link.feedbackPort));
+        out.push(entry);
     }
     return out;
+}
+
+// a name's index in `names` (`count` of them); `fallback` when it isn't one (another version's)
+static int indexOfName(const char* const* names, int count, const std::string& name, int fallback) {
+    for (int i = 0; i < count; i++)
+        if (name == names[i]) return i;
+    return fallback;
 }
 
 std::vector<MidiLink> readMidiLinks(const Json& entries, const std::vector<TrackPtr>& tracks,
@@ -1805,6 +1838,17 @@ std::vector<MidiLink> readMidiLinks(const Json& entries, const std::vector<Track
         link.channel = (int)channel;
         link.cc = (int)cc;
         link.param = e.str("param");
+        link.command = e.str("command");
+        link.source = (MidiLink::Source)indexOfName(MIDI_LINK_SOURCES, 4, e.str("source"), MidiLink::Control);
+        link.mode = (MidiLink::Mode)indexOfName(MIDI_LINK_MODES, 6, e.str("mode"), MidiLink::Absolute);
+        double low = e.num("min", 0), high = e.num("max", 1);
+        if (low >= 0 && low <= 1 && high >= 0 && high <= 1) link.minimum = low, link.maximum = high;
+        link.pickUp = e.flag("pickup", false);
+        link.feedbackPort = e.str("feedback");
+        if (!link.command.empty()) {
+            out.push_back(link);
+            continue;
+        }
         const Json& plugin = e["plugin"];
         size_t i;
         if (e["track"].isString() && e["track"].toString() == "master") {

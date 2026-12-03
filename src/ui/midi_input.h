@@ -128,7 +128,8 @@ public:
 
     // recording MIDI: called with each note on / off as played (the pedal taken into account)
     std::function<void(const midi_in::Event&)> recorder;
-    // control changes are offered here first (GUI thread; MIDI learn: midi_learn.h): true = used, not played
+    // control changes, notes and pitch bend are offered here first (GUI thread; MIDI learn: midi_learn.h): true = used,
+    // not played
     std::function<bool(const midi_in::Event&)> controlHook;
     // MIDI clock and Start / Continue / Stop / Song Position from an input with Clock in (midi_sync.h)
     std::function<void(const midi_in::Event&)> realtime;

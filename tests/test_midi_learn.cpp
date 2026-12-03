@@ -15,6 +15,7 @@
 #include "audio/automation_write.h"
 #include "audio/synth/synth_lanes.h"
 #include "check.h"
+#include "gfx/image.h"
 #include "core/util.h"
 #include "effects/effects.h"
 #include "model/project_io.h"
@@ -99,7 +100,7 @@ void testLearning() {
     CHECK(learner.waiting() && learner.waitingFor() == "Bass \xe2\x80\xba EQ \xe2\x80\xba " + param);
     CHECK(!said.empty() && said.back().find("Esc cancels") != std::string::npos);
     CHECK(!learner.handle(cc(123, 0)) && learner.waiting());  // (all notes off: never learnt)
-    CHECK(!learner.handle(midi_in::Event::noteOn(60, 100)) && learner.waiting());
+    CHECK(!learner.handle(midi_in::Event::noteOff(60)) && learner.waiting());  // (a note let go: of one held before)
     CHECK(learner.handle(cc(74, 10, 2), "Knobs 49"));
     CHECK(!learner.waiting() && project.midiLinks.size() == 1);
     if (project.midiLinks.size() != 1) return;
@@ -386,6 +387,229 @@ void testSynthKnob() {
     CHECK(std::atomic_load(&t->synth) == before);
 }
 
+midi_in::Event bend(int value, int channel = 0) {
+    midi_in::Event e;
+    e.type = midi_in::Event::PitchBend;
+    e.channel = (uint8_t)channel;
+    e.bend = (int16_t)value;
+    return e;
+}
+
+// beyond absolute CCs: relative encoders (three codings), 14-bit CCs (learnt from the pair), pitch bend, notes
+// (toggle, momentary; the note-off taken too, through MIDI input's hook), a range (inverted too), pick-up
+void testControllerKinds() {
+    Project project;
+    TrackPtr t = project.addTrack(Kind::Audio);
+    t->name = "Bass";
+    midi_learn::Learner learner(project);
+    auto volume = [&] { return automation::controlValue(*t, "Volume"); };
+    auto linkOf = [&](const std::string& param) -> MidiLink& { return project.midiLinks[learner.linksOf(t->controls.get(), param)[0]]; };
+    // relative encoders: the value moves by the steps sent (1/127 each), whatever coding
+    learner.learn(t, t->controls, "Volume");
+    CHECK(learner.handle(cc(16, 1)) && project.midiLinks.size() == 1);
+    linkOf("Volume").mode = MidiLink::RelativeTwosComplement;
+    t->volumeDb = automation::volumeOf(0.5);
+    CHECK(learner.handle(cc(16, 3)));  // +3
+    CHECK_NEAR(volume(), 0.5 + 3 / 127.0, 0.004);
+    CHECK(learner.handle(cc(16, 126)));  // -2
+    CHECK_NEAR(volume(), 0.5 + 1 / 127.0, 0.004);
+    linkOf("Volume").mode = MidiLink::RelativeBinaryOffset;
+    CHECK(learner.handle(cc(16, 60)));  // -4
+    CHECK_NEAR(volume(), 0.5 - 3 / 127.0, 0.004);
+    linkOf("Volume").mode = MidiLink::RelativeSignBit;
+    CHECK(learner.handle(cc(16, 2)) && learner.handle(cc(16, 65)));  // +2, -1
+    CHECK_NEAR(volume(), 0.5 - 2 / 127.0, 0.004);
+    CHECK(midi_learn::relativeSteps(MidiLink::RelativeSignBit, 70) == -6 &&
+          midi_learn::relativeSteps(MidiLink::RelativeBinaryOffset, 64) == 0 &&
+          midi_learn::relativeSteps(MidiLink::RelativeTwosComplement, 64) == -64);
+    // a range: the knob's travel over half the parameter, upside down
+    linkOf("Volume").mode = MidiLink::Absolute;
+    linkOf("Volume").minimum = 0.75, linkOf("Volume").maximum = 0.25;
+    CHECK(learner.handle(cc(16, 0)));
+    CHECK_NEAR(volume(), 0.75, 0.002);
+    CHECK(learner.handle(cc(16, 127)));
+    CHECK_NEAR(volume(), 0.25, 0.002);
+
+    // 14-bit: CC 1 then CC 33 at once while learning make a 14-bit link; both halves move it
+    learner.learn(t, t->controls, "Pan");
+    CHECK(learner.handle(cc(1, 64)) && learner.handle(cc(33, 0)));
+    CHECK(project.midiLinks.size() == 2 && linkOf("Pan").source == MidiLink::Control14 && linkOf("Pan").cc == 1);
+    CHECK(learner.handle(cc(1, 127)) && learner.handle(cc(33, 127)));
+    CHECK(t->pan == 1);
+    CHECK(learner.handle(cc(1, 64)) && learner.handle(cc(33, 0)));
+    CHECK_NEAR(t->pan, 0.0, 0.01);
+    CHECK(midi_learn::controlName(linkOf("Pan")).find("14-bit") != std::string::npos);
+    // a lone CC 2 stays a 7-bit link (its pair never came)
+    learner.learn(t, t->controls, "Pan");
+    CHECK(learner.handle(cc(2, 0)) && learner.handle(cc(7, 0)) == false);
+    CHECK(linkOf("Pan").source == MidiLink::Control && linkOf("Pan").cc == 2);
+
+    // pitch bend learnt; it sets the whole range
+    learner.learn(t, t->controls, "Pan");
+    CHECK(learner.handle(bend(8191, 3)));
+    CHECK(linkOf("Pan").source == MidiLink::PitchBend && linkOf("Pan").channel == 3);
+    CHECK(learner.handle(bend(-8192, 3)) && t->pan == -1);
+    CHECK(!learner.handle(bend(0, 4)));  // (another channel)
+
+    // notes, through MIDI input: toggle (the note-off taken too, never played), then momentary
+    audio::Engine engine(project);
+    midi_input::MidiInput input(engine, project, [] { return TrackPtr(); }, nullptr);
+    input.controlHook = [&](const midi_in::Event& e) { return learner.handle(e, "Pads"); };
+    learner.learn(t, t->controls, "Pan");
+    input.handle(midi_in::Event::noteOn(36, 100, 9));
+    input.handle(midi_in::Event::noteOff(36, 9));
+    CHECK(input.log.empty() && linkOf("Pan").source == MidiLink::Note && linkOf("Pan").mode == MidiLink::Toggle);
+    t->pan = -1;
+    input.handle(midi_in::Event::noteOn(36, 100, 9));
+    CHECK(t->pan == 1);
+    input.handle(midi_in::Event::noteOff(36, 9));
+    CHECK(t->pan == 1);
+    input.handle(midi_in::Event::noteOn(36, 100, 9));
+    CHECK(t->pan == -1);
+    linkOf("Pan").mode = MidiLink::Momentary;
+    input.handle(midi_in::Event::noteOn(36, 100, 9));
+    CHECK(t->pan == 1);
+    input.handle(midi_in::Event::noteOff(36, 9));
+    CHECK(t->pan == -1);
+    input.handle(midi_in::Event::noteOn(37, 100, 9));  // (another note still plays)
+    CHECK(input.log.size() == 1);
+    CHECK(midi_learn::controlName(linkOf("Pan")).find("Note") != std::string::npos);
+
+    // pick-up: a knob far from the value moves nothing until it reaches it (or passes it)
+    MidiLink& v = linkOf("Volume");
+    v.minimum = 0, v.maximum = 1;
+    CHECK(learner.handle(cc(16, 5)));  // (the knob near the bottom)
+    v.pickUp = true;
+    t->volumeDb = automation::volumeOf(0.5);
+    CHECK(learner.handle(cc(16, 10)));  // (taken, but far away)
+    CHECK_NEAR(volume(), 0.5, 0.002);
+    CHECK(learner.handle(cc(16, 40)));
+    CHECK_NEAR(volume(), 0.5, 0.002);
+    CHECK(learner.handle(cc(16, 70)));  // passed it: picked up
+    CHECK_NEAR(volume(), 70 / 127.0, 0.002);
+    CHECK(learner.handle(cc(16, 20)));  // and follows from then on
+    CHECK_NEAR(volume(), 20 / 127.0, 0.002);
+    t->volumeDb = automation::volumeOf(0.9);  // moved elsewhere (its fader): to be picked up again
+    CHECK(learner.handle(cc(16, 25)));
+    CHECK_NEAR(volume(), 0.9, 0.002);
+    CHECK(learner.handle(cc(16, 115)));  // (within a step of it)
+    CHECK_NEAR(volume(), 115 / 127.0, 0.002);
+}
+
+// a controller's button runs a command (the command list's ids); values are sent back to the controller (feedback)
+void testCommandsAndFeedback() {
+    Project project;
+    TrackPtr t = project.addTrack(Kind::Audio);
+    midi_learn::Learner learner(project);
+    std::vector<std::string> ran;
+    learner.runCommand = [&](const std::string& id) { return ran.push_back(id), true; };
+    learner.learnCommand("Transport/Play");
+    CHECK(learner.waitingFor().find("Play") != std::string::npos);
+    CHECK(learner.handle(midi_in::Event::noteOn(40, 100)));
+    CHECK(project.midiLinks.size() == 1 && project.midiLinks[0].command == "Transport/Play");
+    CHECK(midi_learn::present(project, project.midiLinks[0]));
+    CHECK(ran.empty());  // (the learning press doesn't run it)
+    CHECK(learner.handle(midi_in::Event::noteOff(40)) && ran.empty());
+    CHECK(learner.handle(midi_in::Event::noteOn(40, 100)) && ran.size() == 1 && ran[0] == "Transport/Play");
+    // a CC button: runs when pressed (127), not when let go (0) nor held
+    learner.learnCommand("Markers/Next marker");
+    CHECK(learner.handle(cc(20, 127)) && learner.handle(cc(20, 0)));
+    CHECK(learner.handle(cc(20, 127)) && learner.handle(cc(20, 127)) && learner.handle(cc(20, 0)));
+    CHECK(ran.size() == 2 && ran[1] == "Markers/Next marker");
+    CHECK(midi_learn::targetName(project, project.midiLinks[1]).find("Next marker") != std::string::npos);
+
+    // feedback: the value to the controller's output, when it changes (from anywhere), once
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> sent;
+    learner.sendMidi = [&](const std::string& port, const std::vector<uint8_t>& bytes) {
+        return sent.push_back({port, bytes}), true;
+    };
+    learner.learn(t, t->controls, "Pan");
+    learner.handle(cc(10, 64, 2), "Knobs");
+    CHECK(project.midiLinks.back().feedbackPort == "Knobs");  // (by default: the output of the same name)
+    sent.clear();
+    t->pan = 1;
+    learner.sendFeedback();
+    CHECK(sent.size() == 1 && sent[0].first == "Knobs" &&
+          (sent[0].second == std::vector<uint8_t>{0xB2, 10, 127}));
+    learner.sendFeedback();
+    CHECK(sent.size() == 1);  // (unchanged: not sent again)
+    t->pan = -1;
+    learner.sendFeedback();
+    CHECK(sent.size() == 2 && sent[1].second[2] == 0);
+    project.midiLinks.back().feedbackPort.clear();  // (off)
+    t->pan = 0;
+    learner.sendFeedback();
+    CHECK(sent.size() == 2);
+}
+
+// the new settings saved and read back; a link to a command; older links read as absolute CCs
+void testSavingKinds() {
+    Project project;
+    TrackPtr t = project.addTrack(Kind::Audio);
+    midi_learn::Learner learner(project);
+    MidiLink a;
+    a.track = t, a.slot = t->controls, a.param = "Volume", a.cc = 5, a.channel = 1;
+    a.source = MidiLink::Control14, a.mode = MidiLink::RelativeBinaryOffset, a.minimum = 0.25, a.maximum = 0.5;
+    a.pickUp = true, a.feedbackPort = "Out port";
+    learner.add(a);
+    MidiLink b;
+    b.command = "Edit/Undo", b.source = MidiLink::Note, b.cc = 60, b.mode = MidiLink::Momentary;
+    learner.add(b);
+    learner.add(b);  // (the same command again: replaced)
+    CHECK(project.midiLinks.size() == 2);
+    Json saved = project_io::describeMidiLinks(project);
+    CHECK(saved.size() == 2);
+    std::vector<MidiLink> read = project_io::readMidiLinks(saved, *project.tracks, *project.masterEffects);
+    CHECK(read.size() == 2);
+    if (read.size() == 2) {
+        CHECK(read[0].source == MidiLink::Control14 && read[0].mode == MidiLink::RelativeBinaryOffset &&
+              read[0].minimum == 0.25 && read[0].maximum == 0.5 && read[0].pickUp && read[0].feedbackPort == "Out port" &&
+              read[0].slot == t->controls);
+        CHECK(read[1].command == "Edit/Undo" && read[1].source == MidiLink::Note && read[1].cc == 60 &&
+              read[1].mode == MidiLink::Momentary && !read[1].slot);
+    }
+    Json old = Json::parse("[{\"cc\": 5, \"channel\": 0, \"track\": 0, \"plugin\": \"track\", \"param\": \"Pan\","
+                           " \"source\": \"something new\", \"mode\": 99, \"min\": -3}]");
+    read = project_io::readMidiLinks(old, *project.tracks, *project.masterEffects);
+    CHECK(read.size() == 1 && read[0].source == MidiLink::Control && read[0].mode == MidiLink::Absolute &&
+          read[0].minimum == 0 && read[0].maximum == 1 && !read[0].pickUp && read[0].feedbackPort.empty());
+    // a plain link saves as before (no new fields)
+    project.midiLinks.clear();
+    MidiLink plain;
+    plain.track = t, plain.slot = t->controls, plain.param = "Pan", plain.cc = 10;
+    learner.add(plain);
+    Json one = project_io::describeMidiLinks(project).items()[0];
+    CHECK(!one.has("source") && !one.has("mode") && !one.has("min") && !one.has("pickup") && !one.has("feedback"));
+
+    // the links window: a link's settings, changed there
+    project.midiLinks.push_back(a);
+    midi_learn::LinksDialog d(nullptr, learner);
+    CHECK(d.list->count() == 2);
+    d.list->setCurrentRow(1);
+    d.showSelected();
+    CHECK(d.source->currentIndex() == (int)MidiLink::Control14 && d.pickUp->isChecked());
+    d.mode->setCurrentIndex(d.mode->findData((int)MidiLink::Absolute));
+    d.maximum->setValue(100);
+    d.pickUp->setChecked(false);
+    CHECK(project.midiLinks[1].mode == MidiLink::Absolute && project.midiLinks[1].maximum == 1.0 &&
+          !project.midiLinks[1].pickUp);
+    // a 7-bit CC offers every mode; a note only the buttons'
+    project.midiLinks[1].source = MidiLink::Control;
+    d.showSelected();
+    CHECK(d.mode->count() == 6 && d.pickUp->isEnabled());
+    d.source->setCurrentIndex(d.source->findData((int)MidiLink::Note));
+    CHECK(project.midiLinks[1].source == MidiLink::Note && project.midiLinks[1].mode == MidiLink::Toggle);
+    CHECK(d.mode->count() == 2 && !d.pickUp->isEnabled() && d.list->currentRow() == 1);
+    // its picture (build/ui-samples/midi-learn/links-dialog.png)
+    d.showWindow();
+    ui::App::get().doLayouts();
+    d.update();
+    ui::App::get().tick();
+    util::makeDirs("build/ui-samples/midi-learn");
+    CHECK(savePng("build/ui-samples/midi-learn/links-dialog.png", d.framebuffer()));
+    d.hideWindow();
+}
+
 int main() {
     scratch = util::absolutePath("build/tests/midi-learn-scratch");
     util::makeDirs(scratch);
@@ -396,5 +620,8 @@ int main() {
     testPluginAndInput();
     testWritingAutomation();
     testSynthKnob();
+    testControllerKinds();
+    testCommandsAndFeedback();
+    testSavingKinds();
     TEST_MAIN_END();
 }

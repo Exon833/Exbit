@@ -71,12 +71,15 @@ extends; that program is in the repository's history.
   processor core at once, with each track's CPU use shown; several armed tracks recorded at once (each from its own input), input monitoring
   (In / Auto / Off, a low-latency mode), punch in and out, MIDI round the loop (Merge or Takes); recording with count-in and a
   measurable recording offset; freeze and bounce; render to WAV, FLAC, MP3 or OGG with peak or
-  loudness normalizing; stems; level meters with peak and RMS, peak hold and clip lights; LUFS and true
+  loudness normalizing, any sample rate, mono, TPDF dither and the tail rung out, cut or wrapped round (also from the
+  command line: `exbit --render song.json`); stems (all or the selected tracks, with or without the returns' and
+  master's effects); a cue output for pre-listening (Options → Cue output: the Explorer's preview and the metronome on
+  another pair); level meters with peak and RMS, peak hold and clip lights; LUFS and true
   peak (dBTP) on the master; solo safe (right-click S) and exclusive solo (Alt-click S); automation kept in
   time behind plugins that add delay; a master scope.
 - **Presets and MIDI learn**: save and recall an effect's or instrument's settings, or a whole track's
   chain; compare two settings of one effect (Now / Kept); link any knob to a MIDI controller's knob.
-- **Projects**: templates, recent projects, backups of what each save replaces, autosave with crash
+- **Projects**: templates, recent projects, Save new version (Song_2, Song_3…: Ctrl+Alt+S), backups of what each save replaces, autosave with crash
   recovery, Ableton Live set import; missing samples found by one folder search (File → Find missing samples…);
   Collect and save; a project and its samples in one archive (File → Save as archive…, opened by File →
   Open); samples decoded on every core.
@@ -158,7 +161,11 @@ saturation, bit-crusher and utility:
   MIDI controller…, then turn a knob on the controller: from then on it moves that knob (Escape
   cancels). One controller knob can move several. Options → MIDI controller links… lists them, to
   remove some. Links are saved with the project. Moved this way, a knob writes its armed automation
-  lane and moves its modulation base like a turn by hand.
+  lane and moves its modulation base like a turn by hand. Pads and buttons (notes: toggle or momentary), 14-bit
+  controls (CC n with n + 32), the pitch wheel and endless encoders (relative: two's complement, binary offset or
+  sign bit) can be learnt too; each link has a range (inverted when upside down), Pick up (the knob takes over only
+  once it reaches the value) and feedback to the controller's output (motor faders, LED rings). In that window,
+  Link a command… puts any command (play, record, next marker, undo…) on a button or pad.
 
 ## Fades, sends, automation, loop recording, history and hints
 

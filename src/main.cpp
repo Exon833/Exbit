@@ -2,6 +2,7 @@
 //
 //   exbit --tui [...]          the same in the terminal, by the keyboard alone (tui/app.h): no window
 //                                system needed
+//   exbit --render <project>   its mix (or stems) to a file, no window (ui/render_cli.h)
 //   exbit --probe <listfile>   the background plugin probe's child process (plugins/probe.h): finds
 //                                out the kinds of the plugins listed, without touching the display
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include "ui/autosave.h"
 #include "ui/main_window.h"
 #include "ui/preferences.h"
+#include "ui/render_cli.h"
 #include "ui/plugin_host.h"
 #include "ui/test_script.h"
 #include "ui/timeline.h"
@@ -33,10 +35,21 @@ int main(int argc, char** argv) {
     }
     if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
         printf("usage: exbit [--tui] [project.json | audio and MIDI files to add...]\n"
+               "       exbit --render <project.json> [options]  (exbit --render --help: the options)\n"
                "  --tui  run in the terminal, by the keyboard alone (no window system needed)\n");
         return 0;
     }
     if (argc >= 2 && std::strcmp(argv[1], "--tui") == 0) return tui::run(std::vector<std::string>(argv + 2, argv + argc));
+    if (argc >= 2 && std::strcmp(argv[1], "--render") == 0) {  // (no window: ui/render_cli.h)
+        bool diagnostics = util::debug();
+        plat::initWithoutDisplay();
+        ui::App::get().initHeadless();
+        util::setDebug(diagnostics);  // (initHeadless turns them off, for the tests)
+        int rc = render_cli::run(std::vector<std::string>(argv + 2, argv + argc));
+        ui::App::get().collectGarbage();
+        plat::shutdown();
+        return rc;
+    }
     if (util::debug()) setenv("EXBIT_WINE_TRACE", "1", 0);  // (the Wine host's diagnostics too)
 
     ui::App& app = ui::App::get();

@@ -15,6 +15,7 @@
 #include "paths.h"
 #include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/layout.h"
+#include "ui/toolkit/menu.h"
 #include "ui/toolkit/style.h"
 
 namespace autosave {
@@ -92,6 +93,24 @@ std::vector<LeftBehind> leftBehind(const std::string& root) {
     return found;
 }
 
+int intervalMinutes() { return std::max(1, std::min(60, settings::get(MINUTES_KEY).toInt(1))); }
+
+int backupsKept() { return std::max(1, std::min(100, settings::get(BACKUPS_KEY).toInt(project_io::BACKUPS_KEPT))); }
+
+void fillMenu(ui::Menu* menu) {
+    menu->clear();
+    menu->addSection("Autosave every");
+    for (int minutes : {1, 2, 5, 10, 15})
+        menu->addCheckable(minutes == 1 ? std::string("Minute") : std::to_string(minutes) + " minutes",
+                           intervalMinutes() == minutes, [minutes](bool) { settings::set(MINUTES_KEY, minutes); })
+            ->tooltip = "Unsaved changes are kept for crash recovery this often";
+    menu->addSection("Backups kept of each project");
+    for (int kept : {5, 10, 20, 50})
+        menu->addCheckable(std::to_string(kept) + (kept == project_io::BACKUPS_KEPT ? " (the default)" : ""),
+                           backupsKept() == kept, [kept](bool) { settings::set(BACKUPS_KEY, kept); })
+            ->tooltip = "Each save keeps the version it replaces (File → Open a backup…); the oldest beyond this go";
+}
+
 // --------------------------------------------------------------------------------------------
 
 Autosave::Autosave(Host host, const std::string& root, bool timer)
@@ -99,7 +118,9 @@ Autosave::Autosave(Host host, const std::string& root, bool timer)
     if (timer) {
         std::weak_ptr<bool> alive = alive_;
         timer_ = ui::App::get().every(AUTOSAVE_S * 1000, [this, alive] {
-            if (!alive.expired()) tick();
+            if (alive.expired() || ++minutes_ < intervalMinutes()) return;  // (every that many minutes: SETTINGS)
+            minutes_ = 0;
+            tick();
         });
     }
 }

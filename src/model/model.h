@@ -658,12 +658,29 @@ extern std::function<AudioPtr(const Track& track, const std::vector<Note>& notes
 // GUI thread only (the audio thread never reads them). Saved with the project by track index, plugin and
 // parameter name (project_io), only when there are any.
 struct MidiLink {
+    // what the controller sends: a control change (7-bit; 14-bit: `cc` 0-31 its coarse half, cc + 32 its fine half),
+    // a note (a pad, a button) or the pitch bend
+    enum Source : uint8_t { Control, Control14, Note, PitchBend };
+    // how a value moves the parameter: absolute (the knob's position); relative (an endless encoder's steps, in one of
+    // the three codings controllers use); a button: Toggle flips it between minimum and maximum, Momentary holds it
+    // at maximum while pressed
+    enum Mode : uint8_t { Absolute, RelativeTwosComplement, RelativeBinaryOffset, RelativeSignBit, Toggle, Momentary };
     std::string controller;  // the MIDI input it was learned from (shown in the list; any input moves it)
     int channel = 0;         // 0-15
-    int cc = 0;              // the control change number, 0-127
+    int cc = 0;              // the control change number, or the note number, 0-127 (pitch bend: unused)
+    Source source = Control;
+    Mode mode = Absolute;
+    double minimum = 0, maximum = 1;  // the part of the parameter's range (0…1) it moves over; maximum < minimum: inverted
+    bool pickUp = false;     // takeover: an absolute control moves the parameter only once it reaches its value
+    std::string feedbackPort;  // the MIDI output its value is sent back to (motor faders, LED rings); "": none
+    std::string command;     // set: a command (ui/commands.h id, "Transport/Play") it runs when pressed, instead
     TrackPtr track;          // the track holding the parameter; null: the master's effects
     SlotPtr slot;            // one of its plugins (instrument, rack instrument, effect), or its `controls` (Volume / Pan)
     std::string param;       // the parameter's name (as automation names it)
+    // (while running, not saved: ui/midi_learn.cpp)
+    double lastPosition = -1, lastApplied = -1;  // the control's last position (0…1); the value it last set
+    bool pickedUp = false, pressed = false;
+    int coarse = 0, lastSent = -1;               // a 14-bit control's coarse half; the value last sent back
 };
 
 // --- the project ---
