@@ -464,7 +464,11 @@ static void testAutomation() {
         CHECK(shown == (std::vector<std::string>{"Filter 1 Cutoff", "Filter 2 Cutoff"}) ||
               std::count(shown.begin(), shown.end(), "Filter 1 Cutoff") == 1);
         d.search->setText("");
-        CHECK(d.list->count() == 2 + subsynth::LANES);
+        // (the track's Volume, Pan and Mute, then the synth's lanes)
+        CHECK(d.list->count() == 3 + subsynth::LANES);
+        bool muteListed = false;
+        for (int i = 0; i < d.list->count(); ++i) muteListed |= d.list->item(i).data == automation::MUTE;
+        CHECK(muteListed);
         savePicture(d, "automate-all");
     }
     auto lane = std::make_shared<Automation>();

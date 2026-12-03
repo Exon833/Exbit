@@ -222,7 +222,7 @@ static void testTerminal() {
     dlg->pads[0]->setFocus();
     d.keys({});
     d.picture("pad-tracks-pad-kit");
-    CHECK(d.shows("C2  -> Kick"));
+    CHECK(d.shows("C2 -> Kick"));
     // (the pad menu: Load sample…, Clear, Choke group, Output, Pads to tracks: Output's submenu, then The kit)
     // (the menu waits in a loop of its own: looked at there after each key)
     bool sawOutput = false;

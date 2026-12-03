@@ -103,8 +103,9 @@ bool PadView::listRows(std::vector<std::string>& rows, int& current) const {
     const Pad& p = kit->pads[(size_t)i];
     rows.push_back(std::to_string(i + 1) + " " + (p.empty() || !p.sound.sample ? "empty" : p.sound.sample->name));
     TrackPtr own = pad_tracks::trackOf(*dialog_->track, i);
-    rows.push_back("  " + sampler_dialog::noteName(p.note) + (p.choke ? "  choke " + std::to_string(p.choke) : "") +
-                   (own ? "  -> " + own->name : ""));
+    // (single spaces: the pad's cell in the terminal is narrow, and its track's name must still show)
+    rows.push_back("  " + sampler_dialog::noteName(p.note) + (p.choke ? " choke " + std::to_string(p.choke) : "") +
+                   (own ? " -> " + own->name : ""));
     current = dialog_->selected == i ? 0 : -1;
     return true;
 }
