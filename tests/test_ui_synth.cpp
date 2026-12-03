@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "audio/automation.h"
 #include "audio/automation_write.h"
 #include "audio/engine.h"
 #include "audio/metering.h"

@@ -295,6 +295,7 @@ void testNewVersion() {
 int main() {
     std::string scratch = util::absolutePath(TMP);
     util::makeDirs(scratch);
+    util::removeFile(util::joinPath(scratch, "settings.json"));  // (each run from the defaults: not the last run's choices)
     settings::setPath(util::joinPath(scratch, "settings.json"));
     ui::App::get().initHeadless();
     testPieces();
