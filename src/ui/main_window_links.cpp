@@ -122,6 +122,8 @@ void MainWindow::setUpMidi() {
     setUpMidiPorts();  // (Options → MIDI ports…: main_window_midi.cpp)
     // while recording MIDI, every note played (the pedal taken into account) goes to the take
     midiInput->recorder = [this](const midi_in::Event& e) {
+        for (auto& [clip, editor] : midiEditors)  // (step input: MidiEditor::stepNote)
+            if (editor->stepInput) editor->stepNote(e.data1, e.type == midi_in::Event::NoteOn ? e.data2 : 0);
         if (!recording->recordingMidi()) return;
         // (each armed track records what its MIDI input lets through: All, or that port and channel)
         std::string port = midiInput->portName(e.port);

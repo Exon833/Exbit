@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <random>
+#include <set>
 #include <vector>
 
 #include "check.h"
@@ -45,11 +46,14 @@ bool sane(const std::vector<Note>& in, const Result& r) {
     for (size_t k = 0; k < r.notes.size(); ++k) {
         const Note& n = r.notes[k];
         if (n.start < 0 || n.end - n.start < MIN_LEN - 1e-12) return false;
-        if (r.from[k] < 0 || r.from[k] >= (int)in.size()) return false;
+        if (r.from[k] < -1 || r.from[k] >= (int)in.size()) return false;  // (-1: a note a generator made)
         if (n.velocity < 1 || n.velocity > 127) return false;
     }
     return true;
 }
+
+// equal to within rounding
+bool near(double a, double b) { return std::fabs(a - b) < 1e-9; }
 
 double seconds(std::chrono::steady_clock::time_point t0) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -347,6 +351,188 @@ static void testHundredThousand() {
     CHECK(overlaps == 0);
 }
 
+// --- reverse, invert, stretch, rotate, select ---
+static void testTransforms() {
+    std::vector<Note> ns = {note(0, 0.5, 60, 90), note(1, 2, 64, 100), note(3, 3.25, 67, 110), note(5, 6, 50)};
+    std::vector<int> three = {0, 1, 2};
+    Params p;
+    p.tool = Tool::Reverse;
+    Result r = apply(ns, three, p);
+    CHECK(sane(ns, r) && r.notes.size() == 4);
+    std::vector<Note> rev = sorted(r);  // (mirrored inside 0 … 3.25: the last first)
+    CHECK((int)rev[0].pitch == 67 && near(rev[0].start, 0.0) && near(rev[0].end, 0.25));
+    CHECK((int)rev[1].pitch == 64 && near(rev[1].start, 1.25) && near(rev[1].end, 2.25));
+    CHECK((int)rev[2].pitch == 60 && near(rev[2].start, 2.75) && near(rev[2].end, 3.25));
+    CHECK((int)rev[3].pitch == 50 && rev[3].start == 5);  // (not a target: as it was)
+    // invert: mirrored between the lowest and highest (60 … 67), then onto the scale
+    p.tool = Tool::Invert;
+    std::vector<Note> inv = sorted(apply(ns, three, p));
+    CHECK((int)inv[0].pitch == 67 && (int)inv[1].pitch == 63 && (int)inv[2].pitch == 60);
+    p.scale = {0, 2, 4, 5, 7, 9, 11};
+    inv = sorted(apply(ns, three, p));
+    CHECK((int)inv[1].pitch == 62);  // (63 isn't in C major: the lower of the nearest)
+    // stretch ×2 and ÷2 from the first start
+    p.tool = Tool::Stretch;
+    p.factor = 2;
+    std::vector<Note> twice = sorted(apply(ns, {1, 2}, p));
+    CHECK(near(twice[1].start, 1) && near(twice[1].end, 3));
+    CHECK((int)twice[3].pitch == 67 && near(twice[3].start, 5) && near(twice[3].end, 5.5));  // (after the 50 at 5)
+    p.factor = 0.5;
+    std::vector<Note> half = sorted(apply(ns, {1, 2}, p));
+    CHECK(near(half[2].start, 2) && near(half[2].end, 2.125));
+    p.factor = 1e-9;  // (never shorter than MIN_LEN)
+    CHECK(sane(ns, apply(ns, all(ns), p)));
+    // rotate inside 0 … 4: the note at 3 moved a step (1) later wraps round to 0
+    Result rot = rotate(ns, three, 1.0, 0, 4);
+    CHECK(sane(ns, rot));
+    std::vector<Note> rs = sorted(rot);
+    CHECK((int)rs[0].pitch == 67 && near(rs[0].start, 0) && near(rs[0].end, 0.25));
+    CHECK((int)rs[1].pitch == 60 && near(rs[1].start, 1));
+    Result back = rotate(rot.notes, all(rot.notes), -1.0, 0, 4);
+    std::vector<Note> bs = sorted(back);
+    CHECK(near(bs[0].start, 0) && (int)bs[0].pitch == 60 && near(bs[2].start, 3));
+    CHECK(rotate(ns, three, 1.0, 2, 2).notes.size() == ns.size());  // (an empty span: nothing moves)
+    // select: pitch, velocity, every second, on or off the beat (a beat a second)
+    Params s;
+    s.lowPitch = 60;
+    s.highPitch = 66;
+    CHECK((select(ns, all(ns), s) == std::vector<int>{0, 1}));
+    s.lowVelocity = 95;
+    CHECK((select(ns, all(ns), s) == std::vector<int>{1}));
+    Params every;
+    every.everyNth = 2;
+    CHECK((select(ns, all(ns), every) == std::vector<int>{0, 2}));
+    Params beats;
+    beats.onGrid = [](double t) { return std::nearbyint(t); };
+    beats.where = 1;
+    CHECK((select(ns, all(ns), beats) == std::vector<int>{0, 1, 2, 3}));
+    std::vector<Note> off = {note(0.5, 1, 60), note(1, 2, 60)};
+    beats.where = 2;
+    CHECK((select(off, all(off), beats) == std::vector<int>{0}));
+    CHECK(select(ns, {}, s).empty() && select(ns, {-1, 99}, s).empty());
+    // Select changes nothing
+    s.tool = Tool::Select;
+    Result same = apply(ns, all(ns), s);
+    CHECK(same.notes.size() == ns.size());
+    for (size_t k = 0; k < same.notes.size() && k < ns.size(); ++k)
+        CHECK(same.from[k] == (int)k && same.notes[k].start == ns[k].start && same.notes[k].pitch == ns[k].pitch);
+}
+
+// --- the generators ---
+static std::vector<int> stepsOf(const std::vector<Note>& ns, double stepS) {
+    std::vector<int> out;
+    for (const Note& n : ns) out.push_back((int)std::lround(n.start / stepS));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+static void testGenerators() {
+    Params p;
+    p.fromS = 0;
+    p.toS = 2;
+    p.stepS = 0.125;  // (16 steps)
+    p.tool = Tool::Euclidean;
+    p.pitch = 36;
+    p.steps = 8;
+    p.pulses = 3;
+    std::vector<Note> e = generate(p);
+    CHECK((stepsOf(e, 0.125) == std::vector<int>{0, 3, 6, 8, 11, 14}));  // (the tresillo, twice)
+    for (const Note& n : e) CHECK((int)n.pitch == 36 && n.velocity == 100 && n.end > n.start && n.end <= 2 + 1e-9);
+    p.rotation = 1;
+    CHECK((stepsOf(generate(p), 0.125) == std::vector<int>{2, 5, 7, 10, 13, 15}));
+    p.rotation = 0;
+    p.steps = 4;  // fill every 4 steps: one pulse in 4
+    p.pulses = 1;
+    CHECK((stepsOf(generate(p), 0.125) == std::vector<int>{0, 4, 8, 12}));
+    p.pulses = 99;  // (more pulses than steps: every step)
+    CHECK(generate(p).size() == 16);
+    p.pulses = 0;
+    CHECK(generate(p).empty());
+    // rhythm: a seeded pattern of `steps` with `pulses` hits, repeated
+    p.tool = Tool::Rhythm;
+    p.steps = 8;
+    p.pulses = 3;
+    p.seed = 5;
+    std::vector<int> a = stepsOf(generate(p), 0.125);
+    CHECK(a == stepsOf(generate(p), 0.125) && a.size() == 6);
+    for (size_t k = 0; k < 3 && a.size() == 6; ++k) CHECK(a[k] + 8 == a[k + 3]);
+    p.seed = 6;
+    bool differs = false;
+    for (uint32_t s = 6; s < 12 && !differs; ++s) {
+        p.seed = s;
+        differs = stepsOf(generate(p), 0.125) != a;
+    }
+    CHECK(differs);
+    // seed: random notes in the range and the scale, the same for the same seed
+    std::set<int> cMajor = {0, 2, 4, 5, 7, 9, 11};
+    p.tool = Tool::Seed;
+    p.pitch = 60;
+    p.range = 12;
+    p.scale = {};  // (none: C major)
+    p.density = 0.5;
+    std::vector<Note> sd = generate(p), sd2 = generate(p);
+    CHECK(sd.size() == sd2.size() && !sd.empty() && sd.size() < 16);
+    for (size_t k = 0; k < sd.size() && k < sd2.size(); ++k) CHECK(sd[k].pitch == sd2[k].pitch && sd[k].start == sd2[k].start);
+    for (const Note& n : sd) CHECK(n.pitch >= 60 && n.pitch <= 72 && cMajor.count((int)n.pitch % 12) && n.end <= 2 + 1e-9);
+    p.scale = {9, 11, 0, 2, 4, 5, 7};  // (A minor: the same classes)
+    p.density = 1;
+    CHECK(generate(p).size() == 16);
+    // shape: rising, on the scale, a note a step
+    p.tool = Tool::Shape;
+    p.contour = Contour::Rise;
+    std::vector<Note> rise = generate(p);
+    CHECK(rise.size() == 16 && (int)rise.front().pitch == 60 && (int)rise.back().pitch == 72);
+    for (size_t k = 1; k < rise.size(); ++k) CHECK(rise[k].pitch >= rise[k - 1].pitch);
+    for (const Note& n : rise) CHECK(cMajor.count((int)n.pitch % 12));
+    p.contour = Contour::Arch;
+    std::vector<Note> arch = generate(p);
+    CHECK(arch.size() == 16 && arch[8].pitch > arch[0].pitch && arch[8].pitch > arch[15].pitch);
+    p.contour = Contour::Walk;
+    std::vector<Note> walk = generate(p);
+    for (const Note& n : walk) CHECK(n.pitch >= 60 && n.pitch <= 72);
+    // stacks: a chord a bar (2 s: a bar of 4 beats at 0.5 s), in the scale, voice-led
+    p.tool = Tool::Stacks;
+    p.toS = 8;
+    p.chordNotes = 3;
+    p.pitch = 48;
+    std::vector<Note> st = generate(p);
+    CHECK(st.size() == 12);
+    for (const Note& n : st) CHECK(cMajor.count((int)n.pitch % 12) && std::fmod(n.start, 2.0) < 1e-9 && n.end - n.start > 1.5);
+    // riff: in the range and the scale, reproducible, not just one pitch
+    p.tool = Tool::Riff;
+    p.toS = 4;
+    p.pitch = 60;
+    p.range = 12;
+    std::vector<Note> riff = generate(p), riff2 = generate(p);
+    CHECK(!riff.empty() && riff.size() == riff2.size());
+    std::set<int> pitches;
+    for (const Note& n : riff) {
+        CHECK(n.pitch >= 60 && n.pitch <= 72 && cMajor.count((int)n.pitch % 12) && n.end <= 4 + 1e-9);
+        pitches.insert((int)n.pitch);
+    }
+    CHECK(pitches.size() >= 3);
+    // through apply: the targets replaced, the others kept, the new notes `from` -1; capped
+    std::vector<Note> ns = {note(0, 1, 40), note(1, 2, 41)};
+    p.tool = Tool::Euclidean;
+    p.pitch = 36;
+    p.toS = 2;
+    p.steps = 4;
+    p.pulses = 1;
+    Result r = apply(ns, {1}, p);
+    CHECK(r.notes.size() == 5 && r.from[0] == 0 && (int)r.notes[0].pitch == 40);
+    for (size_t k = 1; k < r.from.size(); ++k) CHECK(r.from[k] == -1 && (int)r.notes[k].pitch == 36);
+    p.toS = 1e6;
+    p.stepS = 0.001;
+    p.pulses = 4;
+    CHECK((int)generate(p).size() == MAX_MADE);
+    p.toS = 0;  // (an empty span, a bad step: nothing)
+    CHECK(generate(p).empty());
+    p.toS = 2;
+    p.stepS = 0;
+    CHECK(generate(p).empty());
+    CHECK(generates(Tool::Riff) && generates(Tool::Rhythm) && !generates(Tool::Select) && !generates(Tool::Reverse));
+}
+
 int main() {
     testStrum();
     testArpeggiate();
@@ -356,5 +542,7 @@ int main() {
     testQuantizeHumanizeShape();
     testSplitJoinRow();
     testHundredThousand();
+    testTransforms();
+    testGenerators();
     TEST_MAIN_END();
 }

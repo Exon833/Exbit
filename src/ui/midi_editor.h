@@ -48,6 +48,14 @@
 //     K                        the knife: a click or a drag cuts the notes it crosses at the line (Enter: at the
 //                              keyboard's cursor); K again, or Esc, puts it away
 //     Ctrl+J                   join the selected notes of a pitch that touch or overlap into one
+//     B (Tools ▾ → Paint)      the paint tool: press and drag across the roll to add a note a grid step long in
+//                              each step passed (Shift: monophonic, the other notes in the step go)
+//     * / /                    double / halve the selected notes' timing (Tools ▾ also: Reverse, Invert); Ctrl+Shift+
+//                              Left / Right rotate them a grid step (wrapping round the clip)
+//     I (Tools ▾)              step input: keys played on a MIDI keyboard go in at the keyboard's cursor (a chord
+//                              once all are let go), which moves on a grid step
+//     the chord name           over the keys (the ruler's corner): the chord the selected notes make (C, Am7, G/B)
+//     Stamp ▾ → Voice-led      a stamped chord takes the inversion that moves least from the chord before it
 //     Shift+click a key / P    select every note of that pitch (Ctrl too: added; P: the keyboard's cursor's row)
 //     keys on the left         press to play a pitch; drag over them to play every key passed
 //     wheel / Shift+wheel / Ctrl+wheel / Alt+wheel: scroll up and down / sideways / zoom / key height
@@ -63,7 +71,8 @@
 //                              all) to the nearest note of the scale. Snap to scale: notes being added or
 //                              moved (mouse or arrows) land on the scale's notes; Alt places one outside
 //                              it (and off the grid); notes not moved stay where they are
-//     F2 (Steps), right-click a row's name: its swing (the track's, or its own: ui/song_scale.h)
+//     F2 (Steps), right-click a row's name: its swing (the track's, or its own: ui/song_scale.h), Fill every 2 / 4 /
+//                              8 steps, Euclidean…, Rotate left / right, Clear
 // The ruler shows the timeline's two cursors, as on the timeline: the selection cursor (blue,
 // where Play starts) and the playback cursor (red, what is heard). Click or drag on the ruler to
 // move the selection cursor (while playing, playback jumps there too).
@@ -190,7 +199,7 @@ std::vector<int> inScaleChord(int root, const Steps& steps, int notes = 3);
 
 // --- the notes' own properties in the lane, and the Steps view ---
 // what the lane under the notes shows and edits (Lane ▾)
-enum class Lane { Velocity, Chance, Repeats, Pan, Fine };
+enum class Lane { Velocity, Chance, Repeats, Pan, Fine, VelocityRange, Release };
 struct LaneInfo {
     Lane lane;
     const char* name;     // in the chooser ("Velocity")
@@ -413,8 +422,8 @@ public:
     // while the mouse is down
     struct Drag {
         // (Velocity: the lane's value set under the mouse; LaneShift: the selected notes' values moved by as
-        // much as the mouse; Cells: pads of the Steps view lit or cleared)
-        enum Kind { None, Keys, Move, Resize, Velocity, Box, Copy, LaneShift, Cells, Cut } kind = None;
+        // much as the mouse; Cells: pads of the Steps view lit or cleared; Paint: the paint tool's notes added)
+        enum Kind { None, Keys, Move, Resize, Velocity, Box, Copy, LaneShift, Cells, Cut, Paint } kind = None;
         Point startPos;
         int index = -1;
         std::map<int, Note> origin;  // the dragged notes as they were at the press
@@ -569,6 +578,10 @@ public:
     void setStepsView(bool on);
     void toggleSlide();              // G / Slide: the selected notes slide (all of them did: they don't)
     void resetLane();                // the selected notes' lane value back to its default
+    // the selected notes become a group (a new one): they play together or not at all, or (playOne) exactly one of
+    // them plays each pass (Note::group); ungrouped: on their own again
+    void groupSelected(bool playOne);
+    void ungroupSelected();
     bool shows(const Note& n) const; // drawn in the view (the piano roll: not on a row folded away)
     ui::Widget* view() const;        // the piano roll, or the Steps view
     std::vector<int> stepRows() const;  // the Steps view's pitches, top to bottom
@@ -598,7 +611,36 @@ public:
     void removeOverlaps();           // the same pitch only
     void legatoAll();                // every target ends where the next starts
     void setKnife(bool on);
+    void syncHint();                 // the hint for the tool in hand (the knife, paint, step input), else the view's
     void toolsMenu(ui::Menu& menu);  // Tools ▾'s menu, F2's too
+    void openToolsOn(note_tools::Tool t);  // Tools… showing that tool
+    // the time the generators, rotate and Fill every N work across: the part of the notes the clip plays, no further
+    // than its length (a loop: one pass), never before 0
+    void toolSpanS(double& from, double& to) const;
+    // a one-click transform of the targets: Reverse, Invert (on the scale), Stretch by `factor` (* ×2, / ÷2)
+    void transform(note_tools::Tool t, double factor = 2.0);
+    // `which` (none: the targets) a grid step later (dir 1) or earlier (-1), wrapping round the part the clip plays
+    // (Ctrl+Shift+Right / Left; a Steps row's menu)
+    void rotateNotes(int dir, std::vector<int> which = {});
+    void fillRow(int pitch, int everyN);  // a Steps row: a note every N steps (its notes replaced)
+    void euclidRow(int pitch);       // a Steps row: Tools… on Euclidean for it (its notes selected: replaced)
+    // the paint tool (B, Tools ▾ → Paint; the hint says so while it is on): a press or drag on the roll adds a note
+    // a grid step long in each step passed (the stamp's chord, on the scale when snapping to it); Shift: monophonic
+    // (other notes in the step go); the keyboard's way: the arrows paint where the cursor goes
+    bool paint = false;
+    void setPaint(bool on);
+    bool paintAt(Point pos, int mods);  // the paint tool at roll pixel pos: its notes there; false when none added
+    // step input (I, Tools ▾; the hint says so): notes played on a MIDI keyboard (or the computer keyboard) go in at
+    // the keyboard's cursor, a chord once every key is let go, a grid step long; the cursor moves on a step (arrows:
+    // rests)
+    bool stepInput = false;
+    void setStepInput(bool on);
+    void stepNote(int pitch, int velocity);  // a note played (velocity 0: let go); nothing unless step input is on
+    // the chord the selected notes make ("Am7", "C/E"; "": none), shown over the keys (the ruler's corner; the
+    // terminal: its hint line)
+    std::string chordName() const;
+    std::vector<int> chordBefore(double t) const;  // the pitches of the chord starting last before t (Voice-led)
+    bool voiceLed = false;           // Stamp ▾ → Voice-led: a stamped chord's inversion moves least from the last
 
     // ui::Window
     bool keyPress(ui::KeyEvent& e) override;
@@ -629,6 +671,8 @@ private:
     ui::Button* buildStampButton();
     void buildScaleTools(ui::HBox* tools);
     int rollScroll_ = 0;             // the piano roll's scroll while the Steps view shows
+    std::set<int> stepHeld_;         // step input: the keys down
+    std::map<int, int> stepChord_;   // step input: the chord gathered (pitch: velocity)
     void eraseNotes(const std::set<int>& gone);
     ui::Button* buildToolsButton();  // (the selection and switched-off marks stay on the others)
 };

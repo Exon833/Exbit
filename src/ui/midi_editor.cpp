@@ -11,6 +11,7 @@
 #include "config.h"
 #include "core/json.h"
 #include "core/util.h"
+#include "model/chords.h"
 #include "model/edits.h"
 #include "ui/colors.h"
 #include "ui/computer_keyboard.h"
@@ -83,6 +84,8 @@ const std::vector<LaneInfo>& lanes() {
         {Lane::Repeats, "Repeats", "1\xe2\x80\x93" "8 hits", 1, note_props::MAX_REPEATS, 1, false},
         {Lane::Pan, "Pan", "L \xe2\x80\x93 R", -1, 1, 0.01, true},
         {Lane::Fine, "Fine", "\xc2\xb1" "100 cents", -100, 100, 1, true},
+        {Lane::VelocityRange, "Vel. range", "\xc2\xb1" "0\xe2\x80\x93" "64", 0, 64, 1, false},
+        {Lane::Release, "Release", "0\xe2\x80\x93" "127", 0, 127, 1, false},
     };
     return l;
 }
@@ -96,6 +99,8 @@ double laneValue(const Note& n, Lane lane) {
     case Lane::Repeats: return n.repeats;
     case Lane::Pan: return n.pan;
     case Lane::Fine: return n.fine;
+    case Lane::VelocityRange: return n.velocityRange;
+    case Lane::Release: return n.release;
     }
     return 0;
 }
@@ -110,6 +115,8 @@ void setLaneValue(Note& n, Lane lane, double value) {
     case Lane::Repeats: n.repeats = (int)value; break;
     case Lane::Pan: n.pan = std::fabs(value) < 1e-9 ? 0.0 : value; break;  // (the middle exactly: a plain note)
     case Lane::Fine: n.fine = value; break;
+    case Lane::VelocityRange: n.velocityRange = value; break;
+    case Lane::Release: n.release = value; break;
     }
 }
 
@@ -214,10 +221,17 @@ int wrappedHeight(const std::string& text, const Font& f, float width) {
 const char* const ROLL_HINT =
     "Double-click to add a note, drag to move, drag its right end to resize, right-click to delete. Drag an empty "
     "spot: select with a box; Ctrl+drag: copy; arrows: move (Shift+arrows: octave, length); Ctrl+C / X / V, Ctrl+D duplicate, "
-    "Ctrl+U quantize, G slide, K knife, Ctrl+J join, Shift+click a key: its row. Alt: no snapping (to the grid or the scale).";
+    "Ctrl+U quantize, G slide, K knife, Ctrl+J join, B paint, * / x2 or /2, Shift+click a key: its row. Alt: no "
+    "snapping (to the grid or the scale).";
 const char* const KNIFE_HINT =
     "The knife: click a note, or drag across notes, to cut them at the line (Enter: at the keyboard's cursor). "
     "K or Esc puts it away.";
+const char* const PAINT_HINT =
+    "Paint: press and drag across the roll to add a note a grid step long in each step passed (the stamp's chord); "
+    "Shift: monophonic (the other notes in the step go). The arrows paint where the cursor goes. B or Esc: stop.";
+const char* const STEP_HINT =
+    "Step input: play a note or a chord on a MIDI keyboard (or the computer keyboard): it goes in at the cursor, a "
+    "grid step long, and the cursor moves on a step; the arrows move it (a rest). I: stop.";
 const char* const STEPS_HINT =
     "Click a pad to add a note one step long, click a lit pad to remove it; drag along to paint (or clear) more. "
     "Ctrl+click: select; right-click: delete; + Row: another pitch; G slide. Ctrl+wheel: zoom (the grid follows).";
@@ -1214,11 +1228,15 @@ bool MidiEditor::keyPress(ui::KeyEvent& e) {
         copyNotes(e.key == 'X');
     } else if (e.key == 'V' && ctrl) {
         pasteNotes();
+    } else if ((e.key == plat::Key_Left || e.key == plat::Key_Right) && ctrl && (e.mods & plat::ModShift)) {
+        rotateNotes(e.key == plat::Key_Right ? 1 : -1);
     } else if (e.key == plat::Key_Left || e.key == plat::Key_Right || e.key == plat::Key_Up ||
                e.key == plat::Key_Down) {
         startKeyCursor();
-        if (selected.empty()) {
+        if (selected.empty() || paint) {  // (painting: the arrows paint where the cursor goes, the keyboard's way)
+            if (paint) selected.clear();
             moveKeyCursor(e.key);
+            if (paint && setCell(keyPitch, keyT, true)) commit();
         } else {
             nudge(e.key, e.mods & plat::ModShift, e.mods);
             int first = *selected.begin();  // (the cursor goes with the notes)
@@ -1231,6 +1249,12 @@ bool MidiEditor::keyPress(ui::KeyEvent& e) {
         setKnife(!knife);
     } else if (e.key == 'J' && ctrl) {
         joinNotes();
+    } else if (e.key == 'B' && !(e.mods & (plat::ModCtrl | plat::ModAlt | plat::ModShift | plat::ModMeta))) {
+        setPaint(!paint);
+    } else if (e.key == 'I' && !(e.mods & (plat::ModCtrl | plat::ModAlt | plat::ModShift | plat::ModMeta))) {
+        setStepInput(!stepInput);
+    } else if ((e.key == '*' || e.key == '/') && !ctrl) {
+        transform(note_tools::Tool::Stretch, e.key == '*' ? 2.0 : 0.5);
     } else if (e.key == 'P' && !(e.mods & (plat::ModCtrl | plat::ModAlt | plat::ModShift | plat::ModMeta))) {
         startKeyCursor();
         int first = selected.empty() ? -1 : *selected.begin();
@@ -1254,6 +1278,7 @@ bool MidiEditor::keyPress(ui::KeyEvent& e) {
         velocityBy(e.key == '-' ? -8 : 8);
     } else if (e.key == plat::Key_Escape) {
         if (knife) setKnife(false);
+        else if (paint) setPaint(false);
         else selected.clear();
         refresh();
     } else {
@@ -1366,6 +1391,11 @@ ui::Button* MidiEditor::buildStampButton() {
         stampActions[name] = a;
         if (name == "Off") menu->addSeparator();
     }
+    menu->addSeparator();
+    ui::Action* led =
+        menu->addAction("Voice-led (the inversion nearest the chord before)", [this] { voiceLed = !voiceLed; });
+    led->checkable = true;
+    stampActions["\x01voice-led"] = led;  // (kept with the chords' actions; never a stamp's name)
     menu->aboutToShow = [this](ui::Menu*) { syncStamp(); };
     stampButton->setMenu(menu);
     syncStamp();
@@ -1382,6 +1412,7 @@ void MidiEditor::syncStamp() {
     for (auto& kv : stampActions) kv.second->enabled = onScale || !startsWith(kv.first, "In the scale");
     if (startsWith(stamp, "In the scale") && !onScale) stamp = "Off";  // (the scale went: nothing to build those from)
     checkOnly(stampActions, stamp);
+    stampActions["\x01voice-led"]->checked = voiceLed;
     std::string shown = startsWith(stamp, "In the scale: ") ? stamp.substr(14) : stamp;
     stampButton->setText(stamp == "Off" ? "Stamp" : shown);
 }
@@ -1395,7 +1426,7 @@ std::vector<int> MidiEditor::stamped(int root) const {
                       : std::vector<int>{root};
     } else {
         chord.push_back(root);
-        for (auto& c : chords())
+        for (auto& c : midi_editor::chords())
             if (c.first == stamp)
                 for (int i : c.second)
                     if (root + i >= 0 && root + i <= 127) chord.push_back(root + i);
@@ -1711,15 +1742,18 @@ bool PianoRoll::overridesShortcut(const ui::KeyEvent& e) const {
     switch (e.key) {
     case plat::Key_Delete: case plat::Key_Backspace: case plat::Key_Left: case plat::Key_Right: case plat::Key_Up:
     case plat::Key_Down: case plat::Key_Escape:
-        return !ctrl;
+        // (Ctrl+Shift+Left / Right: rotate)
+        return !ctrl || ((e.key == plat::Key_Left || e.key == plat::Key_Right) && (e.mods & plat::ModShift));
     case '0': case 'G':
         return !ctrl && !(e.mods & plat::ModShift);
     case plat::Key_Return: case plat::Key_Enter: case ',': case '.': case '+': case '=': case '-':  // (the keyboard's cursor)
         return !ctrl;
     case 'A': case 'C': case 'D': case 'U': case 'V': case 'X': case 'J':
         return ctrl && !(e.mods & plat::ModShift);
-    case 'K': case 'P': case plat::Key_F2:  // (the note tools: the knife, a row, their menu)
+    case 'K': case 'P': case 'B': case 'I': case plat::Key_F2:  // (the note tools: knife, row, paint, step, menu)
         return !ctrl && !(e.mods & plat::ModShift);
+    case '*': case '/':  // (×2, ÷2)
+        return !ctrl;
     default:
         return false;
     }
@@ -1970,6 +2004,14 @@ bool PianoRoll::press(ui::MouseEvent& e, bool twice) {
         }
         return true;
     }
+    if (ed.paint && e.button == plat::LeftButton) {  // the paint tool: notes in each step passed, from here
+        ed.selected.clear();
+        ed.drag = MidiEditor::Drag();
+        ed.drag.kind = MidiEditor::Drag::Paint;
+        ed.drag.changed = ed.paintAt(pos, e.mods);
+        ed.refresh();
+        return true;
+    }
     if (ed.knife && e.button == plat::LeftButton) {  // the knife: a line, cutting on release
         MidiEditor::Drag d;
         d.kind = MidiEditor::Drag::Cut;
@@ -2020,6 +2062,7 @@ bool PianoRoll::press(ui::MouseEvent& e, bool twice) {
         if (!ctrl) ed.selected.clear();
         double start = ed.snap(ed.tAt(pos.x), e.mods, true);
         std::vector<int> pitches = ed.stamped(ed.onScale(ed.pitchAt(pos.y), e.mods));
+        if (ed.voiceLed && pitches.size() > 1) pitches = ::chords::voiceLead(ed.chordBefore(start), pitches);
         int first = (int)ed.notes.size();
         for (int pitch : pitches) {
             Note n;
@@ -2071,6 +2114,11 @@ bool PianoRoll::mouseMove(ui::MouseEvent& e) {
     }
     if (ed.drag.kind == K::Cut) {
         ed.drag.pos = pos;
+        ed.refresh();
+        return true;
+    }
+    if (ed.drag.kind == K::Paint) {
+        if (ed.paintAt(pos, e.mods)) ed.drag.changed = true;
         ed.refresh();
         return true;
     }
@@ -2129,7 +2177,7 @@ bool PianoRoll::mouseRelease(ui::MouseEvent& e) {
     if (d.kind == K::Copy) {  // Ctrl+click without dragging: in or out of the selection
         if (ed.selected.count(d.index)) ed.selected.erase(d.index);
         else ed.selected.insert(d.index);
-    } else if ((d.kind == K::Move || d.kind == K::Resize) && d.changed) {
+    } else if ((d.kind == K::Move || d.kind == K::Resize || d.kind == K::Paint) && d.changed) {
         ed.commit();  // something changed: into the clip
     } else if (d.kind == K::Cut) {  // the knife: the notes on the rows passed, crossing the line, cut there
         double at = ed.snap(ed.tAt(d.startPos.x), e.mods);
@@ -2329,6 +2377,13 @@ bool VelocityLane::mousePress(ui::MouseEvent& e) {
                 " for the selected notes",
             [this] { ed_->resetLane(); });
         reset->enabled = any;
+        context->addSeparator();
+        for (int kind = 0; kind < 3; ++kind)  // (play all, play one, ungroup)
+            context->addAction(kind == 0   ? "Group the selected notes: play all or none"
+                               : kind == 1 ? "Group the selected notes: play one of them"
+                                           : "Ungroup the selected notes",
+                               [this, kind] { kind < 2 ? ed_->groupSelected(kind == 1) : ed_->ungroupSelected(); })
+                ->enabled = any;
         context->popup(e.globalPos, this);
         return true;
     }
@@ -2447,6 +2502,9 @@ void EditorRuler::paint(Painter& p) {
     double ph = ed.playheadX();
     if (ph >= KEYS_W) paint::cursor(p, (int)ph, look.playhead, h);
     ui::style::box(p, Rect(0, 0, KEYS_W, h), *look.corner);  // (labels left of the notes area stay hidden)
+    std::string chord = ed.chordName();  // (the chord the selected notes make, over the keys)
+    if (!chord.empty())
+        p.drawText(RectF(0, 0, (float)KEYS_W - pad, (float)h), AlignRight | AlignVCenter, chord, font, text, true);
 }
 
 bool EditorRuler::mousePress(ui::MouseEvent& e) {
@@ -2536,7 +2594,8 @@ void MidiEditor::eraseNotes(const std::set<int>& gone) {
 void MidiEditor::setStepsView(bool on) {
     if (on != stepsView) {
         drag = Drag();
-        knife = false;  // (the piano roll's tool)
+        knife = false;  // (the piano roll's tools)
+        if (paint) setPaint(false);
         release();
         double from = tAt(keysW());
         if (on) {
@@ -2556,7 +2615,7 @@ void MidiEditor::setStepsView(bool on) {
             steps->hide();
             roll->show();
         }
-        hint->setText(on ? STEPS_HINT : ROLL_HINT);
+        syncHint();
         relayout();  // (the view shown gets its size)
         resized();   // (the hint's height)
         updateRanges();
@@ -2568,10 +2627,15 @@ void MidiEditor::setStepsView(bool on) {
     refresh();
 }
 
+void MidiEditor::syncHint() {
+    hint->setText(knife ? KNIFE_HINT : paint ? PAINT_HINT : stepInput ? STEP_HINT : stepsView ? STEPS_HINT : ROLL_HINT);
+    resized();  // (the hint's height)
+}
+
 void MidiEditor::setKnife(bool on) {
     knife = on && !stepsView;  // (the piano roll's)
-    hint->setText(knife ? KNIFE_HINT : stepsView ? STEPS_HINT : ROLL_HINT);
-    resized();  // (the hint's height)
+    if (knife && paint) setPaint(false);  // (one tool at a time)
+    syncHint();
     roll->setCursor(knife ? ui::Cursor::Cross : ui::Cursor::Arrow);
     util::debugf("MIDI editor: the knife %s\n", knife ? "out" : "away");
     refresh();
@@ -2689,6 +2753,18 @@ void StepGrid::rowSwingMenu(int pitch, Point globalPos) {
     menu.addSection(ed.keyLabel(pitch).empty() ? noteName(pitch) : ed.keyLabel(pitch));
     MidiEditor* editor = &ed;
     song_scale::addRowSwingMenu(menu, ed.project, ed.engine.sr, track, pitch, [editor] { editor->refresh(); });
+    menu.addSeparator();
+    for (int every : {1, 2, 3, 4, 8})
+        menu.addAction(every == 1 ? std::string("Fill every step") : "Fill every " + std::to_string(every) + " steps",
+                       [editor, pitch, every] { editor->fillRow(pitch, every); });
+    menu.addAction("Euclidean\xe2\x80\xa6", [editor, pitch] { editor->euclidRow(pitch); });
+    for (int dir : {-1, 1})
+        menu.addAction(dir < 0 ? "Rotate left (a step)" : "Rotate right (a step)",
+                       [editor, pitch, dir] { editor->rotateNotes(dir, note_tools::row(editor->notes, pitch)); });
+    menu.addAction("Clear the row", [editor, pitch] {
+        std::vector<int> row = note_tools::row(editor->notes, pitch);
+        if (!row.empty()) editor->deleteNotes(std::set<int>(row.begin(), row.end()));
+    });
     menu.exec(globalPos, this);
 }
 
@@ -2811,6 +2887,17 @@ void StepGrid::paint(Painter& p) {
         if (n.slide)  // (a tail into it, as in the piano roll)
             paintSlideTail(p, PointF((float)x0 - 9, (float)*y + STEP_ROW_H - 3), PointF((float)x0 + 2, (float)*y + STEP_ROW_H / 2.0f),
                            color.lighter(170), look.notes);
+    }
+    Color ghost = color.lighter(150).withAlpha(GHOST_ALPHA);  // the open tool's result, ghosted (on rows shown)
+    for (const Note& n : ed.preview) {
+        auto row = rowOf.find((int)n.pitch);
+        std::optional<int> y = row == rowOf.end() ? std::nullopt : yOfRow(row->second);
+        double x0 = ed.xOf(n.start), x1 = ed.xOf(n.end);
+        if (!y || x1 < KEYS_W || x0 > w) continue;
+        RectF r((float)x0 + nm.left, (float)*y + nm.top, (float)std::max(NOTE_MIN_PX, x1 - x0 - nm.w()),
+                (float)(STEP_ROW_H - nm.h()));
+        p.fillRect(r, ghost);
+        dashedBox(p, r, look.notes.selected);
     }
     ed.paintCursorLines(p, h, look.notes);
     // the rows' names (the piano roll's keys), and "+ Row"

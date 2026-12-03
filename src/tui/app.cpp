@@ -1449,7 +1449,11 @@ void Front::draw(Screen& s) {
         }
     if (!tiny && topWindow() && !ui::Menu::ofWindow(topWindow())) {  // (how to get out of it)
         std::string help = topWindow()->isModal() ? " Tab: next  Enter: OK  Esc: cancel " : " Ctrl+W: close it  F12: the main window ";
-        if (dynamic_cast<MidiEditor*>(topWindow())) help = " F2: tools  K: knife  Ctrl+J: join  P: row" + help;
+        if (auto* editor = dynamic_cast<MidiEditor*>(topWindow())) {
+            std::string chord = editor->chordName();  // (the selected notes' chord first, as the GUI shows it)
+            help = (chord.empty() ? "" : " [" + chord + "]") +
+                   std::string(" F2: tools  K: knife  B: paint  I: step input  Ctrl+J: join  P: row") + help;
+        }
         if (auto* synth = dynamic_cast<synth_dialog::SynthDialog*>(topWindow()))
             help = (synth->wave->isVisible() ? " Left/Right: a point  Up/Down: its value"  // (a Drawn synth's canvas)
                                              : " Up/Down: control  Left/Right: change  [ ]: page  M: Modulate…  E: its actions") + help;
@@ -2099,9 +2103,15 @@ void Front::drawHelp(Screen& s) {
         "  arrows            no note selected: the cursor (a grid step, a pitch); else move the notes",
         "  Enter             select the note at the cursor, or put one there   Esc: let them go",
         "  , .  + -          shorter, longer; velocity    Del  0  G  Ctrl+D/U/C/X/V as in the window",
-        "  F2 (Steps view)   the row at the cursor: its swing (the track's, or its own)",
+        "  F2 (Steps view)   the row at the cursor: its swing (the track's, or its own), fill every N",
+        "                    steps, Euclidean…, rotate left / right, clear",
         "  F2 (piano roll)   the note tools: Tools… (strum, arpeggiate, chop, flam, legato, quantize,",
-        "                    humanize, velocity shape: previewed, Enter applies), overlaps, legato",
+        "                    humanize, velocity shape, reverse, invert, stretch; the generators rhythm,",
+        "                    euclidean, seed, shape, stacks, riff; select by pitch, velocity, beat:",
+        "                    previewed, Enter applies), overlaps, legato, reverse, invert",
+        "  * /               double, halve the selected notes' timing  Ctrl+Shift+Left/Right: rotate",
+        "  B                 paint: the arrows add a note a step long where the cursor goes (B, Esc: stop)",
+        "  I                 step input: notes played on a MIDI keyboard go in at the cursor, a step each",
         "  K, Enter          the knife: Enter splits the notes at the cursor (K or Esc: put it away)",
         "  Ctrl+J  P         join the selected notes of a pitch; select the cursor's row (every note of it)",
         "Track panel",

@@ -18,7 +18,14 @@ struct Note {
     bool slide = false;   // its pitch glides from the previous note's (note_props::slides)
     double pan = 0;       // -1 left … 1 right (the built-in synth and sampler only)
     double fine = 0;      // cents, -100…100 (the built-in synth and sampler only)
-    bool plain() const { return chance >= 100 && repeats <= 1 && !slide && pan == 0 && fine == 0; }
+    double velocityRange = 0;  // 0…64: each pass it plays up to this much louder or quieter, at random (sounds())
+    double release = 0;   // its note-off (release) velocity, 0…127 (instruments that listen: VST, CLAP…)
+    int group = 0;        // 0: none; notes of one group decide their chance together (play all, or none)…
+    bool playOne = false; // …or exactly one of them plays each pass (note_props::playsOne)
+    bool plain() const {
+        return chance >= 100 && repeats <= 1 && !slide && pan == 0 && fine == 0 && velocityRange == 0 &&
+               release == 0 && group == 0;
+    }
 };
 
 // What a note's own properties do when it is played.
@@ -37,9 +44,13 @@ constexpr double LEGATO_S = 1e-4;   // a note ending this close before a sliding
 // pitch) and the pass: the same every time the clip is prepared (a render sounds as playback does),
 // different from one pass of a loop to the next. Seeded by the note itself rather than by its place in
 // the list, so adding a note elsewhere doesn't change whether the others play.
+// A grouped note (Note::group) is seeded by its group instead: notes of one group with the same chance play
+// together or not at all ("play all").
 bool sounds(const Note& n, int64_t pass);
-// the note as played: nothing (its chance said no), or its hits (repeats), appended to `out`. Only the
-// first hit slides.
+// a "play one" group of `members` notes: which one of them (0 … members-1, as written) plays in pass `pass`
+int playsOne(int group, size_t members, int64_t pass);
+// the note as played: nothing (its chance said no), or its hits (repeats), appended to `out`, at a velocity
+// within its velocityRange (by a hash of the note and the pass, as its chance). Only the first hit slides.
 void perform(const Note& n, int64_t pass, std::vector<Note>& out);
 // For each note: the note it slides from (-1: none, or it doesn't slide) — the one starting last before
 // it (the higher of two starting together) — and whether it takes that note's voice over (legato: that

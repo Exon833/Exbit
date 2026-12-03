@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <map>
 #include <set>
 
 #include "audio/stretch.h"
@@ -275,7 +276,8 @@ void Clip::prepare(int sr, int64_t reach) {
         int64_t on = (int64_t)std::nearbyint(n.start * sr), off = (int64_t)std::nearbyint(n.end * sr);
         // every note at least a frame long: a note-off at its note-on's very frame would be sent first
         // (offs go before ons at the same moment), leaving the instrument's note on
-        ev->push_back({on, std::max(off, on + 1), (int)n.pitch, (int)n.velocity, n.pan, n.fine, n.slide});
+        ev->push_back(
+            {on, std::max(off, on + 1), (int)n.pitch, (int)n.velocity, n.pan, n.fine, n.slide, (int)n.release});
     }
     // A sliding note on a VST instrument: its note-on comes before the note it slides from lets go (legato),
     // so a mono synth with portamento glides as the built-in instruments do. (Its pan and fine tuning
@@ -410,7 +412,15 @@ std::vector<Note> Clip::repeated(int sr) const {
 
 std::vector<Note> Clip::performed(int sr) const {
     std::vector<Note> out;
+    std::map<int, std::vector<const Note*>> oneOf;  // the "play one" groups' notes, as written
+    if (notes)
+        for (const Note& n : *notes)
+            if (n.group && n.playOne) oneOf[n.group].push_back(&n);
     eachPass(*this, sr, [&](const Note& written, int64_t pass, const Note& n) {
+        if (written.group && written.playOne) {  // (one of its group plays each pass: this one?)
+            const std::vector<const Note*>& members = oneOf[written.group];
+            if (members[(size_t)note_props::playsOne(written.group, members.size(), pass)] != &written) return;
+        }
         if (written.plain()) {
             out.push_back(n);
         } else if (note_props::sounds(written, pass)) {  // (its chance: by the note as written, and the pass)

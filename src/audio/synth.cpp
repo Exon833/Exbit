@@ -21,21 +21,39 @@ uint64_t mix64(uint64_t x) {  // (splitmix64's finalizer: every bit of x stirs e
     x ^= x >> 31;
     return x;
 }
+// a number in [0, 1) from the note (its start to the microsecond and its pitch to the cent: what a saved and
+// opened project gives back; a grouped note: its group), the pass and `salt` (another salt: another number)
+double roll(const Note& n, int64_t pass, uint64_t salt) {
+    uint64_t key = n.group ? mix64((uint64_t)(int64_t)n.group * 0xd1b54a32d192ed03ULL)
+                           : mix64(mix64((uint64_t)(int64_t)std::llround(n.start * 1e6)) ^
+                                   (uint64_t)(int64_t)std::llround(n.pitch * 100));
+    key = mix64(key ^ ((uint64_t)pass * 0x9e3779b97f4a7c15ULL + 0x632be59bd9b4e019ULL + salt));
+    return (double)(key >> 11) * (1.0 / 9007199254740992.0);
+}
 }  // namespace
 
 bool sounds(const Note& n, int64_t pass) {
     if (n.chance >= 100) return true;
     if (!(n.chance > 0)) return false;  // (0 %, or not a number)
-    // the note's start to the microsecond and its pitch to the cent: what a saved and opened project gives back
-    uint64_t key = mix64((uint64_t)(int64_t)std::llround(n.start * 1e6));
-    key = mix64(key ^ (uint64_t)(int64_t)std::llround(n.pitch * 100));
-    key = mix64(key ^ ((uint64_t)pass * 0x9e3779b97f4a7c15ULL + 0x632be59bd9b4e019ULL));
-    double u = (double)(key >> 11) * (1.0 / 9007199254740992.0);  // [0, 1)
-    return u * 100 < n.chance;
+    return roll(n, pass, 0) * 100 < n.chance;
 }
 
-void perform(const Note& n, int64_t pass, std::vector<Note>& out) {
-    if (!sounds(n, pass)) return;
+int playsOne(int group, size_t members, int64_t pass) {
+    if (members == 0) return -1;
+    Note n;
+    n.group = group;
+    return (int)std::min(members - 1, (size_t)(roll(n, pass, 0x5bd1e995ULL) * (double)members));
+}
+
+void perform(const Note& written, int64_t pass, std::vector<Note>& out) {
+    if (!sounds(written, pass)) return;
+    Note n = written;
+    if (n.velocityRange > 0) {  // (its own number: not its group's, so a chord's notes vary each on their own)
+        Note alone = n;
+        alone.group = 0;
+        n.velocity = std::clamp(std::round(n.velocity + (roll(alone, pass, 0x27d4eb2fULL) * 2 - 1) * n.velocityRange),
+                                1.0, 127.0);
+    }
     int hits = std::min(MAX_REPEATS, std::max(1, n.repeats));
     if (hits == 1) {
         out.push_back(n);

@@ -2,6 +2,7 @@
 // Tools… the panel as a dialog drawn as text (Enter applies, Esc cancels: nothing left applied); K then Enter
 // splits at the keyboard's cursor, P selects the cursor's row, Ctrl+J joins; the hints at the bottom and the F1
 // list name them. Pictures of the screen go to build/ui-samples/tui/.
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -139,6 +140,43 @@ static void testTuiTools() {
     d.keys({key('J', plat::ModCtrl)});
     CHECK(clip->notes->size() == 3);
     d.picture("note-tools-editor");
+    // B: paint, the arrows painting where the cursor goes (Esc stops it); I: step input; the hints name them
+    CHECK(d.shows("B: paint") && d.shows("I: step input"));
+    d.keys({key(plat::Key_Escape)});
+    ed->keyT = 2.0;
+    ed->keyPitch = 72;
+    size_t had = clip->notes->size();
+    d.keys({key('B', 0, "b"), key(plat::Key_Right), key(plat::Key_Right)});
+    CHECK(ed->paint && clip->notes->size() == had + 2);
+    d.picture("note-tools-paint");
+    d.keys({key(plat::Key_Escape), key('I', 0, "i")});
+    CHECK(!ed->paint && ed->stepInput);
+    d.keys({key('I', 0, "i")});
+    CHECK(!ed->stepInput);
+    // *: the selected notes' timing doubled, /: halved again
+    ed->selected = {0, 1, 2};
+    double end = 0;
+    for (int i : ed->selected) end = std::max(end, ed->notes[(size_t)i].end);
+    d.keys({key('*', 0, "*")});
+    double doubled = 0;
+    for (int i : ed->selected) doubled = std::max(doubled, ed->notes[(size_t)i].end);
+    CHECK(doubled > end);
+    d.keys({key('/', 0, "/")});
+    double back = 0;
+    for (int i : ed->selected) back = std::max(back, ed->notes[(size_t)i].end);
+    CHECK(std::fabs(back - end) < 1e-9);
+    // F2's menu: the generators and Select reach the terminal too
+    bool sawMaking = false;
+    app.nestedLoop = [&](const std::function<bool()>& done) {
+        if (!sawMaking) {
+            d.picture("note-tools-menu-generate");
+            sawMaking = d.shows("Generate notes") && d.shows("Select notes by") && d.shows("Reverse");
+        }
+        d.step(done);
+    };
+    d.keys({key(plat::Key_F2), key(plat::Key_Escape)});
+    app.nestedLoop = [&d](const std::function<bool()>& done) { d.step(done); };
+    CHECK(sawMaking);
     // the F1 list names them (the windows hidden first: F12)
     d.keys({key(plat::Key_F12), key(plat::Key_F1)});
     std::string seen;  // (longer than the screen: scrolled through)

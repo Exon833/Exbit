@@ -1,14 +1,17 @@
-// Tests of the notes' own properties (synth.h: Note::chance, repeats, slide, pan, fine; note_props): which
+// Tests of the notes' own properties (synth.h: Note::chance, repeats, slide, pan, fine, velocityRange, release,
+// group, playOne; note_props): which
 // notes play (decided the same way every time), rolls, glides in the built-in synth and sampler, pan and
 // fine tuning, the legato events for VST instruments, MIDI effects keeping them, render == playback, and
 // saving and opening them (old projects unchanged).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 
 #include "audio/engine.h"
 #include "audio/midi_effects.h"
+#include "audio/plugin_audio.h"
 #include "audio/render.h"
 #include "audio/sampler.h"
 #include "audio/synth.h"
@@ -500,6 +503,77 @@ static void testSaveAndOpen() {
     CHECK(!project_io::loadProject(brokenPath, bq, SR, m2, err));
 }
 
+
+// velocity range (a velocity within ± the range, the same every time, varying by pass), "play all" and "play one"
+// groups, the release velocity reaching a VST instrument's note-off, and all four saved and opened
+static void testRangeGroupsRelease() {
+    // velocity range: within the range, the same each time, not always the same across passes
+    Note ranged = note(0, 0.25, 60, 100);
+    ranged.velocityRange = 20;
+    std::set<double> heard;
+    for (int64_t pass = 0; pass < 64; ++pass) {
+        std::vector<Note> once, again;
+        note_props::perform(ranged, pass, once);
+        note_props::perform(ranged, pass, again);
+        CHECK(once.size() == 1 && again.size() == 1 && once[0].velocity == again[0].velocity);
+        if (once.size() == 1) {
+            CHECK(once[0].velocity >= 80 && once[0].velocity <= 120);
+            heard.insert(once[0].velocity);
+        }
+    }
+    CHECK(heard.size() > 8);
+    // groups in a looping clip of 64 passes: "play all": the three notes (50 %) all play or none does
+    std::vector<Note> all3 = {note(0, 0.1, 60), note(0, 0.1, 64), note(0.2, 0.3, 67)};
+    for (Note& n : all3) n.chance = 50, n.group = 1;
+    auto together = makeMidiClip("all", all3, 0.5, SR);
+    together->loop = true;
+    together->length = (int64_t)(0.5 * 64 * SR);
+    std::vector<Note> played = together->performed(SR);
+    CHECK(played.size() % 3 == 0 && played.size() > 0 && played.size() < 3 * 64);
+    // "play one": exactly one of the three each pass, each of them some of the time
+    for (Note& n : all3) n.chance = 100, n.playOne = true;
+    auto oneOf = makeMidiClip("one", all3, 0.5, SR);
+    oneOf->loop = true;
+    oneOf->length = (int64_t)(0.5 * 64 * SR);
+    std::vector<Note> ones = oneOf->performed(SR);
+    CHECK(ones.size() == 64);
+    std::set<int> pitches;
+    for (const Note& n : ones) pitches.insert((int)n.pitch);
+    CHECK(pitches.size() == 3);
+    CHECK(note_props::playsOne(1, 0, 0) == -1);
+    // the release velocity: the note-off a VST instrument gets
+    Note rel = note(0, 0.5, 60, 100);
+    rel.release = 77;
+    auto relClip = makeMidiClip("release", {rel}, 1.0, SR);
+    relClip->prepare(SR);
+    plugin_audio::Messages msgs = plugin_audio::noteMessages({relClip}, true, 0, SR, false);
+    int offVelocity = -1;
+    for (const auto& m : msgs)
+        if (m.type == plugin_audio::MidiMsg::NoteOff) offVelocity = m.velocity;
+    CHECK(offVelocity == 77);
+    // saved and opened
+    Project p;
+    audio::Engine e(p);
+    auto t = p.addTrack(Kind::Midi);
+    t->needsInstrument = false;
+    Note saved = note(0, 0.5, 60, 100);
+    saved.velocityRange = 12;
+    saved.release = 90;
+    saved.group = 3;
+    saved.playOne = true;
+    auto clip = makeMidiClip("saved", {saved}, 1.0, SR);
+    clip->track = t;
+    p.addClip(clip);
+    project_io::MasterSettings master;
+    std::string err, path = "build/test-note-props/range.json";
+    CHECK(project_io::saveProject(path, p, SR, master, err));
+    Project q;
+    CHECK(project_io::loadProject(path, q, SR, master, err) && q.clips.size() == 1);
+    if (q.clips.size() == 1 && q.clips[0]->notes->size() == 1) {
+        const Note& back = (*q.clips[0]->notes)[0];
+        CHECK(back.velocityRange == 12 && back.release == 90 && back.group == 3 && back.playOne && !back.plain());
+    }
+}
 int main() {
     testChance();
     testRepeats();
@@ -508,5 +582,6 @@ int main() {
     testEventsAndEffects();
     testRenderEqualsPlayback();
     testSaveAndOpen();
+    testRangeGroupsRelease();
     TEST_MAIN_END();
 }
