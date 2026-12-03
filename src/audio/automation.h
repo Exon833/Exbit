@@ -62,6 +62,31 @@ void mixerValues(const Track& track, bool hasStart, int64_t start, int sr, doubl
 // is the track's Volume (or Pan) automated (a lane with points)?
 bool controlAutomated(const Track& track, const std::string& name);
 
+// --- MIXER LANES: a track's Mute and sends, and each effect slot's Mix and on / off (FL Studio automates every
+// mixer control). No plugin parameter: the mixer plays them, as Volume and Pan, so they work on any effect, loaded
+// or not. Mute and the sends are lanes of the track's `controls`; "Slot mix" / "Slot on" are lanes of the effect's
+// slot. While a lane has points (or is being written) it decides while playing; stopped, the control's own setting
+// does (the Mute button, the send's knob, the effect's Mix and bypass). A send lane names its return
+// ("Send: Reverb"), found by name every frame (resolve(): Automation::sendTo), kept when the return is renamed
+// (saved under its new name). Mute and Slot on are switches (stepsOf: 1, on at ½ and above). Saved as any lane.
+constexpr const char* MUTE = "Mute";
+constexpr const char* SEND = "Send: ";        // + the return's name: its level, as Volume's (0…1: MIN_DB … MAX_DB)
+constexpr const char* SLOT_MIX = "Slot mix";  // an effect's Mix: 0 dry … 1 wet
+constexpr const char* SLOT_ON = "Slot on";    // an effect on (1) or bypassed (0)
+bool isSend(const std::string& param);
+bool isMixerLane(const Automation& lane);     // the track's own controls, or an effect slot's Mix / on
+double volumeValue(double db);                 // a Volume (or send) lane's value for a level in dB (volumeOf's inverse)
+double laneValueNow(const Track& track, const Automation& lane);  // a mixer lane's control as it is set now, 0…1
+// what a Mute lane says at `start`: -1 nothing (no points, or stopped), 0 heard, 1 muted. Any thread, no allocation.
+int muteAt(const Track& track, bool hasStart, int64_t start, int sr);
+// the send's lane (points, or being written; null: none). Any thread, no allocation.
+const Automation* sendLane(const Track& track, const Send& send);
+// the level (dB) a send plays at, at `start`: its lane's, or its own. Any thread, no allocation.
+double sendDb(const Track& track, const Send& send, bool hasStart, int64_t start, int sr);
+// Each effect slot's Mix and on / off for the buffer at `start` (PluginSlot::automatedMix / automatedOn), from their
+// lanes; -1 (its own) without one or while stopped. Audio thread, every buffer (renders too); tracks as apply().
+void applySlots(Track& track, bool hasStart, int64_t start, int sr, const plugin_audio::TrackList* tracks = nullptr);
+
 // what a track's automation can belong to: its own volume and pan (`controls`), its instrument (or those
 // of its panel), then its effects
 std::vector<SlotPtr> pluginsOf(const Track& track);

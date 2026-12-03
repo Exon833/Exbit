@@ -218,6 +218,14 @@ public:
     std::string deleteTime();
     void setAutomationFollows(bool on);  // Edit → Automation follows clips (auto_follow.h)
     void addCaptureAction(ui::Menu* menu);
+    // --- Edit → Cut time, Paste time (song_time.h) and Markers (model/markers.h): main_window_time.cpp ---
+    void addMarkerMenu(ui::Menu* menu);     // (Cut time and Paste time first, then the Markers submenu)
+    void cutTime();                         // the selected time held, and taken out of the song
+    void pasteTime();                       // the time held, put in at the cursor (everything after it moving later)
+    double markerReferenceSeconds() const;  // where marker commands count from: the heard playhead, or the cursor
+    void goToMarker(int index);             // the cursor (and the playhead while playing) to that marker
+    void loopToNextMarker();                // the loop from the marker at or before the cursor to the next one
+    void noticeMarkerPause();               // (every frame) playback stopped at a Pause marker: the transport shows it
 
     // --- File menu additions ---
     void importAbleton();                // Import Ableton Live set…

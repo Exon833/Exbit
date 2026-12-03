@@ -159,6 +159,10 @@ struct PluginSlot {
     double atX = 0, atY = 0;
     double volumeDb = 0;       // instruments in an instrument patch panel: their own volume (MIN_DB = silent)
     double mix = 1.0;          // effects: how much of its sound is heard (1) against its input passing by (0): dry / wet
+    // (runtime, the audio thread's) its Mix and on / off as their lanes have them in this buffer (automation.h MIXER
+    // LANES); -1: not automated now (its own `mix` and `bypass`)
+    std::atomic<float> automatedMix{-1};
+    std::atomic<int> automatedOn{-1};
     // the loaded plugin's settings now (or the saved ones when it isn't loaded)
     std::string currentState() const;
     // a track's own fader and pan as automation sees them (Track::controls), not a plugin
@@ -190,11 +194,13 @@ struct Group {
     Group& operator=(const Group&) = delete;
 };
 
-// --- a named place in the song (Intro, Chorus…), shown on the ruler ---
+// --- a named place in the song (Intro, Chorus…), shown on the ruler, and what the transport does there ---
+enum class MarkerAction : uint8_t { None, Loop, Skip, Pause, Start };  // (model/markers.h)
 struct Marker {
     double seconds = 0;
     std::string name;
-    bool operator==(const Marker& o) const { return seconds == o.seconds && name == o.name; }
+    MarkerAction action = MarkerAction::None;  // None: only a label
+    bool operator==(const Marker& o) const { return seconds == o.seconds && name == o.name && action == o.action; }
     bool operator!=(const Marker& o) const { return !(*this == o); }
 };
 
@@ -218,12 +224,22 @@ struct Automation {
     int targetSteps = 0;
     bool hasTarget = false;
     double last = -1;      // the value last given to the plugin (audio thread); -1 = none
+    std::atomic<const Track*> sendTo{nullptr};  // a send lane's return (automation::resolve; automation.h MIXER LANES)
     // replace the curve: kept in time order, values within 0…1 (bends within -1…1)
     void setPoints(std::vector<AutoPoint> pts);
     // --- writing automation by moving the control (automation::Recorder) ---
     bool armed = false;               // "Write": moving the control while playing writes the curve (GUI thread; not saved)
     std::atomic<bool> touched{false}; // being written now: playback leaves the control to the user's hand
     std::atomic<double> touchValue{0};  // …and its value meanwhile (the mixer plays a Volume / Pan lane at it)
+};
+
+// --- a MIDI clip's own envelope for one control change, or pitch bend (model/midi_envelopes.h) ---
+struct MidiEnvelope {
+    int controller = 1;             // 0…127: that control change; 128 (midi_envelopes::PITCH_BEND): pitch bend
+    std::vector<AutoPoint> points;  // seconds from the clip's note time 0 (as its notes), values 0…1
+    double loopS = 0;               // 0: follows the clip (its loop when it loops); > 0: repeats on its own length
+    bool operator==(const MidiEnvelope& o) const { return controller == o.controller && points == o.points && loopS == o.loopS; }
+    bool operator!=(const MidiEnvelope& o) const { return !(*this == o); }
 };
 
 // --- a MIDI effect on a MIDI track (audio/midi_effects.py): its kind and its values, by key ---
@@ -588,6 +604,8 @@ struct Clip {
     std::shared_ptr<const std::vector<Event>> events;  // for VST instruments and the synth (frames, from the clip start)
     // MIDI clips linked to each other share it (see "linked MIDI clips" at the end); null = its notes are its own
     std::shared_ptr<ClipLink> link;
+    // its own envelopes for control changes and pitch bend (model/midi_envelopes.h); null = none. Replaced whole.
+    std::shared_ptr<const std::vector<MidiEnvelope>> midiEnvelopes;
     // its track's MIDI effects and swing are already written into its notes (Commit to notes, ui/midi_commit.h):
     // prepared without them
     bool effectsCommitted = false;
@@ -704,8 +722,9 @@ public:
     int indexOf(const TrackPtr& t) const { return tracks.indexOf(t); }
     TrackPtr firstEmptyTrack(Kind kind) const;
     bool audible(const Track& t) const;               // GUI thread (uses `tracks` directly)
-    static bool audibleIn(const Track& t, const std::vector<TrackPtr>& tracks);  // audio thread, on a snapshot
-    static bool mutedIn(const Track& t);  // muted: itself, a group it is in, or (a bus) its group or one around it
+    // (ownMute: 0 / 1 in place of its own `muted`, as its Mute lane says while playing: automation.h; -1: `muted`)
+    static bool audibleIn(const Track& t, const std::vector<TrackPtr>& tracks, int ownMute = -1);  // audio thread, on a snapshot
+    static bool mutedIn(const Track& t, int ownMute = -1);  // muted: itself, a group it is in, or (a bus) its group or one around it
     // exclusive solo (Alt-click on S): `t` soloed, every other track and group unsoloed
     void soloOnly(const TrackPtr& t);
 

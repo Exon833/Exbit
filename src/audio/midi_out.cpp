@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "model/midi_envelopes.h"
 #include "model/timing.h"
 
 namespace midi_out {
@@ -255,6 +256,7 @@ void Out::external(const Buffer& b, const Part& p, TrackState& st, bool restart,
         if (clips_.empty()) return;
         plugin_audio::noteMessages(clips_.data(), clips_.size(), true, a, (int)(e - a), false, messages_, events_,
                                    nullptr);
+        midi_envelopes::addMessages(clips_.data(), clips_.size(), true, a, (int)(e - a), (int)sr, messages_);  // (CC, bend)
         for (const plugin_audio::MidiMsg& m : messages_) {
             int64_t v = a + m.frame + shift;
             double when = std::max(t0, base + (double)(v - delay - p.start) / sr);
@@ -265,6 +267,11 @@ void Out::external(const Buffer& b, const Part& p, TrackState& st, bool restart,
             } else if (m.type == plugin_audio::MidiMsg::NoteOff && st.held[pitch]) {
                 push(when, st.slot, (uint8_t)(NOTE_OFF | ch), 3, (uint8_t)pitch, 0);
                 st.held[pitch] = false;
+            } else if (m.type == plugin_audio::MidiMsg::Control) {  // (a clip's envelope: model/midi_envelopes.h)
+                push(when, st.slot, (uint8_t)(0xB0 | ch), 3, (uint8_t)pitch, (uint8_t)std::clamp(m.value, 0, 127));
+            } else if (m.type == plugin_audio::MidiMsg::PitchBend) {  // (14 bits, 8192 the middle: low 7, then high 7)
+                int bend = std::clamp(m.value + 8192, 0, 16383);
+                push(when, st.slot, (uint8_t)(0xE0 | ch), 3, (uint8_t)(bend & 127), (uint8_t)(bend >> 7));
             }
         }
     };

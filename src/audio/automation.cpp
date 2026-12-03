@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "audio/modulation.h"
 #include "audio/synth/synth_lanes.h"
@@ -33,14 +34,28 @@ double controlValue(const Track& track, const std::string& name) {
         subsynth::PatchPtr patch = std::atomic_load(&track.synth);
         return subsynth::laneValue(patch ? *patch : subsynth::Patch(), what);
     }
-    if (name == VOLUME) return (track.volumeDb - config::MIN_DB) / (double)(config::MAX_DB - config::MIN_DB);
+    if (name == VOLUME) return volumeValue(track.volumeDb);
+    if (name == MUTE) return track.muted ? 1 : 0;
+    if (isSend(name)) {
+        auto sends = track.sends.get();
+        for (auto& send : *sends)
+            if (send.track && name.compare(std::strlen(SEND), std::string::npos, send.track->name) == 0)
+                return volumeValue(send.db);
+        return 0;
+    }
     return (track.pan + 1) / 2;
 }
 
 std::string controlText(const std::string& name, double value) {
     if (int what = subsynth::laneOf(name); what >= 0) return subsynth::laneText(what, value);
     char buf[32];
-    if (name == VOLUME) {
+    if (name == MUTE) return value >= 0.5 ? "Muted" : "Heard";
+    if (name == SLOT_ON) return value >= 0.5 ? "On" : "Bypassed";
+    if (name == SLOT_MIX) {
+        snprintf(buf, sizeof buf, "%.0f %% wet", value * 100);
+        return buf;
+    }
+    if (name == VOLUME || isSend(name)) {
         double db = volumeOf(value);
         if (db <= config::MIN_DB) return "-inf dB";
         snprintf(buf, sizeof buf, "%+.1f dB", db);
@@ -52,6 +67,15 @@ std::string controlText(const std::string& name, double value) {
     return buf;
 }
 
+// a lane's value at `start` (true), or nothing to say (no points, not being written: false); no allocation
+static bool laneNow(const Automation& lane, int64_t start, int sr, int steps, double& value) {
+    auto points = lane.points.get();
+    bool touched = lane.touched.load(std::memory_order_acquire);  // (being written: the user's hand decides)
+    if (points->empty() && !touched) return false;
+    value = touched ? snap(lane.touchValue.load(std::memory_order_relaxed), steps) : valueAt(*points, (double)start / sr, steps);
+    return true;
+}
+
 void mixerValues(const Track& track, bool hasStart, int64_t start, int sr, double& volumeDb, double& pan) {
     volumeDb = track.volumeDb;
     pan = track.pan;
@@ -60,15 +84,70 @@ void mixerValues(const Track& track, bool hasStart, int64_t start, int sr, doubl
     if (lanes->empty()) return;
     const PluginSlot* controls = track.controls.get();
     for (auto& lane : *lanes) {
-        if (lane->slot.get() != controls) continue;
-        auto points = lane->points.get();
-        bool touched = lane->touched.load(std::memory_order_acquire);  // (being written: the user's hand decides)
-        if (points->empty() && !touched) continue;
-        double value = touched ? lane->touchValue.load(std::memory_order_relaxed) : valueAt(*points, (double)start / sr);
+        double value;
+        if (lane->slot.get() != controls || !laneNow(*lane, start, sr, 0, value)) continue;
         if (lane->param == VOLUME)
             volumeDb = volumeOf(value);
         else if (lane->param == PAN)
             pan = panOf(value);
+    }
+}
+
+bool isSend(const std::string& param) { return param.compare(0, std::strlen(SEND), SEND) == 0; }
+
+bool isMixerLane(const Automation& lane) {
+    return lane.slot && (lane.slot->isControls() || lane.param == SLOT_MIX || lane.param == SLOT_ON);
+}
+
+double volumeValue(double db) { return (db - config::MIN_DB) / (double)(config::MAX_DB - config::MIN_DB); }
+
+double laneValueNow(const Track& track, const Automation& lane) {
+    if (lane.param == SLOT_MIX) return lane.slot->mix;
+    if (lane.param == SLOT_ON) return lane.slot->bypass ? 0 : 1;
+    return controlValue(track, lane.param);
+}
+
+int muteAt(const Track& track, bool hasStart, int64_t start, int sr) {
+    if (!hasStart) return -1;
+    auto lanes = track.automation.get();
+    double value;
+    for (auto& lane : *lanes)
+        if (lane->slot == track.controls && lane->param == MUTE && laneNow(*lane, start, sr, 1, value)) return value >= 0.5;
+    return -1;
+}
+
+const Automation* sendLane(const Track& track, const Send& send) {
+    auto lanes = track.automation.get();
+    for (auto& lane : *lanes)
+        if (lane->slot == track.controls && lane->sendTo.load(std::memory_order_acquire) == send.track.get() &&
+            (!lane->points.empty() || lane->touched.load(std::memory_order_acquire)))
+            return lane.get();
+    return nullptr;
+}
+
+double sendDb(const Track& track, const Send& send, bool hasStart, int64_t start, int sr) {
+    const Automation* lane = hasStart ? sendLane(track, send) : nullptr;
+    double value;
+    return lane && laneNow(*lane, start, sr, 0, value) ? volumeOf(value) : send.db;
+}
+
+void applySlots(Track& track, bool hasStart, int64_t start, int sr, const plugin_audio::TrackList* tracks) {
+    auto effects = track.effects.get();
+    auto lanes = track.automation.get();
+    for (auto& slot : *effects) {
+        float mix = -1;
+        int on = -1;
+        for (auto& lane : *lanes) {
+            bool isMix = lane->param == SLOT_MIX;
+            if (!hasStart || lane->slot != slot || (!isMix && lane->param != SLOT_ON)) continue;
+            int64_t late = tracks ? plugin_audio::inputLatency(track, slot.get(), *tracks) : 0;  // (DELAY COMPENSATION)
+            double value;
+            if (!laneNow(*lane, start - late, sr, isMix ? 0 : 1, value)) continue;
+            if (isMix) mix = (float)value;
+            else on = value >= 0.5;
+        }
+        slot->automatedMix.store(mix, std::memory_order_relaxed);
+        slot->automatedOn.store(on, std::memory_order_relaxed);
     }
 }
 
@@ -150,7 +229,18 @@ bool prune(Track& track) {
 void resolve(Project& project) {
     for (auto& track : project.allTracks())
         for (auto& lane : track->automation) {
-            if (!lane->slot || lane->slot->isControls()) continue;  // (the mixer applies volume and pan)
+            if (lane->slot && lane->slot->isControls() && isSend(lane->param)) {  // (its return, by name: MIXER LANES)
+                const Track* had = lane->sendTo.load();
+                const Track* found = nullptr;
+                for (auto& send : track->sends)
+                    if (send.track && lane->param.compare(std::strlen(SEND), std::string::npos, send.track->name) == 0)
+                        found = send.track.get();
+                if (!found)  // (renamed since: kept while the track still sends to it)
+                    for (auto& send : track->sends)
+                        if (send.track.get() == had) found = had;
+                if (found != had) lane->sendTo.store(found);
+            }
+            if (!lane->slot || isMixerLane(*lane)) continue;  // (the mixer applies volume, pan and the rest)
             auto instance = aload(lane->slot->instance);
             auto target = aload(lane->targetPlugin);
             if (instance && (!target || target != instance)) {
@@ -171,6 +261,7 @@ void resolve(Project& project) {
 }
 
 int stepsOf(const Automation& lane) {
+    if (lane.slot && (lane.param == SLOT_ON || (lane.param == MUTE && lane.slot->isControls()))) return 1;  // (switches)
     return aload(lane.targetPlugin) && lane.hasTarget ? lane.targetSteps : 0;
 }
 

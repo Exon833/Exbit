@@ -378,7 +378,8 @@ int runPatch(const Cables::Ptr& cables, const std::vector<SlotPtr>& effects, flo
                 w.sound[0] = y[0], w.sound[1] = y[1];
                 int effectLate = latency(*slot);
                 w.late = came + effectLate;
-                float mix = std::min(1.0f, std::max(0.0f, (float)slot->mix));
+                float automatedMix = slot->automatedMix.load(std::memory_order_relaxed);  // (its "Slot mix" lane)
+                float mix = std::min(1.0f, std::max(0.0f, automatedMix >= 0 ? automatedMix : (float)slot->mix));
                 if (effects::DryWet::active(mix)) {  // (its Mix: the input, in time with the output, blended back in)
                     w.dry.keep(x, frames);
                     w.dry.blend(y, frames, effectLate, mix);

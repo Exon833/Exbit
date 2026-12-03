@@ -13,7 +13,9 @@ bool usable(const PluginSlot* slot) {
 }
 
 bool active(const PluginSlot* slot) {
-    return usable(slot) && !slot->bypass && !slot->lowLatencyBypass.load(std::memory_order_relaxed);
+    if (!usable(slot)) return false;
+    int automatedOn = slot->automatedOn.load(std::memory_order_relaxed);  // (its "Slot on" lane: automation.h)
+    return (automatedOn < 0 ? !slot->bypass : automatedOn == 1) && !slot->lowLatencyBypass.load(std::memory_order_relaxed);
 }
 
 int latency(const PluginSlot& slot) {

@@ -158,6 +158,7 @@ struct MixState {
         bool pre = false;  // its sound before its fader was kept for pre-fader sends (in preBuf)
         bool sent = false; // its sound for post-fader sends was held back further (in sendBuf: a bus's track)
         int channels = 0, first = 0;
+        int64_t faderAt = 0;  // the timeline frame its fader's curves were read at (its sends' lanes too)
         double seconds = 0;  // how long processing it took
     };
     std::vector<Result> results;

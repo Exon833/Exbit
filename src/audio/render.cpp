@@ -10,6 +10,7 @@
 #include "audio/mixer.h"
 #include "audio/patch.h"
 #include "config.h"
+#include "model/midi_envelopes.h"
 #include "model/pad_tracks.h"
 
 using namespace plugin_audio;
@@ -150,11 +151,13 @@ std::optional<Rendered> renderTrack(Project& project, const TrackPtr& track, int
         automation::apply(*track, pos, sr, allTracks.get());
         if (instrument) {
             noteMessages(clipPtrs.data(), clipPtrs.size(), true, pos, n, pos == start, messages, events);
+            midi_envelopes::addMessages(clipPtrs.data(), clipPtrs.size(), true, pos, n, sr, messages);
             patch::playInstruments(*track, messages.data(), messages.size(), buf, 2, n, sr, rackState, transport);
             for (auto& slot : instruments)
                 if (slot->failed) throw std::runtime_error(slot->name + " stopped: " + slot->error);
         } else if (synth) {
             noteMessages(clipPtrs.data(), clipPtrs.size(), true, pos, n, pos == start, messages, events);
+            midi_envelopes::addMessages(clipPtrs.data(), clipPtrs.size(), true, pos, n, sr, messages);
             live_synth::toEvents(messages.data(), messages.size(), n, synthEvents);
             subsynth::Automated automated[live_synth::MAX_AUTOMATED];
             int automatedCount = live_synth::automated(*track, true, pos, sr, automated, live_synth::MAX_AUTOMATED);

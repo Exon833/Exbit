@@ -7,6 +7,7 @@
 
 #include "core/util.h"
 #include "model/edits.h"
+#include "model/markers.h"
 #include "model/song_time.h"
 #include "ui/clip_painter.h"
 #include "ui/tempo_dialog.h"
@@ -413,7 +414,7 @@ std::vector<std::pair<Marker, Rect>> Timeline::markerFlags() const {
     for (auto& m : markers) xs.push_back((int)std::nearbyint(m.seconds * pps));
     std::vector<std::pair<Marker, Rect>> flags;
     for (size_t i = 0; i < markers.size(); ++i) {
-        int width = (int)std::ceil(font.width(markers[i].name)) + room;
+        int width = (int)std::ceil(font.width(markers::flagText(markers[i]))) + room;
         if (i + 1 < xs.size()) width = std::max(timeline::MARKER_MIN_PX, std::min(width, xs[i + 1] - xs[i] - 1));
         flags.push_back({markers[i], Rect(xs[i], top, width, lk.markerHeight)});
     }
@@ -429,7 +430,8 @@ void Timeline::paintMarkers(Painter& p, const Rect& r) {
         ui::style::box(p, flag, lk.marker);
         ui::style::box(p, place, lk.markerLine);
         Rect text = flag.adjusted(lk.markerPadLeft, 0, -lk.markerPadRight, 0);
-        if (text.w > 0) p.drawText(RectF(text), AlignLeft | AlignVCenter, marker.name, lk.markerFont, lk.markerText, true);
+        if (text.w > 0)
+            p.drawText(RectF(text), AlignLeft | AlignVCenter, markers::flagText(marker), lk.markerFont, lk.markerText, true);
     }
 }
 
@@ -457,7 +459,7 @@ void Timeline::renameMarker(const Marker& marker) {
     std::string name = marker.name;
     if (!track_dialogs::getText(dialogParent(), "Rename the marker", "Name:", name)) return;
     name = trimmed(name);
-    if (!name.empty()) replaceMarker(marker, Marker{marker.seconds, name});
+    if (!name.empty()) replaceMarker(marker, Marker{marker.seconds, name, marker.action});
 }
 
 void Timeline::replaceMarker(const Marker& marker, const std::optional<Marker>& made) {
@@ -587,6 +589,17 @@ void Timeline::fillRulerMenu(ui::Menu& menu, PointF pos) {
         menu.addSeparator();
         menu.addAction("Rename the marker “" + m.name + "”…", [this, m] { renameMarker(m); });
         menu.addAction("Delete the marker “" + m.name + "”", [this, m] { replaceMarker(m, std::nullopt); });
+        ui::Menu* actions = menu.addMenu("Action");  // (what playback does there: model/markers.h)
+        for (MarkerAction action : markers::ACTIONS) {
+            ui::Action* choice = actions->addAction(markers::actionLabel(action), [this, m, action] {
+                Marker changed = m;
+                changed.action = action;
+                replaceMarker(m, changed);
+                util::debugf("marker %s: action %s\n", m.name.c_str(), markers::actionName(action));
+            });
+            choice->checkable = true;
+            choice->checked = m.action == action;
+        }
     }
     menu.addSeparator();
     const Timing& timing = project.timing;
