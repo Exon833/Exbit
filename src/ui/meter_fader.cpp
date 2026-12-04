@@ -16,7 +16,6 @@ public:
     bool mousePress(ui::MouseEvent&) override { return false; }
     bool mouseDoubleClick(ui::MouseEvent&) override { return false; }
 };
-constexpr double RANGE = -(double)config::MIN_DB;  // dB from MIN_DB to 0 dB: the bars' width
 }  // namespace
 
 MeterFader::MeterFader(double db, std::function<void(double)> slot, int channels) : VolumeSlider(db, std::move(slot)) {
@@ -39,7 +38,7 @@ void MeterFader::resized() {
     Rect bars = meter_->barsArea();
     int extra = width() - bars.w;  // (the meter's own border and padding, and its track's)
     double usable = std::max(1, width() - 2 * half);
-    int want = (int)std::floor(usable * RANGE / (RANGE + config::MAX_DB));
+    int want = (int)std::floor(usable / level_meter::dbPosition(config::MAX_DB));  // (0 dB at the bars' right end)
     meter_->setGeometry(half - bars.x, top, want + extra, std::max(0, height() - top));
     bars = meter_->barsArea();
     x0_ = meter_->geometry().x + bars.x;
@@ -48,11 +47,11 @@ void MeterFader::resized() {
 
 int MeterFader::handleX(double db) const {
     db = std::clamp(db, (double)config::MIN_DB, (double)config::MAX_DB);
-    return x0_ + (int)std::lround(span_ * (db - config::MIN_DB) / RANGE);
+    return x0_ + (int)std::lround(span_ * level_meter::dbPosition(db));
 }
 
 double MeterFader::dbAt(int x) const {
-    return std::clamp(config::MIN_DB + (x - x0_) * RANGE / span_, (double)config::MIN_DB, (double)config::MAX_DB);
+    return std::clamp(level_meter::dbAtPosition((x - x0_) / (double)span_), (double)config::MIN_DB, (double)config::MAX_DB);
 }
 
 void MeterFader::paint(Painter& p) {
@@ -86,8 +85,9 @@ bool MeterFader::mousePress(ui::MouseEvent& e) {
 
 bool MeterFader::mouseMove(ui::MouseEvent& e) {
     if (!dragging_) return false;
-    double perPx = RANGE / span_ * (e.shift() ? 0.1 : 1.0);  // (Shift: finer)
-    double db = std::clamp(grabDb_ + (e.pos.x - grabX_) * perPx, (double)config::MIN_DB, (double)config::MAX_DB);
+    double perPx = 1.0 / span_ * (e.shift() ? 0.1 : 1.0);  // (along the meter's scale; Shift: finer)
+    double at = level_meter::dbPosition(grabDb_) + (e.pos.x - grabX_) * perPx;
+    double db = std::clamp(level_meter::dbAtPosition(at), (double)config::MIN_DB, (double)config::MAX_DB);
     setValue((int)std::lround(db));
     return true;
 }

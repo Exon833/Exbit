@@ -99,7 +99,7 @@ void paintClip(Painter& p, const Look& look, const Clip& clip, const RectF& rect
     if (body.bottom() >= visible.top() && body.y <= visible.bottom() - 1)  // not just the name strip
         paintContents(p, clip, body, visible, pps, sr, cc.content);
     if (clip.kind == Kind::Audio && !frozen && handles)
-        paintFades(p, clip, body, pps, sr, cc.border, look.fadeShade, look.fadeStroke);
+        paintFades(p, clip, body, pps, sr, cc.content, look.fadeShade, look.fadeStroke);
     if (clip.kind == Kind::Audio && clip.envelopeShown) paintEnvelope(p, clip, body, visible, pps, sr, cc.text);
     if (warpShown(clip, body) && !frozen) paintWarp(p, clip, body, visible, pps, sr, cc.text);
     if (clip.loopingAudio()) paintLoopStarts(p, clip, rect, visible, pps, sr, cc.border, look.loopStroke, look.loopHeight);

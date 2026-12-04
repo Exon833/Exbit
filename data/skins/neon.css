@@ -61,9 +61,9 @@
     --group-accent: var(--nd-yellow);
     --ruler-bg: #07080b;
     --ruler-text: var(--nd-red-text);
-    --grid-fine: #12161d;
-    --grid: #1b212b;
-    --grid-bar: #22424a;
+    --grid-fine: #181e26;
+    --grid: #283240;
+    --grid-bar: #2b565f;
     --playhead: var(--nd-yellow);
     --cursor: var(--nd-cyan);
     --selection-fill: #00f0ff24;
@@ -123,6 +123,7 @@ Button {
     color: var(--button-text);
     border: 0;
     border-radius: 0;
+    box-shadow: none;  /* (flat: no top highlight) */
 }
 PushButton {
     background: url(neon/notch.svg) right bottom no-repeat,

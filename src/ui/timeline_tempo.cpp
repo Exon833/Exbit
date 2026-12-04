@@ -199,6 +199,7 @@ void Timeline::paintTempoLane(Painter& p, const Rect& r, bool contents) {
                 PointF((float)(at * pps), (float)tempoPointY(s.bpmAfter(std::max(0.0, s.beatsFor(at - s.seconds))))));
         }
     }
+    paint::fillUnder(p, line, (float)yTop, (float)yBottom, lk.fillTop, lk.fillBottom);
     if (line.size() >= 2 && lk.curveWidth > 0) p.drawPolyline(line, lk.curve.color, lk.curveWidth);
     // the labels, never over one another: each on a plate (Lane.automation::value's box: the line passes under it),
     // placed in turn, each where it fits or left out: the time signature at each bar where it changes (at the lane's

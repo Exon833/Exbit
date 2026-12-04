@@ -2715,6 +2715,26 @@ double now() { return monoNow(); }
 double doubleClickTime() { return 0.4; }
 int systemScale() { return 100; }
 int doubleClickDistance() { return 5; }
+// the freedesktop portal's org.freedesktop.appearance color-scheme (0 none, 1 dark, 2 light), else GNOME's own setting
+int systemColorScheme() {
+    auto output = [](const char* command) {
+        std::string text;
+        if (FILE* pipe = popen(command, "r")) {
+            char buffer[256];
+            while (fgets(buffer, sizeof buffer, pipe)) text += buffer;
+            pclose(pipe);
+        }
+        return text;
+    };
+    std::string portal = output("gdbus call --session --timeout 2 --dest org.freedesktop.portal.Desktop "
+                                "--object-path /org/freedesktop/portal/desktop --method "
+                                "org.freedesktop.portal.Settings.Read org.freedesktop.appearance color-scheme 2>/dev/null");
+    if (portal.find("uint32 1") != std::string::npos) return 1;
+    if (portal.find("uint32 ") != std::string::npos) return 0;
+    std::string gnome = output("gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null");
+    if (gnome.find("dark") != std::string::npos) return 1;
+    return gnome.find('\'') != std::string::npos ? 0 : -1;
+}
 
 Rect screenGeometry(Point near) {
     State& s = S();

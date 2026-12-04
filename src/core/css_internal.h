@@ -190,11 +190,11 @@ struct Rule {
 
 // @media: a feature of a query, a query, a block (its query list)
 struct MediaFeature {
-    enum Name : uint8_t { Width, Height, Resolution, Orientation } name = Width;
+    enum Name : uint8_t { Width, Height, Resolution, Orientation, ColorScheme } name = Width;
     // Width / Height (px), Resolution (dppx): lo <= value <= hi (or < with the strict flags)
     double lo = -1e300, hi = 1e300;
     bool loStrict = false, hiStrict = false;
-    int orientation = 0;  // (Orientation) 1 portrait, 2 landscape, 0 either
+    int orientation = 0;  // (Orientation) 1 portrait, 2 landscape; (ColorScheme) 1 dark, 2 light; 0 either
 };
 struct MediaQuery {
     bool negated = false;  // `not`

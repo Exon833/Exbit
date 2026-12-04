@@ -24,8 +24,10 @@ bool groupColor(const Group& group, Color& out);
 // background of a group's header lane and panel row: its own colour, else the skin's --group-lane
 Color groupFill(const Group& group);
 // a cursor: a line down from y=0 to `height` at x, with a small arrow on the ruler pointing down at it
-// (--cursor-arrow-width x --cursor-arrow-height); `width`: the line's (centred on x)
-void cursor(Painter& p, int x, Color color, int height, int width = 1);
+// (--cursor-arrow-width x --cursor-arrow-height); `width`: the line's (centred on x); `shadow`: a 1 px line on its right
+void cursor(Painter& p, int x, Color color, int height, int width = 1, Color shadow = Color(0, 0, 0, 0));
+// the area under a curve down to y = `bottom`: a vertical gradient from `topColor` at y = `top` to `bottomColor` there
+void fillUnder(Painter& p, const std::vector<PointF>& curve, float top, float bottom, Color topColor, Color bottomColor);
 int cursorArrowWidth();   // --cursor-arrow-width (config::CURSOR_ARROW_W)
 int cursorArrowHeight();  // --cursor-arrow-height
 

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "audio/automation.h"
+#include "ui/colors.h"
 #include "ui/theme.h"
 #include "ui/toolkit/style.h"
 #include "ui/toolkit/layout.h"
@@ -63,6 +64,23 @@ const CurveView::Look& CurveView::look() {
     const css::Style& curve = parts_.get("curve");
     l.curve = panel_style::fg(curve);
     l.curveW = panel_style::lengthF(curve, "stroke-width", 2);
+    // (the shaded areas: a colour at its fill-opacity; the marks: 3:1 on the view's background at least)
+    auto shaded = [&](const char* part, double opacity) {
+        const css::Style& st = parts_.get(part);
+        Color c = panel_style::fg(st);
+        return c.withAlpha((int)std::lround(std::clamp(st.number("fill-opacity", opacity), 0.0, 1.0) * c.a));
+    };
+    l.fill = shaded("fill", 0.12);
+    l.reduction = shaded("reduction", 0.2);
+    Color back = ui::style::color(*l.self, "background-color", theme::c("base"));
+    const css::Style& signal = parts_.get("signal");
+    l.signal = colors::ensureContrast(panel_style::fg(signal), back, 3.0);
+    l.signalW = panel_style::lengthF(signal, "width", 6);
+    for (int b = 0; b < 5; b++) {
+        const css::Style& band = parts_.get("band" + std::to_string(b + 1));
+        l.band[b] = colors::ensureContrast(panel_style::fg(band), back, 3.0);
+        l.bandW = panel_style::lengthF(band, "width", 10);
+    }
     look_ = l;
     return look_;
 }
@@ -98,8 +116,36 @@ void CurveView::paint(Painter& p) {
     if (!points.empty()) {
         std::vector<PointF> line;
         for (const auto& pt : points) line.push_back(toXY(pt.x, std::max(-1.0, std::min(1.0, pt.y))));
+        // under it: a compressor's gain reduction (between it and its 1:1 line), else the area down to the bottom
+        std::vector<effects::CurvePoint> reference = effect ? effect->curveReference() : std::vector<effects::CurvePoint>();
+        std::vector<PointF> area = line;
+        if (reference.size() == points.size()) {
+            for (auto it = reference.rbegin(); it != reference.rend(); ++it)
+                area.push_back(toXY(it->x, std::max(-1.0, std::min(1.0, it->y))));
+            p.fillPolygon(area, look.reduction);
+        } else {
+            area.push_back(PointF(line.back().x, (float)h));
+            area.push_back(PointF(line.front().x, (float)h));
+            p.fillPolygon(area, look.fill);
+        }
         p.drawPolyline(line, look.curve, look.curveW, LineCap::Round, LineJoin::Round);
     }
+    if (!effect) return;
+    Color back = ui::style::color(*look.self, "background-color", theme::c("base"));
+    for (const effects::CurveMark& m : effect->curveMarks()) {  // (a band's node ringed in the background: apart from the curve)
+        PointF c = toXY(m.x, m.y);
+        float d = m.band < 0 ? look.signalW : look.bandW;
+        RectF r(c.x - d / 2, c.y - d / 2, d, d);
+        p.fillEllipse(r, m.band < 0 ? look.signal : look.band[m.band % 5]);
+        if (m.band >= 0) p.strokeEllipse(r, back, 1);
+    }
+}
+
+// (exbit --tui) the curve's marks as rows of text: none, nothing drawn
+bool CurveView::listRows(std::vector<std::string>& rows, int& current) const {
+    std::vector<effects::CurveMark> marks = effect ? effect->curveMarks() : std::vector<effects::CurveMark>();
+    for (const effects::CurveMark& m : marks) rows.push_back(m.label);
+    return !rows.empty();
 }
 
 void CurveView::refreshSpectrum(double dt) {
@@ -402,6 +448,7 @@ void EffectWindow::follow() {
         if (curveView) curveView->refresh();
     }
     if (meterView) meterView->refresh();
+    if (curveView && meterView) curveView->update();  // (a compressor's dot: the signal now)
     if (curveView && analyzerBox) {  // (the analyzer: its spectrum again, as it falls back over time)
         double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         curveView->refreshSpectrum(lastSpectrum_ < 0 ? 0 : std::min(1.0, now - lastSpectrum_));

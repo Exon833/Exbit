@@ -43,6 +43,7 @@ public:
     Envelope envelope;
     double lastDb = 0;
     std::atomic<double> reduction{0};  // for the meter (dB, 0 or more)
+    std::atomic<double> inputDb{-200};  // the level the detector heard last (dB): the window's dot on the curve
     std::vector<double> level, change;
     std::vector<float> curveFrames;
 
@@ -55,6 +56,7 @@ public:
         envelope = Envelope();
         lastDb = 0;
         reduction = 0;
+        inputDb = -200;
     }
     void block(const float* const* x, const float* const* side, float* const* y, int n) override {
         const float* const* detect = v(sideOn) >= 0.5 && side ? side : x;
@@ -68,6 +70,7 @@ public:
         perFrame(change.data(), blocks, size, n, lastDb, curveFrames.data());
         lastDb = change[blocks - 1];
         reduction = -lowest;
+        inputDb = level[blocks - 1];
         double m = v(mix) / 100;
         for (int i = 0; i < n; i++) {
             float gain = (float)dbToGain((double)curveFrames[i] + v(makeup));
@@ -86,6 +89,25 @@ public:
             double lv = -60 + 60.0 * i / 120;
             double out = lv + compression(lv, v(threshold), v(ratio), v(knee)) + v(makeup);
             points.push_back({(lv + 60) / 60, (out + 60) / 60 * 2 - 1});
+        }
+        return points;
+    }
+    // the signal now on the curve: (in, out) as the detector hears it; under -60 dB (silence) none
+    std::vector<CurveMark> curveMarks() const override {
+        double in = inputDb.load();
+        if (!(in >= -60)) return {};
+        in = std::min(in, 0.0);
+        double out = in + compression(in, v(threshold), v(ratio), v(knee)) + v(makeup);
+        char text[64];
+        snprintf(text, sizeof text, "Signal now: in %.1f dB, out %.1f dB", in, out);
+        return {{(in + 60) / 60, std::clamp((out + 60) / 60 * 2 - 1, -1.0, 1.0), -1, text}};
+    }
+    // the 1:1 line with the makeup gain: between it and the curve, the gain reduction
+    std::vector<CurvePoint> curveReference() const override {
+        std::vector<CurvePoint> points;
+        for (int i = 0; i <= 120; i++) {
+            double lv = -60 + 60.0 * i / 120;
+            points.push_back({(lv + 60) / 60, (lv + v(makeup) + 60) / 60 * 2 - 1});
         }
         return points;
     }

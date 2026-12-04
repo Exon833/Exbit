@@ -31,9 +31,12 @@ struct Preferences {
     int processingCores = 0;                // the tracks worked out on this many cores; 0 = all (Engine::cores)
     bool levelMeters = true;
     bool loudnessMeters = true;
+    int loudnessTarget = -14;               // Options → Loudness target: the master's LUFS chip and bar measure against it
     int refreshFps = 60;
     bool metronome = false;
-    std::string skin = "Dark";
+    std::string skin = "Dark";              // a skin's name, or "Automatic" (skin::AUTOMATIC: Dark or Light, as the system)
+    int gridContrast = 100;                 // Options → Grid contrast: % of the grid lines' distance from the lane
+    std::string skinAdjustments;            // Options → Skin → Adjust colours…: skin::Adjustments::toText ("" = none)
     int overviewH = 44;
     bool randomTrackColors = false;
     bool clipsFollowTrack = false;

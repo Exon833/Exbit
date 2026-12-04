@@ -108,7 +108,19 @@ std::string randomColor(const std::vector<std::string>& taken) {
         }
         return d;
     };
-    std::uniform_real_distribution<double> u(0, 1);
+    // the skin's palette (--palette-1 … 12, equal lightness): the first colour whose hue is farthest from those taken
+    std::string pick;
+    double pickD = -1;
+    for (int i = 1; i <= 12; i++) {
+        Color c = theme::c("palette_" + std::to_string(i));
+        float h, s, v;
+        c.toHsv(h, s, v);
+        if (c == Color(255, 0, 255) || h < 0) continue;  // (none in the skin, or a grey: left out)
+        double d = distance(h / 360.0);
+        if (d > pickD + 1e-9) pick = c.hexRgb(), pickD = d;
+    }
+    if (!pick.empty()) return pick;
+    std::uniform_real_distribution<double> u(0, 1);  // (no palette: a random hue far from them)
     double best = u(rng()), bestD = distance(best);
     for (int i = 1; i < 24; i++) {
         double h = u(rng()), d = distance(h);

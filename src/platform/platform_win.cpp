@@ -1590,6 +1590,13 @@ double now() { return monoNow(); }
 double doubleClickTime() { return GetDoubleClickTime() / 1000.0; }
 int systemScale() { return (int)std::lround(GetDpiForSystem() * 100.0 / 96.0); }
 int doubleClickDistance() { return std::max(5, GetSystemMetrics(SM_CXDOUBLECLK) / 2); }
+// the apps' light or dark mode (Settings → Personalisation → Colours); the value is missing until dark was chosen once
+int systemColorScheme() {
+    DWORD light = 1, size = sizeof light;
+    LONG read = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                             L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+    return read == ERROR_SUCCESS ? (light ? 0 : 1) : 0;
+}
 
 Rect screenGeometry(Point at) {  // ("near" is a macro of windows.h's)
     if (!S().display) return Rect(0, 0, 1920, 1080);

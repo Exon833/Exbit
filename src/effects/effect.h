@@ -91,6 +91,11 @@ struct GridLine {
 struct CurvePoint {
     double x, y;  // x 0…1 left to right, y -1…1 bottom to top
 };
+struct CurveMark {
+    double x, y;        // as a CurvePoint's
+    int band;           // its band (0…: each drawn in its own colour); -1: the signal now (a dot)
+    std::string label;  // what it shows, as text ("Mid 800 Hz +6.0 dB"; exbit --tui lists them)
+};
 
 // Where the song is when a modulator (modulators.cpp) is asked for its value (audio/modulation.h):
 // at the start of a piece of `frames` frames.
@@ -191,6 +196,11 @@ public:
     virtual std::vector<Meter> meters() const { return {}; }
     virtual bool hasCurve() const { return false; }
     virtual std::vector<CurvePoint> curve() const { return {}; }
+    // its curve's marks: an EQ's bands at (frequency, gain), a compressor's signal now (in, out); none: nothing marked
+    virtual std::vector<CurveMark> curveMarks() const { return {}; }
+    // the line its curve is measured against (a compressor's out = in, its makeup added), at the curve's x: what lies
+    // between them is shaded (the gain reduction); empty: the area under the curve is filled instead
+    virtual std::vector<CurvePoint> curveReference() const { return {}; }
     std::vector<GridLine> curveXGrid, curveYGrid;
     // a live spectrum behind its curve (the EQ's analyzer): the ways it can listen ({"Off", "Pre",
     // "Post"}; none: no analyzer), the one chosen (kept by the instance, not saved: it changes no

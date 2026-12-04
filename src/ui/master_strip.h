@@ -43,6 +43,7 @@ public:
     LaneFrame* frame;
     LoudnessDisplay* loudness;
     LoudnessDisplay* truePeak;  // the true peak since Play (audio/true_peak.h), next to the LUFS
+    LoudnessBar* loudnessBar;   // the short-term LUFS against the target, under the meter
     void showTruePeak(double dbtp);
     LevelMeter* meter;
     ui::Button* fx = nullptr;

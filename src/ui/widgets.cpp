@@ -322,6 +322,7 @@ void VolumeSlider::showTip() {
 }
 
 DbReading::DbReading(ui::Slider* slider_) : slider(slider_) {
+    objectName = "db";  // (the skin's numbers font: its digits keep their place as it changes)
     setFixedWidth(theme::metric("db-reading-width", 44));
     setAlignment(AlignRight | AlignVCenter);
     setToolTip("Volume (double-click: 0 dB)");
@@ -402,21 +403,28 @@ void PanKnob::paint(Painter& p) {
     RectF r((float)in.x, (float)in.y, (float)in.w, (float)in.h);
     p.fillEllipse(r, ui::style::background(st));
     float cx = r.x + r.w / 2, cy = r.y + r.h / 2, rx = r.w / 2, ry = r.h / 2;
-    if (pan != 0) {  // the arc from the top (centre) to where it is turned
-        double a0 = M_PI / 2, a1 = M_PI / 2 - pan * 135 * M_PI / 180;
+    // the arc round the disc (in the padding: its colour against the row, not the disc), from pan p0 to p1
+    float arcW = (float)arcStyle.length("stroke-width", 2), arcRx = rx + arcW * 0.75f, arcRy = ry + arcW * 0.75f;
+    Color arcColor = ui::style::foreground(arcStyle), pointerColor = ui::style::foreground(pointer);
+    float pointerW = (float)pointer.length("stroke-width", 1.5);
+    Color trackColor = ui::style::color(computedStyle("track"), "color", Color(0, 0, 0, 0));  // (none: no track)
+    auto strokeArc = [&](double p0, double p1, Color color) {
+        double a0 = M_PI / 2 - p0 * 135 * M_PI / 180, a1 = M_PI / 2 - p1 * 135 * M_PI / 180;
         Path arc;
-        int steps = std::max(2, (int)std::ceil(std::fabs(pan) * 24));
+        int steps = std::max(2, (int)std::ceil(std::fabs(p1 - p0) * 24));
         for (int i = 0; i <= steps; ++i) {
             double a = a0 + (a1 - a0) * i / steps;
-            float x = cx + (float)std::cos(a) * rx, y = cy - (float)std::sin(a) * ry;
+            float x = cx + (float)std::cos(a) * arcRx, y = cy - (float)std::sin(a) * arcRy;
             if (i == 0) arc.moveTo(x, y);
             else arc.lineTo(x, y);
         }
-        p.strokePath(arc, ui::style::foreground(arcStyle), (float)arcStyle.length("stroke-width", 2));
-    }
+        p.strokePath(arc, color, arcW);
+    };
+    strokeArc(-1, 1, trackColor);  // the whole sweep
+    if (pan != 0) strokeArc(0, pan, arcColor);  // from the top (centre) to where it is turned
     double angle = (90 - pan * 135) * M_PI / 180;
     p.drawLine(PointF(cx, cy), PointF(cx + (float)std::cos(angle) * rx, cy - (float)std::sin(angle) * ry),
-               ui::style::foreground(pointer), (float)pointer.length("stroke-width", 1.5));
+               pointerColor, pointerW);
 }
 
 // ============================================================================================

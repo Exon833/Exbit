@@ -1096,7 +1096,7 @@ void testMedia() {
     // queries that can't be read are false (reported); the others in the list still count
     Sheet bad(
         "@media (hover: hover) { A { --hover: y } }\n"                               // 1
-        "@media screen and (prefers-color-scheme: dark), (min-width: 1px) { A { --second: y } }\n"
+        "@media screen and (prefers-reduced-motion: reduce), (min-width: 1px) { A { --second: y } }\n"
         "@media not (hover) { A { --not-unknown: y } }\n"                            // 3
         "@media screen and { A { --x1: y } }\n"
         "@media (min-width: 10vw) { A { --x2: y } }\n"                               // 5
@@ -1120,7 +1120,7 @@ void testMedia() {
                           "--x9", "--x10", "--x11"})
         CHECK(!st.has(v));
     CHECK(bad.reported("unknown media feature 'hover' (that query is false)"));
-    CHECK(bad.reported("unknown media feature 'prefers-color-scheme'"));
+    CHECK(bad.reported("unknown media feature 'prefers-reduced-motion'"));
     CHECK(bad.reported("a media query ends with 'and'"));
     CHECK(bad.reported("vw, vh and ch can't be used in a media query"));
     CHECK(bad.reported("orientation is portrait or landscape, not 'up'"));
@@ -1149,6 +1149,27 @@ void testMedia() {
 }
 
 // rem, vw, vh, vmin, vmax, ch, and the absolute units
+// @media (prefers-color-scheme: dark | light): the system's light or dark mode (Media::dark, a skin's own choice)
+void testColorSchemeMedia() {
+    Sheet s(
+        "@media (prefers-color-scheme: dark) { A { --dark: y } }\n"
+        "@media (prefers-color-scheme: light) { A { --light: y } }\n"
+        "@media (prefers-color-scheme) { A { --either: y } }\n"
+        "@media not (prefers-color-scheme: dark) { A { --not-dark: y } }\n");
+    CHECK(s.problems.empty());
+    SimpleNode a("A");
+    auto on = [&](const char* var) { return s.engine.compute(a).has(var); };
+    CHECK(on("--dark") && !on("--light") && on("--either") && !on("--not-dark"));  // (dark by default)
+    int g = s.engine.generation();
+    Media light;
+    light.dark = false;
+    s.engine.setMedia(light);
+    CHECK(s.engine.generation() != g);
+    CHECK(!on("--dark") && on("--light") && on("--either") && on("--not-dark"));
+    Sheet bad("@media (prefers-color-scheme: blue) { A { --x: y } }\n@media (prefers-color-scheme > 1px) { A { --y: y } }");
+    CHECK(bad.problems.size() == 2);
+}
+
 void testUnits() {
     SimpleNode top("Top");  // (a parent: a node without one is the root, which :root rules match)
     Sheet s(
@@ -2179,6 +2200,7 @@ int main() {
     testNotIs();
     testSiblingCombinators();
     testMedia();
+    testColorSchemeMedia();
     testUnits();
     testImport();
     testFontFace();

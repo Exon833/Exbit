@@ -272,10 +272,10 @@ int SynthPage::ringRadius(int param, int source) const {
     int k = 0;
     for (const Mod& m : patch.mods)
         if (m.target == param) {
-            if (m.source == source) return knobRadius() + 3 + 3 * std::min(k, MAX_RINGS - 1);
+            if (m.source == source) return knobRadius() + 6 + 3 * std::min(k, MAX_RINGS - 1);
             k++;
         }
-    return knobRadius() + 3;
+    return knobRadius() + 6;  // (outside the value's arc, at the radius + 3)
 }
 
 int SynthPage::paramAt(Point p) const {
@@ -324,7 +324,7 @@ void SynthPage::paint(Painter& p) {
     Color pointerColor = ui::style::foreground(computedStyle("pointer"));
     float pointerW = (float)computedStyle("pointer").length("stroke-width", 2);
     Color arcColor = ui::style::color(computedStyle("arc"), "color", theme::c("highlight"));
-    float arcW = (float)computedStyle("arc").length("stroke-width", 2);
+    float arcW = (float)computedStyle("arc").length("stroke-width", 2.5);
     Color currentColor = ui::style::color(computedStyle("current"), "color", theme::c("highlight"));
     Color target = ui::style::color(computedStyle("target"), "color", theme::c("highlight"));
     Color choiceText = ui::style::foreground(computedStyle("choice"));
@@ -334,6 +334,8 @@ void SynthPage::paint(Painter& p) {
     // (a source's colour too faint on the skin's boxes, a light skin's yellow: darkened or lightened to 3:1)
     Color sectionFill = ui::style::color(computedStyle("section"), "background-color", theme::c("window"));
     Color chipFill = ui::style::color(computedStyle("chip"), "background-color", sectionFill);
+    arcColor = colors::ensureContrast(arcColor, sectionFill, 3.0);  // (the value's arc: on the section, round the disc)
+    Color trackColor = ui::style::color(computedStyle("track"), "color", mixColor(sectionFill, text, 0.3f));
     for (int s = 0; s < SOURCES; s++) {
         ringColor[s] = colors::ensureContrast(ui::style::color(computedStyle(sourceKey(s)), "color", SOURCE_COLOR[s]),
                                               sectionFill, 3.0);
@@ -380,7 +382,8 @@ void SynthPage::paint(Painter& p) {
             double n = toNorm(param, patch[param]);
             p.fillEllipse(RectF((float)(c.x - r), (float)(c.y - r), (float)(2 * r), (float)(2 * r)), knobFill);
             double from = info(param).lo < 0 && info(param).hi > 0 ? toNorm(param, 0) : 0.0;
-            p.strokePath(arc(cf, (float)r - 2, from, n), arcColor, arcW);
+            p.strokePath(arc(cf, (float)r + 3, 0, 1), trackColor, arcW);  // the whole sweep, then the value on it
+            p.strokePath(arc(cf, (float)r + 3, from, n), arcColor, arcW);
             double a = angleOf(n);
             p.drawLine(cf, PointF(cf.x + (float)std::cos(a) * (r - 3), cf.y - (float)std::sin(a) * (r - 3)),
                        pointerColor, pointerW);

@@ -224,9 +224,16 @@ struct NoteLook {
     int gridW = 1;                   // ::grid width
     Color cursor, playhead;          // ::cursor, ::playhead color
     int cursorW = 1, playheadW = 1;  // … width
+    Color playheadShadow;            // ::playhead-shadow color: a line right of the playhead (transparent: none)
+    Color lane;                      // ::row:black background-color: what a quiet note's fill sinks toward
     // from these parts of `parts`' widget
     void read(panel_style::Parts& parts);
 };
+// a note's fill at this velocity (1…127): from near the lane's colour (quiet) to the note's own, at least 3:1 on the
+// lane (loud)
+Color velocityFill(Color lane, Color note, double velocity);
+// a note's outline: its own colour (at least 3:1 on the lane) when quiet, darker when loud (notes side by side apart)
+Color velocityEdge(Color lane, Color note, double velocity);
 }  // namespace midi_editor
 
 class MidiEditor;
@@ -363,8 +370,8 @@ private:
     MidiEditor* ed_;
     struct Look {
         const css::Style *self = nullptr, *corner = nullptr;  // (boxes: its background, the keys' column)
-        Color text, cursor, playhead;
-        int tick = 4, barTick = 8, secondTick = 6, labelPad = 4, baseline = 15;
+        Color text, cursor, playhead, playheadShadow;
+        int playheadW = 1, tick = 4, barTick = 8, secondTick = 6, labelPad = 4, baseline = 15;
         Font font;
     };
     const Look& look();

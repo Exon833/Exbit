@@ -55,15 +55,19 @@ PeaksPtr waveformPeaks(const AudioBuffer& data, int block) {
     int64_t blocks = (len + block - 1) / block;
     p->mins.resize((size_t)blocks);
     p->maxs.resize((size_t)blocks);
+    p->rms.resize((size_t)blocks);
     const float* s = data.samples.data();
     for (int64_t b = 0; b < blocks; b++) {
         float lo = 1e9f, hi = -1e9f;
+        double squares = 0;
         int64_t a = b * block, e = std::min(len, a + block);
         for (int64_t i = a; i < e; i++) {
             float m = (s[2 * i] + s[2 * i + 1]) * 0.5f;
             lo = std::min(lo, m);
             hi = std::max(hi, m);
+            squares += (double)m * m;
         }
+        p->rms[(size_t)b] = std::min(1.0f, (float)std::sqrt(squares / block));  // (a short last block: padded with zeros)
         if (e - a < block) {  // np.pad with zeros
             lo = std::min(lo, 0.0f);
             hi = std::max(hi, 0.0f);

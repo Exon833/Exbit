@@ -1305,6 +1305,7 @@ void LanePanel::setMetersVisible(bool levels, bool loud) {
     masterStrip.meter->setVisible(levels);
     for (auto& [t, d] : loudness) d->setVisible(loud);
     masterStrip.loudness->setVisible(loud);
+    masterStrip.loudnessBar->setVisible(loud);
     for (LaneFrame* f : rows) f->fitControls();
 }
 

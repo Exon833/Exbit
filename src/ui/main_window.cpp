@@ -127,6 +127,9 @@ MainWindowCore::~MainWindowCore() {
 MainWindow::MainWindow() : ui::Window(mainOptions()) {
     App::get().mainWindow = this;
     skin = skin::find(prefs.skin);  // before anything is built: widgets take its colours
+    systemDark_ = skin::systemPrefersDark();
+    skin::setAdjustments(skin::Adjustments::fromText(prefs.skinAdjustments));
+    skin::setGridContrast(prefs.gridContrast);
     theme::rounded = prefs.roundedCorners;
     skinStamp_ = skinFilesStamp();  // (before reading: see showSkin)
     skinProblems = skin::apply(skin);
@@ -765,6 +768,18 @@ void MainWindow::buildOptionsMenu() {
     menu->addCheckable("&Level meters", prefs.levelMeters, [this](bool on) { setMeterOption("level_meters", on); });
     menu->addCheckable("Loudness (&LUFS)", prefs.loudnessMeters,
                        [this](bool on) { setMeterOption("loudness_meters", on); });
+    // the loudness the master is measured against: its chip and its bar's marker (remembered)
+    ui::Menu* targets = menu->addMenu("Loudness &target");
+    for (int lufs : {-23, -16, -14, -11, -9}) {
+        ui::Action* a = targets->addCheckable(std::to_string(lufs) + " LUFS", lufs == prefs.loudnessTarget);
+        a->group = 5;
+        a->tooltip = "The master's loudness chip and bar measure against it (-23 broadcast, EBU R128; -16 podcasts; "
+                     "-14 streaming; -11 and -9 loud masters)";
+        a->triggered = [this, lufs] {
+            prefs.loudnessTarget = lufs;
+            prefs.save();
+        };
+    }
     scopeAction = menu->addCheckable("Master &scope", master->scope->settings.shown, [this](bool on) { showScope(on); });
     scopeAction->tooltip = "Under the Master row: the waveform or spectrum of what the master plays (right-click it "
                            "for its options)";
@@ -795,6 +810,14 @@ void MainWindow::buildOptionsMenu() {
     roundedAction = menu->addCheckable("Rounded c&orners", prefs.roundedCorners,
                                        [this](bool on) { setRoundedCorners(on); });
     roundedAction->tooltip = "Off: every corner of buttons, fields, sliders and scroll bars is square";
+    // how far the grid's lines stand out from the lanes, in the timeline and the MIDI editor (remembered)
+    ui::Menu* grids = menu->addMenu("&Grid contrast");
+    for (int percent : {50, 75, 100, 150, 200}) {
+        ui::Action* a = grids->addCheckable(std::to_string(percent) + " %", percent == prefs.gridContrast);
+        a->group = 6;
+        a->tooltip = "How far the grid's lines (bars, beats, finer lines) stand out from the lanes: 100 % is the skin's";
+        a->triggered = [this, percent] { setGridContrast(percent); };
+    }
     // the whole window bigger or smaller: from the next start (main.cpp)
     ui::Menu* sizes = menu->addMenu("Interface si&ze");
     int current = prefs::interfaceScale();
@@ -888,14 +911,22 @@ void MainWindow::fillSkinMenu() {
     // the skins there are (looked up each time the menu opens), and what to do with them
     ui::Menu* menu = skinMenu;
     menu->clear();
+    bool automatic = prefs.skin == skin::AUTOMATIC;
+    ui::Action* follow = menu->addCheckable("&Automatic (Light/Dark)", automatic);
+    follow->group = 2;
+    follow->tooltip = "Dark or Light, as the system's dark mode is (it follows when that changes)";
+    follow->triggered = [this] { chooseAutomaticSkin(); };
     for (const skin::Skin& s : skin::library()) {
         ui::Action* a = menu->addCheckable(s.builtin ? s.name : s.name + "  (yours)",
-                                           s.name == skin.name && s.builtin == skin.builtin);
+                                           !automatic && s.name == skin.name && s.builtin == skin.builtin);
         a->group = 2;
         a->tooltip = s.path;
         a->triggered = [this, s] { chooseSkin(s); };
     }
     menu->addSeparator();
+    menu->addAction("Adjust &colours…", [this] { adjustColours(); })->tooltip =
+        "Hue, saturation, brightness and contrast of every colour of the skin (warns when a text or line would be "
+        "too faint)";
     collectSkinProblems();
     menu->addAction("&Edit this skin…", [this] { editSkin(); })->tooltip =
         "Opens its stylesheet in your text editor (one of the program's own: a copy of it, yours); what you save "
@@ -916,6 +947,24 @@ void MainWindow::chooseSkin(const skin::Skin& s) {
     prefs.skin = s.name;
     prefs.save();
     showSkin(s);
+}
+
+void MainWindow::chooseAutomaticSkin() {
+    // Dark or Light as the system is now; checkSkinFile follows its changes
+    skin = skin::find(skin::AUTOMATIC);
+    prefs.skin = skin::AUTOMATIC;
+    prefs.save();
+    showSkin(skin);
+}
+
+void MainWindow::adjustColours() {
+    // the sliders' window: each move puts the skin on again with the new values (remembered)
+    skin::adjustColoursDialog(this, [this](const skin::Adjustments& a) {
+        skin::setAdjustments(a);
+        prefs.skinAdjustments = a.isDefault() ? "" : a.toText();
+        prefs.save();
+        showSkin(skin);
+    });
 }
 
 void MainWindow::showSkin(const skin::Skin& s) {
@@ -944,12 +993,19 @@ void MainWindow::updateMedia() {
     m.width = std::max(1, width());
     m.height = std::max(1, height());
     m.scale = prefs::interfaceScale() / 100.0;
+    m.dark = skin::systemPrefersDark();
     if (theme::setMedia(m) && panel) restyle();
 }
 
 void MainWindow::checkSkinFile() {
-    // (every SKIN_WATCH_MS) the skin's stylesheet, or default.css, was saved: put it on again, so what is
-    // edited in a text editor shows at once
+    // (every SKIN_WATCH_MS) the system's dark mode changed: @media (prefers-color-scheme) and Automatic follow it
+    if (skin::systemPrefersDark() != systemDark_) {
+        systemDark_ = !systemDark_;
+        updateMedia();
+        if (prefs.skin == skin::AUTOMATIC) chooseAutomaticSkin();
+        else if (!skin::adjustments().isDefault()) showSkin(skin);  // (adjusted: from the colours @media now gives)
+    }
+    // the skin's stylesheet, or default.css, was saved: put it on again, so what is edited in a text editor shows at once
     std::string now = skinFilesStamp();
     if (now == skinStamp_) return;
     skinStamp_ = now;
@@ -957,7 +1013,8 @@ void MainWindow::checkSkinFile() {
     skin::Skin s = skin;
     std::vector<std::string> problems;
     std::string err;
-    if (!skin.path.empty() && skin::read(skin.path, s, problems, err, skin.builtin) && s.name != skin.name) {
+    if (!skin.path.empty() && skin::read(skin.path, s, problems, err, skin.builtin) && s.name != skin.name &&
+        prefs.skin != skin::AUTOMATIC) {
         prefs.skin = s.name;  // (its --skin-name was changed: remembered under the new one)
         prefs.save();
     }
@@ -987,6 +1044,14 @@ void MainWindow::restyle() {
     transport->setFixedHeight(transport->sizeHint().y);  // (and taller or lower: the skin's buttons)
     refreshTimingRows();  // (the skin's lane heights and panel width)
     App::get().repaintAll();
+}
+
+void MainWindow::setGridContrast(int percent) {
+    // Options → Grid contrast: the grid's colours moved from (or towards) the lane, the skin put on again (remembered)
+    prefs.gridContrast = percent;
+    prefs.save();
+    skin::setGridContrast(percent);
+    showSkin(skin);
 }
 
 void MainWindow::setRoundedCorners(bool on) {
@@ -2030,7 +2095,9 @@ void MainWindow::onCpuTimer() {
     metering.updateLoudness();
     double m, s, i;
     metering.read(audio::MASTER, m, s, i);
+    master->loudness->target = prefs.loudnessTarget;
     master->loudness->showValues(m, s, i);
+    master->loudnessBar->showValue(s, prefs.loudnessTarget);
     master->showTruePeak(metering.truePeakDb());
     for (auto& [track, display] : panel->loudness) {
         metering.read(track.get(), m, s, i);
