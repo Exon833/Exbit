@@ -110,9 +110,14 @@ void ScopeView::watch(const std::shared_ptr<audio::Metering>& metering, bool on)
 }
 
 void ScopeView::frame() {
+    bool on = settings.shown && isShown();
+    if (key && !on) {  // (a track's, hidden or closing: let go, without asking the engine — it may be gone with its window)
+        watch(nullptr, false);
+        wasOn_ = false;
+        return;
+    }
     auto metering = engine_.metering;  // (a device opened since: a new one)
     if (!metering) return;
-    bool on = settings.shown && isShown();
     if (key) watch(metering, on);
     else metering->scopeOn = on;  // (the audio thread copies the master for it only while shown)
     if (!on) {

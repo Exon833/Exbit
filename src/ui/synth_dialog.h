@@ -196,5 +196,6 @@ SynthDialog* openSynth(const TrackPtr& track);  // the track's window (one per t
 SynthDialog* openFor(const Track* track);       // the open one, or null
 void reloadAll();
 void closeGone(const Project& project);  // windows of tracks gone, or playing something else
+void closeAll();  // every synth window (the main window going: their scopes read its engine)
 
 }  // namespace synth_dialog

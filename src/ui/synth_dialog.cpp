@@ -1256,4 +1256,13 @@ void closeGone(const Project& project) {
     for (SynthDialog* d : gone) d->close();
 }
 
+// every synth window closed (the main window is going, and its engine, which their scopes read, with it)
+void closeAll() {
+    std::vector<SynthDialog*> open;
+    for (auto& kv : gWindows) open.push_back(kv.second);
+    for (SynthDialog* d : open) d->close();
+    gWindows.clear();
+    util::debugf("synth: %d window(s) closed with the main window\n", (int)open.size());
+}
+
 }  // namespace synth_dialog

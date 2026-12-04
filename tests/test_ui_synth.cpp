@@ -8,6 +8,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -648,6 +649,35 @@ static void testWaveDisplays() {
     CHECK(!engine.metering->active());
 }
 
+// the main window going (its engine with it) while a synth window is open: closeAll() closes it, and its scope, though
+// still there until deleted, no longer asks the engine (run under DEBUG=1: a use after free is caught)
+static void testScopeOutlivesEngine() {
+    ui::App::get().paintWindows = true;
+    Project project;
+    auto engine = std::make_unique<audio::Engine>(project);
+    ui::Window main;
+    sampler_dialog::Host h;
+    h.window = &main;
+    h.project = &project;
+    h.engine = engine.get();
+    sampler_dialog::setHost(h);
+    TrackPtr track = project.addTrack(Kind::Midi);
+    track->needsInstrument = false;
+    std::atomic_store(&track->synth, PatchPtr(std::make_shared<const Patch>()));
+    synth_dialog::SynthDialog* d = synth_dialog::openSynth(track);
+    CHECK(d && d->scope);
+    if (!d || !d->scope) return;
+    ui::App::get().doLayouts();
+    d->scope->frame();  // (shown: the track watched)
+    CHECK(engine->metering->active());
+    synth_dialog::closeAll();
+    CHECK(!d->isWindowShown() && synth_dialog::openFor(track.get()) == nullptr);
+    sampler_dialog::setHost({});
+    engine.reset();       // (the main window gone)
+    d->scope->frame();    // (not deleted yet: must not touch the engine)
+    ui::App::get().collectGarbage();
+}
+
 int main() {
     plat::initWithoutDisplay();
     ui::App::get().initHeadless();
@@ -662,5 +692,6 @@ int main() {
     testAutomation();
     testTuning();
     testWaveDisplays();
+    testScopeOutlivesEngine();
     TEST_MAIN_END();
 }

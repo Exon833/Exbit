@@ -56,6 +56,7 @@
 #include "ui/wine_setup.h"
 #include "ui/lanes.h"
 #include "ui/scope_view.h"
+#include "ui/synth_dialog.h"
 #include "plugins/wine.h"
 #include "ui/plugin_host.h"
 #include "ui/recording.h"
@@ -318,6 +319,7 @@ MainWindow::~MainWindow() {
     if (midi_learn::active() == learner.get()) midi_learn::setActive(nullptr);
     if (midiInput) midiInput->controlHook = nullptr;
     presets_ui::setHost({});
+    synth_dialog::closeAll();  // (their scopes read this window's engine)
     historyWindow.reset();  // (it reads the history)
     if (frameId_ >= 0) App::get().removeFrame(frameId_);
     if (cpuTimer_ >= 0) App::get().cancelTimer(cpuTimer_);
