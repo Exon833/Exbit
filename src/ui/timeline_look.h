@@ -41,6 +41,7 @@ struct LaneLook {
     // an automation lane
     paint::Line curve, level;     // ::curve, ::level (the line at the value, without points); `color`: the lane's
     float curveWidth = 1.5f;      // (the curve's stroke-width, antialiased)
+    Color fillTop, fillBottom;    // ::fill under the curve: color at the range's top fading to background-color at its bottom
     Color pointColor;
     int pointW = 4, pointH = 4;   // ::point
     css::Style range;             // ::range: the band between 1 and 0 (a box)
@@ -76,6 +77,7 @@ struct TimelineLook {
     // the Timeline's parts
     paint::Line grid[3];          // ::grid-fine, ::grid (beats, seconds), ::grid-bar
     paint::Line cursor, playhead; // the lines (their arrows: paint::cursor)
+    Color playheadShadow;         // ::playhead-shadow: a 1 px line right of the playhead (transparent: none)
     css::Style selection;         // a box per lane of the selected range
     paint::Line selectionEdge;
     css::Style recording;         // the take growing while recording (a box)

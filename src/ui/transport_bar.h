@@ -93,6 +93,9 @@ std::string iconDir();
 int timeW();  // TIME_W as the stylesheets set it (--transport-time-width)
 // icons/<name>.svg drawn px pixels square in `color`; an empty image without the file (cached)
 const Image& tinted(const std::string& name, Color color, int px);
+// a stand-in glyph (no icon file) drawn so its ink's larger side is px and its ink is in the box's middle: the
+// symbols' fonts draw ▶ ⌨ ⟲ at unlike sizes and offsets
+void drawFittedGlyph(Painter& p, const Rect& box, const std::string& glyph, Font font, Color color, int px);
 }  // namespace transport_bar
 
 // A square playback button showing icons/<icon>.svg (or `glyph` without the file) in the skin's text

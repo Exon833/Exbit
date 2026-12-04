@@ -18,9 +18,9 @@ struct AudioBuffer {
 };
 using AudioPtr = std::shared_ptr<const AudioBuffer>;
 
-// waveform min/max of the mono mix per PEAK_BLOCK samples, for drawing
+// waveform min/max and RMS of the mono mix per PEAK_BLOCK samples, for drawing (rms empty: not known, one shade)
 struct Peaks {
-    std::vector<float> mins, maxs;
+    std::vector<float> mins, maxs, rms;
     size_t size() const { return mins.size(); }
 };
 using PeaksPtr = std::shared_ptr<const Peaks>;

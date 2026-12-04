@@ -118,9 +118,12 @@ Preferences Preferences::load() {
     p.tempoLane = getBool("tempo_lane", p.tempoLane);
     p.signatureLane = getBool("signature_lane", p.signatureLane);
     p.loudnessMeters = getBool("loudness_meters", p.loudnessMeters);
+    p.loudnessTarget = std::clamp(getInt("loudness_target", p.loudnessTarget), -40, 0);
     p.refreshFps = getInt("refresh_fps", p.refreshFps);
     p.metronome = getBool("metronome", p.metronome);
     p.skin = getStr("skin", p.skin);
+    p.skinAdjustments = getStr("skin_adjustments", p.skinAdjustments);
+    p.gridContrast = std::clamp(getInt("grid_contrast", p.gridContrast), 25, 300);
     p.overviewH = getInt("overview_h", p.overviewH);
     p.randomTrackColors = getBool("random_track_colors", p.randomTrackColors);
     p.clipsFollowTrack = getBool("clips_follow_track", p.clipsFollowTrack);
@@ -173,9 +176,12 @@ Preferences Preferences::load() {
     p.known_["signature_lane"] = Json(p.signatureLane);
     p.known_["level_meters"] = Json(p.levelMeters);
     p.known_["loudness_meters"] = Json(p.loudnessMeters);
+    p.known_["loudness_target"] = Json(p.loudnessTarget);
     p.known_["refresh_fps"] = Json(p.refreshFps);
     p.known_["metronome"] = Json(p.metronome);
     p.known_["skin"] = Json(p.skin);
+    p.known_["skin_adjustments"] = Json(p.skinAdjustments);
+    p.known_["grid_contrast"] = Json(p.gridContrast);
     p.known_["overview_h"] = Json(p.overviewH);
     p.known_["random_track_colors"] = Json(p.randomTrackColors);
     p.known_["clips_follow_track"] = Json(p.clipsFollowTrack);
@@ -236,9 +242,12 @@ void Preferences::save() const {
     put("tempo_lane", tempoLane);
     put("signature_lane", signatureLane);
     put("loudness_meters", loudnessMeters);
+    put("loudness_target", loudnessTarget);
     put("refresh_fps", refreshFps);
     put("metronome", metronome);
     put("skin", skin);
+    put("skin_adjustments", skinAdjustments);
+    put("grid_contrast", gridContrast);
     put("overview_h", overviewH);
     put("random_track_colors", randomTrackColors);
     put("clips_follow_track", clipsFollowTrack);

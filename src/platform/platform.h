@@ -201,6 +201,9 @@ double doubleClickTime(); // seconds between two clicks that make a double-click
 // interface size the program starts with until one is chosen
 int systemScale();
 int doubleClickDistance();
+// the desktop's light or dark mode: 1 dark, 0 light (or no preference), -1 can't tell. Slow (Linux: asks the
+// desktop portal, else GNOME's setting, by running gdbus / gsettings): ask it from a thread (skin::systemPrefersDark)
+int systemColorScheme();
 
 // --- screens ---
 Rect screenGeometry(Point near);     // the available area of the screen that holds `near`

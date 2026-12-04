@@ -31,12 +31,15 @@ namespace waveform_cache {
 constexpr int TILE_W = 256;
 constexpr int CACHE_MB = 96;
 
-// (height x width) coverage: true where the waveform / a note is
+// (height x width) coverage, 0…255: how much of each pixel the waveform / a note covers
 using Mask = std::vector<uint8_t>;
+// a waveform's peaks outside its ±RMS: this much of the colour (55 %), the ±RMS solid (Audacity's two shades)
+constexpr int PEAK_SHADE = 140;
 // (first, end) device columns of tile `index`, from the clip's left device pixel
 std::pair<int, int> tileColumns(int index, double dpr);
-// one vertical min..max bar per pixel column (shaped by the clip's gain and fades). firstCol, width,
-// height and pps in device pixels; dpr scales the margins.
+// one vertical min..max bar per pixel column (shaped by the clip's gain and fades): the peaks at PEAK_SHADE, the ±RMS
+// inside them solid (peaks without RMS: all solid), the top and bottom pixel at their fractional coverage. firstCol,
+// width, height and pps in device pixels; dpr scales the margins.
 Mask renderAudioTile(const Clip& clip, int firstCol, int width, int height, double pps, int sr, double dpr = 1.0);
 // mini piano roll of the notes inside the clip's window (as they play: Clip::played when there); their
 // pitch range fills the height (at least an octave). A note is at least 1 logical pixel long, 2 high.

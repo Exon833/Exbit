@@ -28,6 +28,13 @@ is its `--skin-name` (else its file's name).
 - **Options → Skin → Edit this skin…** opens the skin's stylesheet in your text editor (the one your desktop
   opens `.css` files with). One of the program's own skins is copied into your folder first, under a name you
   choose: you edit your copy. The copy takes the files the skin uses with it (see **Copies** below).
+- **Options → Skin → Automatic (Light/Dark)** puts on Dark or Light as the system's dark mode is, and follows
+  it when it changes (checked every few seconds).
+- **Options → Skin → Adjust colours…** turns the hue (±180°), scales the saturation (0–200 %), moves every
+  colour towards white or black (brightness ±50 %) and scales its distance from `--window` (contrast 20–200 %).
+  It changes every colour variable of `:root` as the skin is put on (a `:root` rule of its own on top; colours
+  written into other rules stay), is remembered, and warns when a main pair (texts on their backgrounds 4.5:1,
+  the playhead, the meters' bars and the focus 3:1) falls under its floor.
 - **Live:** Exbit checks the skin's file and `default.css` twice a second (and every file they `@import`, and
   every image their `url()`s name), and puts the skin on again as soon as one is saved. The status bar says
   "Skin … reloaded" (and how many problems it has).
@@ -87,7 +94,9 @@ A defined part of CSS, read by Exbit's own parser (`src/core/css.h`):
   `[not] (feature) [and (feature)…]`, joined by commas. Features: `width`, `height` and their `min-` /
   `max-` forms and ranges (`(width >= 600px)`, `(400px < width < 800px)`), of the main window (px, or em /
   rem at 16 px); `orientation`; `resolution` and `min-` / `max-resolution` in `dppx`, `x`, `dpi` or `dpcm`
-  (the interface size: 150 % is `1.5dppx`). Re-worked out whenever the window is resized. An unknown
+  (the interface size: 150 % is `1.5dppx`); `prefers-color-scheme: dark | light` (the system's dark mode:
+  Windows' app mode, the desktop portal's or GNOME's colour scheme; dark when it can't be read). Re-worked out
+  whenever the window is resized or the system's mode changes. An unknown
   feature makes its query false (reported).
 - **`@font-face`** `{ font-family: "Name"; src: url(file.ttf); font-weight: bold; font-style: italic }`: a
   font file (TrueType or OpenType) next to the skin, named in `font-family` like any installed font. The
@@ -235,7 +244,7 @@ Every widget is a node, and so is every drawn thing that isn't one (a lane, a cl
 
 - **Type:** `Button`, `Slider`, `Lane`… A node also counts as the types it is made from: a `PushButton` and a
   `ToolButton` are both `Button`s, so `Button` rules apply to both and `PushButton` rules to one.
-- **Id:** `#name`, the program's name for a node: `#Transport`, `#lane`, `#time`, `#lufs`.
+- **Id:** `#name`, the program's name for a node: `#Transport`, `#lane`, `#time`, `#lufs`, `#db`, `#bpm`.
 - **Classes:** the program's marks. A mark with a value gives two classes: a button marked `toggle=mute` has
   `.toggle` and `.toggle-mute`.
 - **States:** `:hover`, `:pressed`, `:disabled` and `:focus` for every widget, and each type's own (`:checked`,
@@ -261,7 +270,7 @@ made from `default.css` by `tools/skins_reference.py`.
 | Name | Default | What it is |
 |---|---|---|
 | `font-family` | `system-ui` | the interface font (system-ui: the system's own) |
-| `font-size` | `9pt` | its size (also what em is, and the numbers font's); kept exactly as given (`11.5px` is 11.5 px) |
+| `font-size` | `9pt` | its size (also what em is, and the numbers font's) |
 | `--mono-font` | `"Consolas"` | numbers: times, LUFS (Consolas falls back to a monospaced font) |
 
 ### Window
@@ -299,9 +308,9 @@ made from `default.css` by `tools/skins_reference.py`.
 | `--group-accent` | `#a0a0af` | Bar beside a group's tracks |
 | `--ruler-bg` | `#18191c` | Ruler |
 | `--ruler-text` | `#9696a0` | Ruler text |
-| `--grid-fine` | `#2d2f35` | Grid: finer lines |
-| `--grid` | `#373a40` | Grid: beats (and seconds) |
-| `--grid-bar` | `#484c56` | Grid: bars |
+| `--grid-fine` | `#2e3036` | Grid: finer lines |
+| `--grid` | `#3e4148` | Grid: beats (and seconds) |
+| `--grid-bar` | `#5a5f6b` | Grid: bars |
 | `--playhead` | `#ff5050` | Playback cursor |
 | `--cursor` | `#5fafff` | Selection cursor |
 | `--selection-fill` | `#78aae62d` | Selected range |
@@ -331,6 +340,18 @@ made from `default.css` by `tools/skins_reference.py`.
 | `--solo` | `#d4a017` | Solo (S) when on |
 | `--solo-text` | `#1e1f22` | Text on Solo (S) when on |
 | `--record` | `#d0433a` | Recording: ● Rec when on, the take as it grows |
+| `--palette-1` | `#dc747e` | New tracks' colours (Random colour for new tracks): 1 of 12, equal lightness |
+| `--palette-2` | `#d97c50` | New tracks' colours (Random colour for new tracks): 2 of 12, equal lightness |
+| `--palette-3` | `#c78b28` | New tracks' colours (Random colour for new tracks): 3 of 12, equal lightness |
+| `--palette-4` | `#a59c2a` | New tracks' colours (Random colour for new tracks): 4 of 12, equal lightness |
+| `--palette-5` | `#74aa54` | New tracks' colours (Random colour for new tracks): 5 of 12, equal lightness |
+| `--palette-6` | `#2eb184` | New tracks' colours (Random colour for new tracks): 6 of 12, equal lightness |
+| `--palette-7` | `#00b0b1` | New tracks' colours (Random colour for new tracks): 7 of 12, equal lightness |
+| `--palette-8` | `#00a8d4` | New tracks' colours (Random colour for new tracks): 8 of 12, equal lightness |
+| `--palette-9` | `#5e9ae7` | New tracks' colours (Random colour for new tracks): 9 of 12, equal lightness |
+| `--palette-10` | `#918be5` | New tracks' colours (Random colour for new tracks): 10 of 12, equal lightness |
+| `--palette-11` | `#b67ecf` | New tracks' colours (Random colour for new tracks): 11 of 12, equal lightness |
+| `--palette-12` | `#d075ab` | New tracks' colours (Random colour for new tracks): 12 of 12, equal lightness |
 
 ### Meters
 
@@ -370,7 +391,7 @@ made from `default.css` by `tools/skins_reference.py`.
 | `--field-edge` | `color-mix(in srgb, var(--base) 78%, var(--text) 22%)` | the edge of fields |
 | `--field-hover` | `color-mix(in srgb, var(--base) 64%, var(--text) 36%)` | … under the mouse |
 | `--item-hover` | `color-mix(in srgb, var(--base) 93%, var(--text) 7%)` | list rows under the mouse |
-| `--panel` | `color-mix(in srgb, var(--window) 55%, var(--base) 45%)` | boxes grouping controls |
+| `--panel` | `color-mix(in srgb, var(--window) 97%, #ffffff)` | boxes grouping controls (a little lighter: they lift) |
 | `--handle` | `color-mix(in srgb, var(--window) 50%, var(--window-text) 50%)` | scroll bar handles |
 | `--handle-hover` | `color-mix(in srgb, var(--window) 35%, var(--window-text) 65%)` | … under the mouse |
 | `--accent-hover` | `color-mix(in srgb, var(--accent) 85%, #000000 15%)` | lit buttons under the mouse |
@@ -406,8 +427,8 @@ made from `default.css` by `tools/skins_reference.py`.
 | Name | Default | What it is |
 |---|---|---|
 | `--ruler-height` | `24px` | the timeline's ruler (and the CPU monitor beside it) |
-| `--tempo-lane-height` | `56px` | the tempo lane under the ruler (View → Tempo lane; drawn as an automation lane) |
-| `--signature-lane-height` | `28px` | the time-signature lane under it (View → Time signature lane; an automation lane's box) |
+| `--tempo-lane-height` | `56px` | the tempo lane under the ruler (View → Tempo lane) |
+| `--signature-lane-height` | `28px` | the time-signature lane under it (View → Time signature lane) |
 | `--master-height` | `86px` | the master lane and its row |
 | `--group-height` | `52px` | a group's header lane and row |
 | `--take-height` | `46px` | a take lane and its row |
@@ -476,9 +497,9 @@ made from `default.css` by `tools/skins_reference.py`.
 
 | Name | Default | What it is |
 |---|---|---|
-| `--title-bar-height` | `30px` | the title bar of Exbit's own window frames |
-| `--title-buttons` | `right` | where its buttons are: `right` (the icon then on the left) or `left` (the icon on the right) |
-| `--window-resize-border` | `4px` | how far in from a window's edge dragging resizes it (at least its border); reaches over what is inside |
+| `--title-bar-height` | `30px` | the title bar's height |
+| `--title-buttons` | `right` | where its buttons are: right (the icon then left) or left (the icon right) |
+| `--window-resize-border` | `4px` | how far in from the window's edge dragging resizes it (at least its border) |
 
 <!-- end of variables -->
 
@@ -496,12 +517,17 @@ Each entry gives the type's own properties (what it reads besides its box), its 
   `.lit`, `.accent`, `.autoRaise`, `.toggle` with `.toggle-mute`, `.toggle-solo`, `.toggle-record`,
   `.toggle-accent` (each sets `--toggle-color`; `.toggle-solo` also `--toggle-text`). Parts `::arrow` (the drop-down part of a split button: a box)
   and `::separator` (the line before it: `background-color`).
-- **`IconButton`** (a `ToolButton`): `::icon` `color`, with `:checked` and `:disabled`.
+  `PushButton` and `ToolButton` have a faint `box-shadow: inset 0 1px 0 #ffffff0d` (a highlight along the top;
+  `.autoRaise` none); a box-shadow of inset shadows only costs nothing, an outer one makes every widget look its
+  style up when it repaints.
+- **`IconButton`** (a `ToolButton`): `::icon` `color`, with `:checked` and `:disabled`. Without its SVG
+  (`data/icons`), its Unicode stand-in (▶ ● ⏮ ⟲ ⇥ ⌨ ⤓) is scaled so its ink is `--transport-icon-size` and centred.
 
 ### Text and boxes
 
 - **`Label`**: `color`, the font, `padding`, `text-decoration: underline`, a box. Classes `.hint`, `.dimmed`
-  (8 pt); ids `#time` (12 pt) and `#lufs` (8 pt) in `var(--mono-font)`. State `:link`. Part `::image` (`opacity`,
+  (8 pt); ids `#time` (12 pt), `#lufs` (8 pt) and `#db` (a fader's dB reading) in `var(--mono-font)`; `SpinBox#bpm` (the
+  tempo) too. State `:link`. Part `::image` (`opacity`,
   0.45 when disabled).
 - **`CheckBox`**: `color`, the font, `padding`, a box. States `:checked`, `:hover`, `:disabled`, `:focus`. Part
   `::indicator`: `width`, `height`, `margin-right` (the gap to the text), `padding`, a box; the check mark is its
@@ -690,8 +716,10 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 ### The timeline
 
 - **`Timeline`**: parts `::grid-fine`, `::grid`, `::grid-bar`, `::cursor`, `::playhead` (`color`,
-  `stroke-width`), `::selection` and `::recording` (boxes), `::selection-edge` (`color`, `stroke-width`),
-  `::slice` (`color`, `stroke-width`, `width`, `height`).
+  `stroke-width`), `::playhead-shadow` (`color`: a 1 px line right of the playhead), `::selection` and `::recording` (boxes), `::selection-edge` (`color`, `stroke-width`),
+  `::slice` (`color`, `stroke-width`, `width`, `height`). Options → Grid contrast (50…200 %) moves `--grid-fine`,
+  `--grid` and `--grid-bar` away from (or towards) `--lane` by that share of their distance from it, here and in the
+  MIDI editor; at 100 % the skin's own colours are used.
 - **`Ruler`** (in the timeline; `:looping`): a box, `color`. Parts `::label` (`color`, the font, `padding-left`,
   `baseline`), `::tick`, `::tick-fine`, `::tick-beat`, `::tick-bar` (`height` as % of the ruler, `color`,
   `stroke-width`), `::loop` (a box, `height` %), `::loop-edge` (`width`, `background-color`), `::marker` (a box,
@@ -699,7 +727,8 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   (`color`, the font, `margin-left`, `baseline`).
 - **`Lane`** (in the timeline and the overview): a box; `padding-top` / `padding-bottom`. Classes `.track`,
   `.group`, `.automation`, `.take`, `.below`; states `:alternate`, `:armed`, `:locked`. Parts `::overlay` (a
-  box over it); for automation lanes `color` (the curve), `::curve` and `::level` (`stroke-width`), `::point`
+  box over it); for automation lanes `color` (the curve), `::curve` and `::level` (`stroke-width`), `::fill` (under
+  the curve and the tempo lane's line: `color` at the range's top fading to `background-color` at its bottom), `::point`
   (`width`, `height`), `::range` (a box), `::range-edge` (`color`, `stroke-width`), `::guide` (`color`),
   `::label` (`color`, the font, `padding`, `width`, `height`; also the tempo lane's labels, each on
   `::value`'s box so a line passes under it), `::value` (a box, `color`, the font, `padding`, `margin-left`), `::hint` (`color`, the font, `padding-left`, `baseline`).
@@ -732,7 +761,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   `margin-bottom`), `::load-bar` (`:ok`, `:warn`, `:hot`). Class `.master` (`background-color`, `padding`,
   `row-gap`, `column-gap`; `::title` font, `::notice` `margin-top`): the master's row, drawn as a full box the
   same way. `::load` is a box with its bar inside its border and padding; `::load-bar` may be a box.
-- **`NameLabel`** (`.group` and `.return`: the font), **`MeterFader`** (a return track's fader on its meter: `::marker`, the ▼ (its own part: skins' `Slider::handle` rules don't reach it), `background-color` (none: the row's text colour), `width`, `height`; `:hover`, `:pressed`; the meter inside is a `LevelMeter`), `Label.boxed` (a return's dB reading: a box), **`PanKnob`** (`.group` on a group's row; `background-color`, `padding`; `::arc`, `::pointer`:
+- **`NameLabel`** (`.group` and `.return`: the font), **`MeterFader`** (a return track's fader on its meter: `::marker`, the ▼ (its own part: skins' `Slider::handle` rules don't reach it), `background-color` (none: the row's text colour), `width`, `height`; `:hover`, `:pressed`; the meter inside is a `LevelMeter`), `Label.boxed` (a return's dB reading: a box), **`PanKnob`** (`.group` on a group's row; `background-color`, `padding`; `::track` (`color`: the whole sweep, round the disc in its padding; none: not drawn), `::arc`, `::pointer`:
   `color`, `stroke-width`), **`KeyFocusButton`** (a MIDI track's keyboard focus toggle: a `ToolButton` with the
   toggle role `accent`, so `.toggle-accent` and `:toggled` light it while the keyboards play the track; parts
   `::icon`, its MIDI socket, and `::lock`, the lock in its corner while the focus is locked: `width`, `color` (none:
@@ -744,7 +773,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 - **`LevelMeter`**: a box around the whole meter, the bars and number inside its border and padding. Parts
   `::track` (a box; its bar and peak are drawn inside its border and padding), `::bar` and `::peak` (`:ok`,
   `:warn`, `:hot`: a box, so a gradient makes glossy bars; `::peak` `width`), `::rms` (`:ok`, `:warn`, `:hot`: the
-  RMS bar along the middle of the peak bar, a box over it; none: drawn as `::peak`), `::number` (`:clipped`: a box, `color`, `font-family`, `font-weight`).
+  RMS bar along the middle of the peak bar, a box over it; none: drawn as `::peak`), `::number` (`:clipped`: a box, `color`, `font-family`, `font-weight`), `::tick` (the scale's lines at −24, −12, −6 and −3 dB on the track: `color`, kept 3:1 on the track, `width`; on the master, when its row is tall enough, their dB under the bars in its font, in `::number`'s colour).
 - **`CpuMonitor`**: a box (its left border is the line by the ruler), `color`, the font, `padding`. Parts
   `::late` (`color`, `min-width`), `::track` (a box, `height`; the bar inside its border and padding), `::bar`
   (`:ok`, `:warn`, `:hot`: a box).
@@ -752,7 +781,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   `margin-right`), `::trace` (`color`, `stroke-width`, `fill-opacity`), `::grid` (`color`), `::caption` (`color`,
   the font, `padding`, `height`).
 - **`Transport`** (`#Transport`): a box (its bottom border is the line under the top bar), `padding`,
-  `column-gap`. **`LoudnessDisplay`** (a `Label`: `#lufs`). **`UpdateNotice`**: `color`, the font; `::link`
+  `column-gap`. **`LoudnessDisplay`** (a `Label`: `#lufs`). **`LoudnessBar`** (under the master's meter: its short-term LUFS from −36 to 0, with a 2 px marker at Options → Loudness target; in `--meter-ok` / `--meter-warn` on `--meter-bg`; its height: the `lufs-bar-height` metric, 4 px). **`UpdateNotice`**: `color`, the font; `::link`
   `color`.
 
 ### The MIDI editor and Steps
@@ -760,8 +789,9 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 - **`MidiEditor`**: parts `::toolbar` (`padding`, `column-gap`), `::scale` (`margin-left`), `::hint` (`padding`).
 - **`PianoRoll`**: parts `::row` (`:white`, `:black`, `:outside`, `:tonic`), `::octave`, `::below`, `::shade`,
   `::grid` (`width`; `:fine`, `:beat`, `:bar`: `color`), `::note` (`border-width`; `:selected`: `border-color`,
-  `border-width`), `::slide`, `::slide-head` (`stroke-width`), `::loop-end`, `::selection-box`, `::cursor`,
-  `::playhead` (`color`, `width`), `::keys` (a box), `::key` (`:black`: a box, `width` as % of the keys;
+  `border-width`; a note's fill runs from the `::row:black` colour (velocity 1) to the clip's (127)), `::slide`,
+  `::slide-head` (`stroke-width`), `::loop-end`, `::selection-box`, `::cursor`, `::playhead` (`color`, `width`),
+  `::playhead-shadow` (`color`: a 1 px line right of it; also in Steps, VelocityLane, EditorRuler), `::keys` (a box), `::key` (`:black`: a box, `width` as % of the keys;
   `:folded`, `:named`, `:sounding`), `::key-line` (`background-color`, `height`), `::key-label` (`color`, the font,
   `padding-right`), `::keys-edge`.
 - **`Steps`**: a box. Parts `::row`, `::pad` (`background-color`, `border-radius`, `margin`; `:odd` with
@@ -795,7 +825,8 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   `::marker`.
 - **`SynthDialog`** (the built-in synth's window): `padding`, `row-gap`. **`SynthPage`** (its knobs): `color`, the
   font. Parts `::section` (a box), `::title` (`color`, also its actions' ▾; the font), `::knob` (`background-color`),
-  `::pointer` and `::arc` (`color`, `stroke-width`), `::choice` (a box, `color`), `::current` and `::target`
+  `::pointer` and `::arc` (`color`, `stroke-width`; the arc goes round the disc, on the section, and is made 3:1
+  on it if fainter), `::track` (`color`: the arc's whole sweep under it), `::choice` (a box, `color`), `::current` and `::target`
   (`color`), `::handle` (`background-color`, `color`), `::chip` (a modulation source's chip in the strip along the
   top: `background-color`, `border`, `border-radius`, `color`), `::env1`, `::env2`, `::env3`, `::lfo`, `::lfo2`,
   `::lfo3`, `::env4`, `::env5`, `::env6`, `::lfo4`, `::lfo5`, `::lfo6`, `::lfo7`, `::lfo8`, `::velocity`, `::key`, `::random`, `::macro1`, `::macro2`, `::macro3`, `::macro4`, `::modwheel`, `::bend`, `::pressure`, `::timbre` (each source's
@@ -815,7 +846,10 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   (`min-width`), `::changed` (`color`).
 - **`CurveView`**: a box. Parts `::grid` (`color`, `stroke-width`, the font), `::analyzer` (`color`,
   `fill-opacity`, `stroke-opacity`, `stroke-width`), `::curve` (`color`, `stroke-width`), `::grid-label` (the
-  grid's labels: `color`, the font; by default the grid's).
+  grid's labels: `color`, the font; by default the grid's), `::fill` (the area under the curve: `color`,
+  `fill-opacity`), `::reduction` (a compressor's gain reduction, between its curve and the 1:1 line: `color`,
+  `fill-opacity`), `::band1`, `::band2`, `::band3`, `::band4`, `::band5` (an EQ's band nodes at their frequency and gain: `color`, `width`; made 3:1
+  on the view's background if fainter), `::signal` (a compressor's dot for the signal now: `color`, `width`).
 - **`MeterView`**: `color`, the font, `line-height` (a row's height). Parts `::label` (`width`, `padding-right`),
   `::track` (a box, `height`; the bar inside its border and padding), `::bar` (a box), `::value` (`width`,
   `padding-left`).

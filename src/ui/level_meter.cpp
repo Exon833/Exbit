@@ -9,12 +9,40 @@
 
 #include "audio/dsp.h"
 #include "config.h"
+#include "ui/colors.h"
 #include "ui/paint_helpers.h"
 #include "ui/theme.h"
 
 namespace level_meter {
 
-double dbFraction(double db) { return std::min(1.0, std::max(0.0, (db - config::MIN_DB) / -(double)config::MIN_DB)); }
+namespace {
+// the scale's corners (dB, position), straight lines between them
+const double SCALE[][2] = {{config::MIN_DB, 0.0}, {-24, 0.35}, {-12, 0.55}, {0, 1.0}};
+constexpr int CORNERS = 4;
+}  // namespace
+
+// a level's place along the bars (0…1 up to 0 dB)
+double dbPosition(double db) {
+    if (db <= SCALE[0][0]) return 0.0;
+    int i = 1;
+    while (i < CORNERS - 1 && db > SCALE[i][0]) i++;  // (over 0 dB: the last part, continued)
+    const double* a = SCALE[i - 1];
+    const double* b = SCALE[i];
+    return a[1] + (db - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
+}
+
+// a level's place, kept to the bars
+double dbFraction(double db) { return std::min(1.0, dbPosition(db)); }
+
+// the level at a place along the bars
+double dbAtPosition(double position) {
+    if (position <= 0) return SCALE[0][0];
+    int i = 1;
+    while (i < CORNERS - 1 && position > SCALE[i][1]) i++;
+    const double* a = SCALE[i - 1];
+    const double* b = SCALE[i];
+    return a[0] + (position - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+}
 
 std::string outputLabel(const std::vector<int>& channels) {
     std::vector<std::string> names;
@@ -199,9 +227,22 @@ void LevelMeter::setNumberShown(bool on) {
     update();
 }
 
+// the ticks' dB under the bars (the master's meter), when it is tall enough
+void LevelMeter::setScaleLabels(bool on) {
+    scaleLabels_ = on;
+    update();
+}
+
+// the labels' row: their font's height, when the bars keep at least as much (3 px a bar at the least)
+int LevelMeter::labelRowH() const {
+    if (!scaleLabels_) return 0;
+    int rowH = (int)std::ceil(look().tickFont.height()) + 1, n = (int)levels_.size();
+    return inner().h - rowH >= std::max(rowH, n * 3 + (n - 1) * look().gap) ? rowH : 0;
+}
+
 std::vector<std::pair<int, int>> LevelMeter::barRects() const {
     Rect in = inner();
-    int n = (int)levels_.size(), w = in.w, h = in.h;
+    int n = (int)levels_.size(), w = in.w, h = in.h - labelRowH();
     std::vector<std::pair<int, int>> out;
     if (n == 0) return out;
     int g = look().gap;
@@ -212,7 +253,7 @@ std::vector<std::pair<int, int>> LevelMeter::barRects() const {
         for (int i = 0; i < n; ++i) out.push_back({in.y + std::min(h - 1, floorDiv(i * h, n)), 1});
         return out;
     }
-    int top = in.y + (h - total) / 2;
+    int top = in.y + (labelRowH() ? 0 : (h - total) / 2);  // (over the labels: at the top)
     for (int i = 0; i < n; ++i) out.push_back({top + i * (thickness + gap), thickness});
     return out;
 }
@@ -244,6 +285,13 @@ const LevelMeter::Look& LevelMeter::look() const {
     l.clippedText = panel_style::fg(clipped);
     l.font = ui::style::font(number, theme::uiFont());
     l.clippedFont = ui::style::font(clipped, theme::uiFont());
+    // (the ticks 3:1 on the track whatever the skin's colours; the labels' text 4.5:1 on the master's row)
+    const css::Style& tick = parts_.get("tick");
+    Color trackBg = panel_style::bg(*l.track);
+    l.tick = colors::ensureContrast(panel_style::fg(tick), trackBg.a ? trackBg : theme::c("meter_bg"), 3.0);
+    l.tickW = std::max(1, panel_style::px(tick, "width", 1));
+    l.tickFont = ui::style::font(tick, theme::uiFont());
+    l.tickLabel = colors::ensureContrast(l.numberText, theme::c("master_lane"), 4.5);
     look_ = l;
     return look_;
 }
@@ -265,6 +313,8 @@ void LevelMeter::paint(Painter& p) {
         int warnW = (int)(bw * level_meter::dbFraction(level_meter::WARN_DB));
         int hotW = (int)(bw * level_meter::dbFraction(level_meter::HOT_DB));
         int barW = (int)(bw * level_meter::dbFraction(dsp::gainToDb(levels_[k])));
+        for (double db : level_meter::TICKS_DB)  // the scale: under the bar, seen where it isn't lit
+            p.fillRect(Rect(in.x + (int)(bw * level_meter::dbFraction(db)), in.y, look.tickW, in.h), look.tick);
         // green up to -12 dB, yellow up to 0 dB, red at the right end
         struct Part { int right, left, range; };
         Part parts[] = {{std::min(barW, warnW), 0, 0}, {std::min(barW, hotW), warnW, 1}, {barW, hotW, 2}};
@@ -293,6 +343,18 @@ void LevelMeter::paint(Painter& p) {
                                   look.peak[range]);
         }
     }
+    if (int rowH = labelRowH()) {  // the ticks' dB under the bars (none that would run into the one before)
+        Rect in = ui::style::inside(Rect(left, all.y, w, 1), look.trackInset);
+        int lastRight = in.x - 1;
+        for (double db : level_meter::TICKS_DB) {
+            std::string text = "−" + std::to_string((int)-db);
+            int tw = (int)std::ceil(look.tickFont.width(text)), x = in.x + (int)(in.w * level_meter::dbFraction(db)) - tw / 2;
+            if (x <= lastRight + 2 || x + tw > left + w) continue;
+            p.drawText(RectF((float)x, (float)(all.bottom() - rowH), (float)tw, (float)rowH), AlignCenter, text,
+                       look.tickFont, look.tickLabel);
+            lastRight = x + tw;
+        }
+    }
     if (w < all.w) {  // the loudest since Play; red once it clipped
         RectF box((float)(left + w + 2), (float)all.y, (float)level_meter::NUMBER_W - 2, (float)all.h);
         ui::style::box(p, clipBox(box), clipped_ ? *look.clipped : *look.number);
@@ -304,7 +366,8 @@ void LevelMeter::paint(Painter& p) {
             if (text[0] == '-') text = "−" + text.substr(1);  // (a real minus sign)
             if (clipped_) text = "!" + text;  // (clipping said by a mark too, not by its red alone)
         }
-        float size = (float)std::max(6.0, std::min(8.0, all.h * 0.55));
+        // (8 pt from a 13 px meter on; smaller only where 8 pt would not fit in it)
+        float size = std::clamp(all.h * 0.62f, 6.f, 9.f);
         Font font = (clipped_ ? look.clippedFont : look.font).withPointSize(size);
         p.drawText(box, AlignCenter, text, font, clipped_ ? look.clippedText : look.numberText);
     }

@@ -323,6 +323,7 @@ public:
 struct Media {
     double width = 1280, height = 800;  // the main window's size (logical px)
     double scale = 1;                   // the interface size (1: 100 %): resolution in dppx
+    bool dark = true;                   // the system prefers dark (prefers-color-scheme; unknown: dark)
 };
 
 namespace detail {
@@ -390,7 +391,8 @@ private:
 };
 
 // does any rule of the engine's sheets declare `property` for nodes themselves (not only for parts, ::name)?
-// (Widget::paintTree asks it for opacity once per set of sheets: no rule, nothing to look up per widget)
+// (Widget::paintTree asks it for opacity once per set of sheets: no rule, nothing to look up per widget; box-shadow
+// rules of inset shadows only don't count: they never draw beyond the box)
 bool declaresOnNodes(const Engine& engine, const std::string& property);
 
 }  // namespace css

@@ -92,6 +92,34 @@ const Image& tinted(const std::string& name, Color color, int px) {
     return cache.emplace(key, img).first->second;
 }
 
+// the ink box of a text in a font, from the pen on the baseline at (0, 0); empty when it draws nothing
+static RectF inkBox(const std::string& text, const Font& font) {
+    std::vector<Font::Run> runs;
+    font.layout(text, 0, runs);
+    float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
+    for (const Font::Run& run : runs) {
+        if (!run.glyph || run.glyph->w <= 0 || run.glyph->h <= 0) continue;
+        float x = std::floor(run.x) + run.glyph->left, y = (float)run.glyph->top;
+        left = std::min(left, x), top = std::min(top, y);
+        right = std::max(right, x + run.glyph->w), bottom = std::max(bottom, y + run.glyph->h);
+    }
+    return right < left ? RectF() : RectF(left, top, right - left, bottom - top);
+}
+
+// a stand-in glyph scaled by its ink to px and centred by its ink (transport_bar.h)
+void drawFittedGlyph(Painter& p, const Rect& box, const std::string& glyph, Font font, Color color, int px) {
+    RectF ink = inkBox(glyph, font);
+    if (ink.w <= 0 || ink.h <= 0) {  // (nothing measured: as large as the icons were, by the font's own box)
+        p.drawText(RectF(box), AlignCenter, glyph, font.withPixelSize(font.pixelSize() * 1.7f), color);
+        return;
+    }
+    font = font.withPixelSize(font.pixelSize() * px / std::max(ink.w, ink.h));
+    ink = inkBox(glyph, font);  // (measured again at that size: hinting moves the edges a little)
+    util::debugf("transport: glyph %s fitted to %d px (ink %.0fx%.0f)", glyph.c_str(), px, ink.w, ink.h);
+    p.drawText(PointF(std::round(box.x + (box.w - ink.w) / 2 - ink.x), std::round(box.y + (box.h - ink.h) / 2 - ink.y)),
+               glyph, font, color);
+}
+
 }  // namespace transport_bar
 
 IconButton::IconButton(const std::string& icon, const std::string& glyph) : icon_(icon), glyph_(glyph) {
@@ -116,9 +144,7 @@ void IconButton::paint(Painter& p) {
     if (!img.empty()) {
         p.drawImage(Point((width() - px) / 2, (height() - px) / 2), img);
     } else {
-        Font f = font();
-        f = f.withPixelSize(f.pixelSize() * 1.7f);
-        p.drawText(RectF(0, 0, (float)width(), (float)height()), AlignCenter, glyph_, f, color);
+        transport_bar::drawFittedGlyph(p, rect(), glyph_, font(), color, px);
     }
 }
 
@@ -303,6 +329,7 @@ std::unique_ptr<TransportAction> TransportBar::iconButton(const std::string& tex
 void TransportBar::buildTimingControls() {
     auto* right = static_cast<ui::HBox*>(right_->layout());
     bpmBox = right_->add<ui::SpinBox>();
+    bpmBox->objectName = "bpm";  // (the skin's numbers font)
     bpmBox->setRange(config::MIN_BPM, config::MAX_BPM);
     bpmBox->setDecimals(2);
     bpmBox->setSuffix(" BPM");

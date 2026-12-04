@@ -37,9 +37,9 @@
     --group-accent: #a0a0af;       /* Bar beside a group's tracks */
     --ruler-bg: #18191c;           /* Ruler */
     --ruler-text: #9696a0;         /* Ruler text */
-    --grid-fine: #2d2f35;          /* Grid: finer lines */
-    --grid: #373a40;               /* Grid: beats (and seconds) */
-    --grid-bar: #484c56;           /* Grid: bars */
+    --grid-fine: #2e3036;          /* Grid: finer lines */
+    --grid: #3e4148;               /* Grid: beats (and seconds) */
+    --grid-bar: #5a5f6b;           /* Grid: bars */
     --playhead: #ff5050;           /* Playback cursor */
     --cursor: #5fafff;             /* Selection cursor */
     --selection-fill: #78aae62d;   /* Selected range */
@@ -66,6 +66,18 @@
     --solo: #d4a017;               /* Solo (S) when on */
     --solo-text: #1e1f22;          /* Text on Solo (S) when on */
     --record: #d0433a;             /* Recording: ● Rec when on, the take as it grows */
+    --palette-1: #dc747e;          /* New tracks' colours (Random colour for new tracks): 1 of 12, equal lightness */
+    --palette-2: #d97c50;          /* New tracks' colours (Random colour for new tracks): 2 of 12, equal lightness */
+    --palette-3: #c78b28;          /* New tracks' colours (Random colour for new tracks): 3 of 12, equal lightness */
+    --palette-4: #a59c2a;          /* New tracks' colours (Random colour for new tracks): 4 of 12, equal lightness */
+    --palette-5: #74aa54;          /* New tracks' colours (Random colour for new tracks): 5 of 12, equal lightness */
+    --palette-6: #2eb184;          /* New tracks' colours (Random colour for new tracks): 6 of 12, equal lightness */
+    --palette-7: #00b0b1;          /* New tracks' colours (Random colour for new tracks): 7 of 12, equal lightness */
+    --palette-8: #00a8d4;          /* New tracks' colours (Random colour for new tracks): 8 of 12, equal lightness */
+    --palette-9: #5e9ae7;          /* New tracks' colours (Random colour for new tracks): 9 of 12, equal lightness */
+    --palette-10: #918be5;         /* New tracks' colours (Random colour for new tracks): 10 of 12, equal lightness */
+    --palette-11: #b67ecf;         /* New tracks' colours (Random colour for new tracks): 11 of 12, equal lightness */
+    --palette-12: #d075ab;         /* New tracks' colours (Random colour for new tracks): 12 of 12, equal lightness */
 
     /* Meters */
     --meter-bg: #121316;           /* Meter background */
@@ -93,7 +105,7 @@
     --field-edge: color-mix(in srgb, var(--base) 78%, var(--text) 22%);  /* the edge of fields */
     --field-hover: color-mix(in srgb, var(--base) 64%, var(--text) 36%);  /* … under the mouse */
     --item-hover: color-mix(in srgb, var(--base) 93%, var(--text) 7%);  /* list rows under the mouse */
-    --panel: color-mix(in srgb, var(--window) 55%, var(--base) 45%);  /* boxes grouping controls */
+    --panel: color-mix(in srgb, var(--window) 97%, #ffffff);  /* boxes grouping controls (a little lighter: they lift) */
     --handle: color-mix(in srgb, var(--window) 50%, var(--window-text) 50%);  /* scroll bar handles */
     --handle-hover: color-mix(in srgb, var(--window) 35%, var(--window-text) 65%);  /* … under the mouse */
     --accent-hover: color-mix(in srgb, var(--accent) 85%, #000000 15%);  /* lit buttons under the mouse */
@@ -115,10 +127,11 @@ Button {
     border: 1px solid transparent;
     border-radius: 3px;
 }
-PushButton { padding: 4px 12px; }
-ToolButton { padding: 3px 5px; }
+/* (a faint highlight along the top: raised a little; inset only, so it never reaches outside the button) */
+PushButton { padding: 4px 12px; box-shadow: inset 0 1px 0 #ffffff0d; }
+ToolButton { padding: 3px 5px; box-shadow: inset 0 1px 0 #ffffff0d; }
 ToolButton:icon { padding: 3px; }
-ToolButton.autoRaise { background-color: transparent; padding: 4px 7px; }
+ToolButton.autoRaise { background-color: transparent; padding: 4px 7px; box-shadow: none; }
 ToolButton.autoRaise:icon { padding: 4px 5px; }
 Button:hover { background-color: var(--hover); }
 Button:pressed, Button:checked { background-color: var(--pressed); }
@@ -192,6 +205,7 @@ Label:disabled { color: var(--disabled-text); }
 Label:disabled::image { opacity: 0.45; }
 Label#time { font-family: var(--mono-font); font-size: 12pt; }
 Label#lufs { font-family: var(--mono-font); font-size: 8pt; }
+Label#db, SpinBox#bpm { font-family: var(--mono-font); }  /* a fader's dB and the tempo: digits that keep their place */
 
 /* Check boxes. ::indicator is the box (margin-right: the gap to the text), its check mark in its `color`. */
 CheckBox { color: var(--window-text); padding: 2px 0; }
@@ -525,7 +539,8 @@ Timeline::grid-fine { color: var(--grid-fine); stroke-width: 1px; }
 Timeline::grid { color: var(--grid); stroke-width: 1px; }
 Timeline::grid-bar { color: var(--grid-bar); stroke-width: 1px; }
 Timeline::cursor { color: var(--cursor); stroke-width: 1px; }
-Timeline::playhead { color: var(--playhead); stroke-width: 1px; }
+Timeline::playhead { color: var(--playhead); stroke-width: 2px; }
+Timeline::playhead-shadow { color: #00000066; }  /* a 1 px line right of the playhead: apart from bright clips */
 Timeline::selection { background-color: var(--selection-fill); }
 Timeline::selection-edge { color: var(--selection-edge); stroke-width: 1px; }
 Timeline::recording { background-color: color-mix(in srgb, var(--record) 27.45%, transparent); }
@@ -562,6 +577,12 @@ Lane:armed::overlay { background-color: color-mix(in srgb, var(--record) 14.12%,
 Lane.automation { color: var(--automation-line); }
 Lane.automation:locked { color: color-mix(in srgb, var(--automation-line) 43.14%, transparent); }
 Lane.automation::curve { stroke-width: 1.5px; }
+/* under the curve: color at the range's top fading to background-color at its bottom (transparent both: none) */
+Lane.automation::fill {
+    color: color-mix(in srgb, var(--automation-line) 28%, transparent);
+    background-color: color-mix(in srgb, var(--automation-line) 4%, transparent);
+}
+Lane.automation:locked::fill { color: color-mix(in srgb, var(--automation-line) 12%, transparent); }
 Lane.automation::level { stroke-width: 1px; }  /* the value now, dashed, while there are no points */
 Lane.automation::point { width: 4px; height: 4px; }
 Lane.automation::range { background-color: color-mix(in srgb, var(--automation-line) 5.49%, transparent); }
@@ -605,7 +626,7 @@ Clip:selected { stroke-width: 2px; }
 Clip:disabled { padding: 0.75px; }
 Clip:frozen::overlay { background-color: var(--frozen-tint); }
 Clip::name { padding: 3px 6px; }
-Clip::fade { background-color: rgba(0, 0, 0, 0.2745); stroke-width: 1.2px; }
+Clip::fade { background-color: rgba(0, 0, 0, 0.2745); stroke-width: 1.5px; }
 Clip::loop-start { stroke-width: 2px; height: calc(var(--clip-header-height) + 4px); }
 Clip::link { stroke-width: 1.6px; }
 
@@ -744,6 +765,9 @@ LevelMeter::peak { width: 2px; }
 LevelMeter::rms { background-color: #00000080; }  /* the RMS bar, over the peak bar: a darker shade of it */
 LevelMeter::number { background-color: var(--meter-bg); color: var(--ruler-text); }
 LevelMeter::number:clipped { background-color: var(--meter-hot); color: var(--accent-text); }
+/* the scale: 1 px ticks at -24, -12, -6 and -3 dB on the track (kept 3:1 on it), and on the master, when its row is
+   tall enough, their dB under the bars (font; their text is ::number's colour) */
+LevelMeter::tick { color: color-mix(in srgb, var(--meter-bg) 25%, var(--ruler-text)); width: 1px; font-size: 7pt; }
 
 /* The transport bar (#Transport): its border is the line under it; padding around its three parts, column-gap
    between its controls. IconButton is a playback button (a ToolButton): ::icon colours its icon. */
@@ -761,10 +785,12 @@ IconButton:disabled::icon { color: var(--disabled-text); }
 
 /* The audio CPU monitor (top right): its left border is the line between it and the ruler; ::late is the late
    buffers' warning (min-width: the room it keeps beside the average); ::track the bar along its bottom, ::bar the
-   load on it (:ok under 50 %, :warn under 80 %, :hot). Its size is the ruler's height and the panel's width. */
+   load on it (:ok under 50 %, :warn under 80 %, :hot). Its size is the ruler's height and the panel's width. Its
+   percentages in the numbers font: digits that keep their place. */
 CpuMonitor {
     background-color: var(--ruler-bg);
     color: var(--ruler-text);
+    font-family: var(--mono-font);
     border-width: 0 0 0 1px;
     border-style: solid;
     border-color: var(--meter-bg);
@@ -790,9 +816,9 @@ Scope::grid { color: var(--grid); }
 Scope::caption {
     color: var(--dimmed-text);
     font-family: var(--mono-font);
-    font-size: 7pt;
+    font-size: 8pt;
     padding: 1px 4px 0 4px;
-    height: 12px;
+    height: 13px;
 }
 
 /* The MIDI editor (MidiEditor: its window), the piano roll (PianoRoll), the Steps view (Steps), the lane under the
@@ -824,7 +850,8 @@ PianoRoll::selection-box {
     border-color: var(--selected-note);
 }
 PianoRoll::cursor, Steps::cursor, VelocityLane::cursor, EditorRuler::cursor { color: var(--cursor); width: 1px; }
-PianoRoll::playhead, Steps::playhead, VelocityLane::playhead, EditorRuler::playhead { color: var(--playhead); width: 1px; }
+PianoRoll::playhead, Steps::playhead, VelocityLane::playhead, EditorRuler::playhead { color: var(--playhead); width: 2px; }
+PianoRoll::playhead-shadow, Steps::playhead-shadow, VelocityLane::playhead-shadow, EditorRuler::playhead-shadow { color: #00000066; }
 PianoRoll::keys, Steps::keys { background-color: var(--keys-white); }
 PianoRoll::key-line, Steps::key-line { background-color: var(--keys-line); height: 1px; }
 PianoRoll::key-label, Steps::key-label { color: var(--keys-label); padding-right: 4px; }
@@ -1021,17 +1048,18 @@ SamplerDialog { padding: 9px; row-gap: 6px; }
 
 /* The built-in synth's window (SynthDialog: padding, row-gap) and its page of knobs (SynthPage: its text's colour
    and font): ::section a section's box, ::title its title (and its actions' ▾), ::knob, ::pointer and ::arc a knob
-   and its value, ::choice a choice's box, ::current the control with the keyboard, ::handle a source's ⊕ (its
+   and its value (::track the arc's whole sweep under it), ::choice a choice's box, ::current the control with the keyboard, ::handle a source's ⊕ (its
    background-color: else the source's colour), ::target a knob the dragged source can modulate, ::chip a source's
    chip in the strip along the top, ::env1 ::env2 ::lfo ::env3 ::lfo2 ::lfo3 ::velocity ::key ::random ::macro1 …
    ::macro4 each source's ring. */
 SynthDialog { padding: 9px; row-gap: 6px; }
 SynthPage { color: var(--window-text); }
-SynthPage::section { background-color: var(--panel); border: 1px solid var(--frame-edge); border-radius: 4px; }
-SynthPage::title { color: var(--ruler-text); font-weight: bold; }
+SynthPage::section { background-color: var(--panel); border: 1px solid var(--frame-edge); border-radius: 4px; box-shadow: inset 0 1px 0 #ffffff0d; }
+SynthPage::title { color: color-mix(in srgb, var(--ruler-text) 80%, var(--window-text)); font-weight: bold; }  /* (4.5:1 on the lifted --panel) */
 SynthPage::knob { background-color: var(--button); }
 SynthPage::pointer { color: var(--button-text); stroke-width: 2px; }
-SynthPage::arc { color: var(--accent); stroke-width: 2px; }
+SynthPage::arc { color: color-mix(in srgb, var(--accent) 70%, var(--window-text)); stroke-width: 2.5px; }  /* (3:1 on the section) */
+SynthPage::track { color: color-mix(in srgb, var(--window) 70%, var(--window-text)); }  /* the whole sweep, under ::arc */
 SynthPage::choice { background-color: var(--base); border: 1px solid var(--field-edge); border-radius: 3px; color: var(--text); }
 /* an oscillator's, envelope's or LFO's shape on its section (::wave: its strip's background, the cycle's color and stroke-width; the
    centre line is the text's colour, faint; one not heard is drawn faint) */
@@ -1127,11 +1155,13 @@ KeyFocusButton::lock { width: 8px; }
 /* A track's pan knob, and the sends' small window. */
 PanKnob { background-color: var(--button); padding: 3px; }
 PanKnob::pointer { color: var(--button-text); stroke-width: 1.5px; }
-PanKnob::arc { color: var(--accent); stroke-width: 2px; }
+PanKnob::arc { color: color-mix(in srgb, var(--accent) 70%, var(--window-text)); stroke-width: 2px; }  /* (round the disc: 3:1 on the row) */
+PanKnob::track { color: color-mix(in srgb, var(--window) 70%, var(--window-text)); }  /* the whole sweep, under ::arc */
 /* on a group's row the knob's usual --button matches the row (--group-lane): a mid-tone disc, its pointer the row's
    colour, about 3:1 each way in every skin */
 PanKnob.group { background-color: color-mix(in srgb, var(--group-lane) 40%, var(--window-text) 60%); }
 PanKnob.group::pointer { color: var(--group-lane); }
+PanKnob.group::arc { color: color-mix(in srgb, var(--group-lane) 40%, var(--window-text) 60%); }  /* (the disc's: a group's row may take any colour) */
 SendsPanel {
     background-color: var(--window);
     border: 1px solid var(--line);
@@ -1157,6 +1187,16 @@ CurveView { background-color: var(--base); }
 CurveView::grid { color: var(--grid); stroke-width: 1px; }
 CurveView::analyzer { color: var(--dimmed-text); fill-opacity: 0.2353; stroke-opacity: 0.5882; stroke-width: 1px; }
 CurveView::curve { color: var(--accent); stroke-width: 2px; }
+/* under the curve (::fill), a compressor's gain reduction (::reduction), an EQ's band nodes (::band1…5, the synth's
+   source colours: made 3:1 on the view if a skin's are fainter) and a compressor's dot for the signal now (::signal) */
+CurveView::fill { color: var(--accent); fill-opacity: 0.12; }
+CurveView::reduction { color: var(--meter-warn); fill-opacity: 0.2; }
+CurveView::signal { color: var(--window-text); width: 6px; }
+CurveView::band1 { color: #f0b43c; width: 10px; }
+CurveView::band2 { color: #5ac878; width: 10px; }
+CurveView::band3 { color: color-mix(in srgb, #9678f0 75%, var(--window-text)); width: 10px; }
+CurveView::band4 { color: color-mix(in srgb, #e6784a 80%, var(--window-text)); width: 10px; }
+CurveView::band5 { color: color-mix(in srgb, #5aa0f0 70%, var(--window-text)); width: 10px; }
 MeterView { color: var(--window-text); line-height: 20px; }
 MeterView::label { width: 110px; padding-right: 6px; }
 MeterView::track { background-color: var(--meter-bg); height: 12px; }

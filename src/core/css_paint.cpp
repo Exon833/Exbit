@@ -762,6 +762,19 @@ double Style::backdropBlur() const {
     return detail::parseBackdropBlur(t, 0, t.size(), emPx_, &px, why) ? px : 0;
 }
 
+// whether a box-shadow value is inset shadows only (or none): drawn inside the box, never beyond it
+static bool onlyInsetShadows(const std::string& value) {
+    detail::Tokens t;
+    detail::tokenize(value, t);
+    std::vector<Style::Shadow> shadows;
+    Rgba black{0, 0, 0, 255};
+    std::string why;
+    if (!detail::parseShadows(t, 0, t.size(), true, &black, 12, &shadows, why)) return false;
+    for (const Style::Shadow& s : shadows)
+        if (!s.inset) return false;
+    return true;
+}
+
 bool declaresOnNodes(const Engine& engine, const std::string& property) {
     for (const SheetPtr& sheet : engine.sheets()) {
         if (!sheet) continue;
@@ -770,7 +783,9 @@ bool declaresOnNodes(const Engine& engine, const std::string& property) {
             for (const detail::Selector& s : rule.selectors) node = node || s.part.empty();
             if (!node) continue;
             for (const detail::Decl& d : rule.decls)
-                if (d.name == property) return true;
+                // (inset box-shadows reach nowhere beyond the box: nothing for widgets to look up for them)
+                if (d.name == property && !(property == "box-shadow" && !d.hasVar && onlyInsetShadows(d.value)))
+                    return true;
         }
     }
     return false;

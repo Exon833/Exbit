@@ -162,6 +162,17 @@ void NoteLook::read(panel_style::Parts& parts) {
     playhead = panel_style::fg(ph);
     cursorW = std::max(1, panel_style::px(c, "width", 1));
     playheadW = std::max(1, panel_style::px(ph, "width", 1));
+    playheadShadow = panel_style::color(parts.get("playhead-shadow"), "color");
+    lane = ui::style::color(parts.get("row", "black"), "background-color", theme::c("lane"));
+}
+
+Color velocityFill(Color lane, Color note, double velocity) {
+    return colors::mix(lane, colors::ensureContrast(note, lane, 3.0), 0.35 + 0.65 * std::clamp(velocity, 0.0, 127.0) / 127);
+}
+
+Color velocityEdge(Color lane, Color note, double velocity) {
+    Color strong = colors::ensureContrast(note, lane, 3.0);
+    return colors::mix(strong, strong.darker(160), std::clamp(velocity, 0.0, 127.0) / 127);
 }
 
 }  // namespace midi_editor
@@ -236,18 +247,18 @@ const char* const STEPS_HINT =
     "Click a pad to add a note one step long, click a lit pad to remove it; drag along to paint (or clear) more. "
     "Ctrl+click: select; right-click: delete; + Row: another pitch; G slide. Ctrl+wheel: zoom (the grid follows).";
 
-// A note's box (the piano roll's and the Steps view's): its velocity in the fill's lightness, its chance in
+// A note's box (the piano roll's and the Steps view's): its velocity in the fill (quiet: toward the lane), its chance in
 // the fill's opacity, its repeats as ticks across it; switched off: an outline.
 void paintNoteBox(Painter& p, const RectF& r, const Note& n, Color color, bool chosen, bool isOff,
                   const midi_editor::NoteLook& look) {
-    Color fill = color.lighter(100 + (int)(n.velocity / 127 * 60));
+    Color fill = midi_editor::velocityFill(look.lane, color, n.velocity);
     if (!isOff) p.fillRect(r, n.chance < 100 ? fill.withAlpha(70 + (int)(std::max(0.0, n.chance) / 100 * 185)) : fill);
     if (n.repeats > 1 && r.w >= 3.0f * (float)n.repeats)
         for (int k = 1; k < n.repeats; ++k)
             p.fillRect(RectF(r.x + r.w * (float)k / (float)n.repeats - 0.5f, r.y + 2, 1, std::max(1.0f, r.h - 4)),
                        fill.darker(170));
     if (chosen) p.strokeRect(r, look.selected, look.selectedW);
-    else p.strokeRect(r, isOff ? fill : fill.darker(160), look.edgeW);
+    else p.strokeRect(r, isOff ? fill : midi_editor::velocityEdge(look.lane, color, n.velocity), look.edgeW);
 }
 
 // a sliding note's tail: a short line from the pitch it glides from (`from`) into its start (`to`), arrowed
@@ -791,7 +802,9 @@ void MidiEditor::paintCursorLines(Painter& p, int height, const NoteLook& look) 
     std::optional<double> c = cursorX();
     if (c && *c >= keysW()) p.fillRect(Rect((int)*c, 0, look.cursorW, height + 1), look.cursor);
     double ph = playheadX();
-    if (ph >= keysW()) p.fillRect(Rect((int)ph, 0, look.playheadW, height + 1), look.playhead);
+    if (ph < keysW()) return;
+    p.fillRect(Rect((int)ph, 0, look.playheadW, height + 1), look.playhead);
+    p.fillRect(Rect((int)ph + look.playheadW, 0, 1, height + 1), look.playheadShadow);
 }
 
 void MidiEditor::moveCursor(double x, int mods) {
@@ -2315,7 +2328,8 @@ void VelocityLane::paint(Painter& p) {
         if (x < KEYS_W - 4 || x > w || !ed.shows(n)) continue;  // (folded away: not in the roll, nor here)
         double top = along(laneValue(n, info.lane)) * (h - 6), bottom = base * (h - 6);
         double hi = std::max(top, bottom), lo = std::min(top, bottom);
-        Color fill = ed.selected.count((int)i) ? look.selected : !ed.off.count((int)i) ? light : dark;
+        Color fill = ed.selected.count((int)i) ? look.selected : ed.off.count((int)i) ? dark
+                     : info.lane == Lane::Velocity ? midi_editor::velocityFill(nl.lane, color, n.velocity) : light;
         p.fillRect(aliased(x, h - 3 - hi, look.barW, hi - lo), fill);
         p.fillRect(aliased(x - capOut, h - 2 - look.capH - top, look.capW, look.capH), fill);
     }
@@ -2465,6 +2479,8 @@ const EditorRuler::Look& EditorRuler::look() {
     l.corner = &parts_.get("corner");
     l.cursor = panel_style::fg(parts_.get("cursor"));
     l.playhead = panel_style::fg(parts_.get("playhead"));
+    l.playheadW = std::max(1, panel_style::px(parts_.get("playhead"), "width", 1));
+    l.playheadShadow = panel_style::color(parts_.get("playhead-shadow"), "color");
     look_ = l;
     return look_;
 }
@@ -2500,7 +2516,7 @@ void EditorRuler::paint(Painter& p) {
     std::optional<double> c = ed.cursorX();
     if (c && *c >= KEYS_W) paint::cursor(p, (int)*c, look.cursor, h);
     double ph = ed.playheadX();
-    if (ph >= KEYS_W) paint::cursor(p, (int)ph, look.playhead, h);
+    if (ph >= KEYS_W) paint::cursor(p, (int)ph, look.playhead, h, look.playheadW, look.playheadShadow);
     ui::style::box(p, Rect(0, 0, KEYS_W, h), *look.corner);  // (labels left of the notes area stay hidden)
     std::string chord = ed.chordName();  // (the chord the selected notes make, over the keys)
     if (!chord.empty())

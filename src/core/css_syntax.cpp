@@ -1125,6 +1125,7 @@ struct SheetParser {
             else if (base == "height") out = MediaFeature::Height;
             else if (base == "resolution") out = MediaFeature::Resolution;
             else if (base == "orientation" && !minMax) out = MediaFeature::Orientation;
+            else if (base == "prefers-color-scheme" && !minMax) out = MediaFeature::ColorScheme;
             else return false;
             return true;
         };
@@ -1139,15 +1140,18 @@ struct SheetParser {
                 why = "unknown media feature '" + name + "'";
                 return false;
             }
-            if (f.name == MediaFeature::Orientation) {
+            if (f.name == MediaFeature::Orientation || f.name == MediaFeature::ColorScheme) {  // (one of two words)
+                bool scheme = f.name == MediaFeature::ColorScheme;
+                const char* first = scheme ? "dark" : "portrait";
+                const char* second = scheme ? "light" : "landscape";
                 size_t vb = colon + 1, ve = e;
                 t.trim(vb, ve);
-                if (ve == vb + 1 && t[vb].type == Tok::Ident && (ieq(t[vb].text, "portrait") || ieq(t[vb].text, "landscape"))) {
-                    f.orientation = ieq(t[vb].text, "portrait") ? 1 : 2;
+                if (ve == vb + 1 && t[vb].type == Tok::Ident && (ieq(t[vb].text, first) || ieq(t[vb].text, second))) {
+                    f.orientation = ieq(t[vb].text, first) ? 1 : 2;
                     return true;
                 }
                 at = vb < e ? vb : at;
-                why = "orientation is portrait or landscape, not '" + shown(vb, ve) + "'";
+                why = name + " is " + first + " or " + second + ", not '" + shown(vb, ve) + "'";
                 return false;
             }
             double v;
@@ -1161,7 +1165,7 @@ struct SheetParser {
                 why = name.empty() ? "expected a media feature, not '" + shown(b, e) + "'" : "unknown media feature '" + name + "'";
                 return false;
             }
-            if (f.name != MediaFeature::Orientation) {
+            if (f.name != MediaFeature::Orientation && f.name != MediaFeature::ColorScheme) {
                 f.lo = 0;
                 f.loStrict = true;
             }
@@ -1175,9 +1179,11 @@ struct SheetParser {
                 return false;
             }
         }
-        if (!known(name, f.name, minMax) || minMax || f.name == MediaFeature::Orientation) {
+        bool isKnown = known(name, f.name, minMax);
+        bool words = isKnown && (f.name == MediaFeature::Orientation || f.name == MediaFeature::ColorScheme);
+        if (!isKnown || minMax || words) {
             why = "unknown media feature '" + name + "'";
-            if (!minMax && f.name == MediaFeature::Orientation) why = "orientation can't be a range";
+            if (!minMax && words) why = name + " can't be a range";
             return false;
         }
         // each operator with its value; `valueLeft`: the value is left of the name

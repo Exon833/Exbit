@@ -134,7 +134,7 @@ void Timeline::paintArea(Painter& p, const Rect& r) {
     paintMarkers(p, r);
     if (!recording.empty()) paintRecording(p, tops);
     paint::cursor(p, cursorX, lk.cursor.color, height(), lk.cursor.width);
-    paint::cursor(p, playheadX, lk.playhead.color, height(), lk.playhead.width);  // on top where they meet
+    paint::cursor(p, playheadX, lk.playhead.color, height(), lk.playhead.width, lk.playheadShadow);  // on top where they meet
     p.restore();
 }
 
@@ -301,6 +301,7 @@ void Timeline::paintAutomation(Painter& p, const Rect& r, const Lane& lane) {
             }
         }
         if (i1 == n - 1) curve.push_back(PointF(std::max((float)r.right() - 1, xs[n - 1]) + 1, ys[n - 1]));
+        paint::fillUnder(p, curve, (float)top, (float)bottom, lk.fillTop, lk.fillBottom);
         if (lk.curveWidth > 0) p.drawPolyline(curve, lk.curve.color, lk.curveWidth);
         // (a point reaches into r from as far as half its size, and its antialiased edge)
         float half = std::max(config::AUTOMATION_GRAB_PX / 2.0f, std::max(lk.pointW, lk.pointH) / 2.0f + 1);
@@ -357,6 +358,7 @@ void Timeline::paintMaster(Painter& p, const Rect& r, int top, int bottom, const
     if (divider.width > 0) p.fillRect(Rect(r.left(), top, r.w, divider.width), divider.color);  // (over the grid)
     paint::vline(p, cursorX, top, bottom + 1, lk.cursor);
     paint::vline(p, playheadX, top, bottom + 1, lk.playhead);
+    paint::vline(p, playheadX - (lk.playhead.width - 1) / 2 + lk.playhead.width, top, bottom + 1, {lk.playheadShadow, 1});
 }
 
 void Timeline::paintGroupContents(Painter& p, const Rect& r, const Lane& lane) {

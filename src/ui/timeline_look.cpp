@@ -29,7 +29,7 @@ const LaneLook& LaneLooks::get(LaneKind kind, bool alternate, bool armed, bool l
     if (locked) states.push_back("locked");
     auto st = paint::nodeStyles(owner_, "Lane", {kinds[(int)kind]}, states,
                                 {"", "overlay", "curve", "level", "point", "range", "range-edge", "guide", "label",
-                                 "value", "hint"});
+                                 "value", "hint", "fill"});
     const css::Style& lane = st[0];
     LaneLook l;
     l.box = boxOf(lane);
@@ -41,6 +41,8 @@ const LaneLook& LaneLooks::get(LaneKind kind, bool alternate, bool armed, bool l
     Color line = theme::c("automation_line");
     l.curve = paint::line(st[2], line, 1);
     l.curveWidth = std::max(0.f, paint::length(st[2], "stroke-width", 1.5f));
+    l.fillTop = color(st[11], "color", Color(0, 0, 0, 0));
+    l.fillBottom = color(st[11], "background-color", Color(0, 0, 0, 0));
     l.level = paint::line(st[3], line, 1);
     l.pointColor = color(st[4], "color", line);
     l.pointW = px(st[4], "width", 4);
@@ -81,6 +83,7 @@ void readTimelineLook(TimelineLook& look, const ui::Widget* owner) {
         for (int i = 0; i < 3; i++) l.grid[i] = paint::line(part(grids[i]), theme::c(gridColors[i]));
         l.cursor = paint::line(part("cursor"), theme::c("cursor"));
         l.playhead = paint::line(part("playhead"), theme::c("playhead"));
+        l.playheadShadow = color(part("playhead-shadow"), "color", Color(0, 0, 0, 0));
         l.selection = boxOf(part("selection"));
         l.selectionEdge = paint::line(part("selection-edge"), theme::c("selection_edge"));
         l.recording = boxOf(part("recording"));

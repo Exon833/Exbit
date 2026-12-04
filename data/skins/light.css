@@ -3,6 +3,7 @@
 :root {
     --skin-name: "Light";
     --window: #eceef1;
+    --panel: color-mix(in srgb, var(--window) 55%, var(--base) 45%);  /* (a light skin: towards the white of fields, not lighter still) */
     --window-text: #1e2024;
     --base: #ffffff;
     --alternate-base: #f3f4f6;
@@ -28,15 +29,15 @@
     --group-accent: #6c7380;
     --ruler-bg: #dde0e5;
     --ruler-text: #4a4f57;
-    --grid-fine: #e4e6ea;
-    --grid: #d2d6dc;
-    --grid-bar: #b3b9c2;
+    --grid-fine: #e2e4e9;
+    --grid: #c5cad2;
+    --grid-bar: #98a0ac;
     --playhead: #e03a3a;
     --cursor: #2f7fd6;
     --selection-fill: #3c78c82d;
     --selection-edge: #2f6fb5;
     --automation-lane: #e3e6eb;
-    --automation-line: #b8730d;
+    --automation-line: #a2650b;
     --loop: #9c6200e6;
     --loop-off: #c8821e46;
     --frozen-tint: #5aa0ff3c;
@@ -73,3 +74,6 @@ LevelMeter::rms { background-color: #ffffffb3; }
 /* an automation lane's (and the tempo lane's) values: the curve's orange darker toward the text than default.css's
    70 %, to read 4.5:1 on the range band of the pale lane too */
 Lane.automation::label, Lane.automation::value { color: color-mix(in srgb, var(--automation-line) 60%, var(--window-text)); }
+
+/* the fill under an automation curve: fainter on the pale lane (the curve stays 3:1 over it) */
+Lane.automation::fill { color: color-mix(in srgb, var(--automation-line) 14%, transparent); }

@@ -25,6 +25,7 @@
 
     /* Window */
     --window: #c0c0c0;
+    --panel: color-mix(in srgb, var(--window) 55%, var(--base) 45%);  /* (a light skin: towards the white of fields, not lighter still) */
     --window-text: #000000;
     --base: #ffffff;
     --alternate-base: #ffffff;
@@ -53,7 +54,7 @@
     --ruler-bg: #c0c0c0;
     --ruler-text: #000000;
     --grid-fine: #ececec;
-    --grid: #d6d6d6;
+    --grid: #d2d2d2;
     --grid-bar: #a0a0a0;
     --playhead: #ff0000;
     --cursor: #000080;
@@ -694,6 +695,7 @@ LevelMeter {
 }
 LevelMeter::track { background-color: #000000; }
 LevelMeter::number { background-color: #000000; color: #00ff00; }
+LevelMeter::tick { color: #00a000; }
 LevelMeter::number:clipped { background-color: #e00000; color: #ffffff; }
 
 /* The transport: a raised tool bar */

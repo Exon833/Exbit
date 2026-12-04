@@ -16,8 +16,8 @@
 // Styled as LevelMeter (default.css): a box around it all (the bars and number inside its border and padding);
 // ::track behind each bar (a box: the bar inside its border and padding); ::bar and ::peak (the held peak's line,
 // and its width) :ok, :warn and :hot for the three ranges; ::number (the loudest since Play: background-color, color,
-// font-family, font-weight; its size follows the meter's height) and ::number:clipped. :root's --meter-gap: px
-// between the bars.
+// font-family, font-weight; its size follows the meter's height) and ::number:clipped; ::tick the scale's lines
+// (TICKS_DB) and, on the master (setScaleLabels), their dB under the bars. :root's --meter-gap: px between the bars.
 #pragma once
 #include <string>
 #include <utility>
@@ -38,7 +38,12 @@ constexpr double MASTER_CLIP_DB = -0.1;
 constexpr double RMS_S = 0.3;                   // the RMS bar's averaging time (s)
 extern double testNow;                          // tests: the clock (seconds) when >= 0; else the monotonic clock
 double now();
-double dbFraction(double db);                   // -60 dB (MIN_DB) -> 0, 0 dB -> 1
+// where a level sits along the bars: -60 dB (MIN_DB) -> 0, -24 dB -> 0.35, -12 dB -> 0.55, 0 dB -> 1 (straight between:
+// more room for the top 12 dB, as a PPM's semi-logarithmic scale); over 0 dB the top part's slope goes on
+double dbPosition(double db);
+double dbFraction(double db);                   // dbPosition kept to 0…1
+double dbAtPosition(double position);           // dbPosition's inverse (MIN_DB at 0 and under)
+const std::vector<double> TICKS_DB = {-24, -12, -6, -3};  // the scale's ticks on the track (::tick)
 std::string outputLabel(const std::vector<int>& channels);  // {4, 5} -> "outputs 5 and 6", {0} -> "output 1"
 // a group's tracks together: per channel the loudest of their peaks (empty: none of them played)
 std::vector<float> loudest(const std::vector<const std::vector<float>*>& peaks);
@@ -64,6 +69,8 @@ public:
     // edge, 0 dB at the right (MeterFader puts its handle on the same scale)
     Rect barsArea() const;
     void setNumberShown(bool on);                       // the loudest peak's number at the right end (default: on)
+    void setScaleLabels(bool on);                       // the ticks' dB under the bars when tall enough (the master's)
+    int labelRowH() const;                              // px the labels' row takes now (0: none)
     const std::vector<double>& held() const { return held_; }
     double loudest() const { return loudest_; }        // the loudest peak since Play (gain)
     bool clipped() const { return clipped_; }           // it went over its clip level since Play (or the last click)
@@ -86,6 +93,7 @@ private:
     double loudest_ = 0.0;
     bool clipped_ = false;
     bool numberShown_ = true;
+    bool scaleLabels_ = false;
     void showTooltip();
     // what it is drawn with, from the stylesheets (kept: meters repaint at frame rate)
     struct Look {
@@ -95,6 +103,9 @@ private:
         ui::style::Insets trackInset;  // ::track's (each bar inside them)
         bool selfShows = false;   // (its own box draws anything)
         Color bar[3], peak[3], rms[3], numberText, clippedText;  // [ok, warn, hot]
+        Color tick, tickLabel;    // ::tick: the scale's lines (3:1 on the track), and its labels' text
+        int tickW = 1;
+        Font tickFont;
         const css::Style* barStyle[3] = {nullptr, nullptr, nullptr};   // (more than a colour: drawn as boxes)
         const css::Style* peakStyle[3] = {nullptr, nullptr, nullptr};
         const css::Style* rmsStyle[3] = {nullptr, nullptr, nullptr};  // (over the bar)

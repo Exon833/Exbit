@@ -40,7 +40,10 @@ MasterStrip::MasterStrip(audio::Engine& engine_, std::function<void()> openPlugi
     top_->addWidget(muteButton);
 
     meter = frame->add<LevelMeter>(engine.channels, level_meter::MASTER_CLIP_DB);  // (warns just under full scale)
+    meter->setScaleLabels(true);  // (the ticks' dB under its bars, when the row is tall enough)
     col->addWidget(meter, 1);
+    loudnessBar = frame->add<LoudnessBar>();
+    col->addWidget(loudnessBar);
 
     auto bottom = std::make_unique<ui::HBox>();
     ui::HBox* bottomRow = bottom.get();

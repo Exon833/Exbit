@@ -36,7 +36,8 @@ std::string defaultColor(Kind kind);  // the skin's clip colour for the kind, "#
 Color trackAccent(Kind kind);          // the stripe down a track's row: accent_audio / accent_midi / accent_return
 // (colour "#rrggbb", tone) a clip is drawn in: its own, else its track's (followTrack), else its kind's
 void clipColor(const Clip& clip, std::string& color, std::string& tone);
-// a pleasant random colour for a new track, its hue far from those in `taken`
+// a colour for a new track: of the skin's palette (--palette-1 … 12), the first whose hue is farthest from those in
+// `taken` (no palette: a random one far from them)
 std::string randomColor(const std::vector<std::string>& taken);
 Color toneColor(const std::string& tone);  // "light" → white, "dark" → #2a2c30
 Color clipFill(const std::string& hexColor, bool audible = true);

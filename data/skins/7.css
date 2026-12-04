@@ -19,6 +19,7 @@
 
     /* Window: the grey dialog face, white fields, the system's blue selection */
     --window: #f0f0f0;
+    --panel: color-mix(in srgb, var(--window) 55%, var(--base) 45%);  /* (a light skin: towards the white of fields, not lighter still) */
     --window-text: #000000;
     --base: #ffffff;
     --alternate-base: #f7f9fc;
@@ -46,15 +47,15 @@
     --group-accent: #6f8aa8;
     --ruler-bg: #f1f5fb;
     --ruler-text: #1e395b;
-    --grid-fine: #eef2f7;
-    --grid: #dfe6ef;
-    --grid-bar: #b9c9dc;
+    --grid-fine: #e9eef5;
+    --grid: #c8d4e4;
+    --grid-bar: #90a9c8;
     --playhead: #e0302a;
     --cursor: #2877c7;
     --selection-fill: #3399ff26;
     --selection-edge: #2877c7;
     --automation-lane: #f2f6fb;
-    --automation-line: #c87410;
+    --automation-line: #b66a0f;
     --loop: #b47d2d;
     --loop-off: #f0a73c46;
     --frozen-tint: #5aa0ff3c;
@@ -1116,3 +1117,6 @@ ToolTip:transparent { box-shadow: 2px 2px 3px -1px #00000066; }
 
 /* the RMS bar over the (deep) peak bar: lighter */
 LevelMeter::rms { background-color: #ffffffb3; }
+
+/* the fill under an automation curve: fainter on the pale lane (the curve stays 3:1 over it) */
+Lane.automation::fill { color: color-mix(in srgb, var(--automation-line) 14%, transparent); }

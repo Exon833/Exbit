@@ -24,6 +24,7 @@
 
     /* Window */
     --window: #ece9d8;
+    --panel: color-mix(in srgb, var(--window) 55%, var(--base) 45%);  /* (a light skin: towards the white of fields, not lighter still) */
     --window-text: #000000;
     --base: #ffffff;
     --alternate-base: #f3f6fc;
@@ -51,15 +52,15 @@
     --group-accent: #6f86b0;
     --ruler-bg: #ebe8da;
     --ruler-text: #3c3b33;
-    --grid-fine: #eef1f6;
-    --grid: #dde3ee;
-    --grid-bar: #b4c2da;
+    --grid-fine: #ebeef4;
+    --grid: #cad3e5;
+    --grid-bar: #94a8ca;
     --playhead: #e0301e;
     --cursor: #316ac5;
     --selection-fill: #316ac52a;
     --selection-edge: #316ac5;
     --automation-lane: #f3f5fa;
-    --automation-line: #d47411;
+    --automation-line: #bb660f;
     --loop: #a8641ce0;
     --loop-off: #e68b2c46;
     --frozen-tint: #8fb6f04a;
@@ -1110,3 +1111,6 @@ TitleBar:inactive::close {
 
 /* the RMS bar over the peak bar: darker still */
 LevelMeter::rms { background-color: #000000a6; }
+
+/* the fill under an automation curve: fainter on the pale lane (the curve stays 3:1 over it) */
+Lane.automation::fill { color: color-mix(in srgb, var(--automation-line) 14%, transparent); }

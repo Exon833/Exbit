@@ -172,6 +172,7 @@ bool featureMatches(const MediaFeature& f, const Media& m) {
         case MediaFeature::Height: v = m.height; break;
         case MediaFeature::Resolution: v = m.scale; break;
         case MediaFeature::Orientation: return f.orientation == 0 || (f.orientation == 1) == (m.height >= m.width);
+        case MediaFeature::ColorScheme: return f.orientation == 0 || (f.orientation == 1) == m.dark;
     }
     if (f.loStrict ? !(v > f.lo) : !(v >= f.lo)) return false;
     if (f.hiStrict ? !(v < f.hi) : !(v <= f.hi)) return false;

@@ -16,6 +16,7 @@
 // the FFT (audio/scope.h's Spectrum, as the master scope's) runs on the window's thread as it repaints.
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 
 #include "audio/scope.h"
 #include "effects/builtin.h"
@@ -101,6 +102,25 @@ public:
             points.push_back({x, db / 24});
         }
         return points;
+    }
+    // a node per band at (its frequency, its gain), the output added as the curve has it; the cuts on the 0 dB line,
+    // and only while on
+    std::vector<CurveMark> curveMarks() const override {
+        struct Band { const char* name; const char* freq; const char* gain; bool on; };
+        const Band bands[5] = {{"Low cut", "low_cut", nullptr, value("low_cut") > 10},
+                               {"Low shelf", "low_freq", "low_gain", true},
+                               {"Mid", "mid_freq", "mid_gain", true},
+                               {"High shelf", "high_freq", "high_gain", true},
+                               {"High cut", "high_cut", nullptr, value("high_cut") < 22000}};
+        std::vector<CurveMark> marks;
+        for (int b = 0; b < 5; b++) {
+            if (!bands[b].on) continue;
+            double hz = value(bands[b].freq), db = bands[b].gain ? value(bands[b].gain) : 0;
+            char text[64];
+            snprintf(text, sizeof text, "%s %.0f Hz %+.1f dB", bands[b].name, hz, db);
+            marks.push_back({std::clamp(eqX(hz), 0.0, 1.0), std::clamp((db + v(output)) / 24, -1.0, 1.0), b, text});
+        }
+        return marks;
     }
 };
 

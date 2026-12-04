@@ -25,11 +25,22 @@ Color groupFill(const Group& group) {
 int cursorArrowWidth() { return theme::metric("--cursor-arrow-width", config::CURSOR_ARROW_W); }
 int cursorArrowHeight() { return theme::metric("--cursor-arrow-height", config::CURSOR_ARROW_H); }
 
-void cursor(Painter& p, int x, Color color, int height, int width) {
+void cursor(Painter& p, int x, Color color, int height, int width, Color shadow) {
     vline(p, x, 0, height + 1, Line{color, width});
+    if (shadow.a) p.drawVLine(x - (width - 1) / 2 + width, 0, height + 1, shadow);
     float half = cursorArrowWidth() / 2.0f;
     p.fillPolygon({PointF(x + 0.5f - half, 0), PointF(x + 0.5f + half, 0), PointF(x + 0.5f, (float)cursorArrowHeight())},
                   color);
+}
+
+void fillUnder(Painter& p, const std::vector<PointF>& curve, float top, float bottom, Color topColor, Color bottomColor) {
+    if (curve.size() < 2 || (topColor.a == 0 && bottomColor.a == 0)) return;
+    std::vector<PointF> area;
+    for (PointF point : curve) area.push_back(p.toDevice(point));
+    area.push_back(p.toDevice(PointF(curve.back().x, bottom)));
+    area.push_back(p.toDevice(PointF(curve.front().x, bottom)));
+    GradientRamp ramp({{0, topColor}, {1, bottomColor}}, false);
+    p.fillDevice({area}, LinearGradientShader(p.toDevice(PointF(0, top)), p.toDevice(PointF(0, bottom)), ramp));
 }
 
 // --- what the stylesheets give drawn things ---

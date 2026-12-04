@@ -24,7 +24,10 @@
 //                 (between a parameter's controls); ::slider and ::value (min-width: a value's slider and text).
 //   CurveView     its box; ::grid (color, stroke-width; the labels' font), ::grid-label (the grid's labels: color,
 //                 font; inherited from ::grid), ::analyzer (the spectrum behind: color, fill-opacity, stroke-opacity,
-//                 stroke-width), ::curve (color, stroke-width).
+//                 stroke-width), ::curve (color, stroke-width), ::fill (under the curve: color, fill-opacity),
+//                 ::reduction (a compressor's gain reduction, between its curve and the 1:1 line: color, fill-opacity),
+//                 ::band1 … ::band5 (an EQ's band nodes: color, width; at least 3:1 on the view's background),
+//                 ::signal (a compressor's dot for the signal now: color, width).
 //   MeterView     color, font; line-height (a meter's row); ::label (width, padding-right), ::track (the bar's box:
 //                 height; the bar inside its border and padding), ::bar (background-color, or a box), ::value
 //                 (width, padding-left).
@@ -61,6 +64,8 @@ public:
     explicit CurveView(std::shared_ptr<effects::Effect> effect);
     void refresh();
     void paint(Painter& p) override;
+    // (exbit --tui) its marks as text: the signal now, the bands
+    bool listRows(std::vector<std::string>& rows, int& current) const override;
     Point sizeHint() const override { return Point(300, 130); }
     std::shared_ptr<effects::Effect> effect;
     std::vector<effects::CurvePoint> points;
@@ -88,8 +93,8 @@ private:
     int dragging_ = -1;  // the node being dragged
     struct Look {  // (kept: the analyzer repaints it every REFRESH_MS)
         const css::Style* self = nullptr;
-        Color grid, label, analyzerFill, analyzerLine, curve;
-        float gridW = 1, analyzerW = 1, curveW = 2;
+        Color grid, label, analyzerFill, analyzerLine, curve, fill, reduction, signal, band[5];
+        float gridW = 1, analyzerW = 1, curveW = 2, signalW = 6, bandW = 10;
         Font font;
     };
     const Look& look();

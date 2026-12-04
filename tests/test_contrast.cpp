@@ -17,6 +17,8 @@
 #define SKIN_HUNT_NO_MAIN
 #include "test_skin_hunt.cpp"
 #include "ui/timing_rows.h"
+#include "ui/colors.h"
+#include "ui/midi_editor.h"
 
 namespace ca {
 using namespace hunt;
@@ -608,6 +610,70 @@ void sweepGroupKnob() {
     win.hideWindow();
 }
 
+// --- the marks drawn on the program's surfaces: the knobs' value arcs round their discs (and the dimmer track of
+// their whole sweep under them), the fade lines on clips, the grid's steps, quiet notes' edges, the automation curve
+// over its fill, the meters' dB ticks ---
+void sweepMarks(Rig& r) {
+    auto sp = paint::nodeStyles(r.w, "SynthPage", {}, {}, {"section", "arc", "track"});
+    Color section = backgroundOver(sp[0], theme::c("window"));
+    Color arc = over(ui::style::color(sp[1], "color", theme::c("highlight")), section);
+    Color track = over(ui::style::color(sp[2], "color", section), section);
+    judgePair("SynthPage::arc (a knob's value) on its section", contrast(arc, section), 3.0, hx(arc) + " on " + hx(section));
+    judgePair("SynthPage::arc against its ::track", contrast(arc, track), 1.25, hx(arc) + " on " + hx(track));
+    judgePair("SynthPage::track (a knob's sweep) on its section", contrast(track, section), 1.5, hx(track) + " on " + hx(section));
+    {  // the pan knob's arc goes round its disc: on the track's row (and a group's)
+        Window win(plat::WindowOptions{});
+        win.resizeWindow(60, 30);
+        auto* plain = win.add<PanKnob>(0.5, [](double) {});
+        auto* group = win.add<PanKnob>(0.5, [](double) {});
+        group->addStyleClass("group");
+        win.showWindow();
+        for (const char* row : {"row", "row_alt"}) {
+            Color bg = theme::c(row), a = over(ui::style::foreground(plain->computedStyle("arc")), bg);
+            judgePair(std::string("PanKnob::arc round its disc, on --") + theme::variableName(row).substr(2),
+                      contrast(a, bg), 3.0, hx(a) + " on " + hx(bg));
+        }
+        Color bg = theme::c("group_lane"), a = over(ui::style::foreground(group->computedStyle("arc")), bg);
+        judgePair("PanKnob.group::arc round its disc, on --group-lane", contrast(a, bg), 3.0, hx(a) + " on " + hx(bg));
+        win.hideWindow();
+    }
+    // a fade's line on the clip: the waveform's colour (the faded part's shade above it shows the curve too)
+    for (Kind kind : {Kind::Audio, Kind::Midi}) {
+        colors::ClipColors cc = colors::clipColors(colors::defaultColor(kind));
+        std::string what = kind == Kind::Audio ? "audio" : "MIDI";
+        judgePair("Clip::fade line on an " + what + " clip", contrast(cc.content, cc.fill), 3.0, hx(cc.content) + " on " + hx(cc.fill));
+    }
+    // the grid: bars clearly apart from beats, beats from the finer lines (the ratios of their contrasts with the lane)
+    {
+        Color lane = theme::c("lane");
+        double fine = contrast(theme::c("grid_fine"), lane), beat = contrast(theme::c("grid"), lane), bar = contrast(theme::c("grid_bar"), lane);
+        judgePair("grid: bars against beats (--grid-bar's contrast with --lane over --grid's)", bar / beat, 1.4, r2(bar) + " / " + r2(beat));
+        judgePair("grid: beats against finer lines (--grid's over --grid-fine's)", beat / fine, 1.2, r2(beat) + " / " + r2(fine));
+    }
+    // a quiet note's edge, and a loud note, on the piano roll's lane
+    {
+        Color lane = theme::c("lane"), note = colors::clipFill(colors::defaultColor(Kind::Midi));
+        Color edge = midi_editor::velocityEdge(lane, note, 1), loud = midi_editor::velocityFill(lane, note, 127);
+        judgePair("PianoRoll note edge at velocity 1 on --lane", contrast(edge, lane), 3.0, hx(edge) + " on " + hx(lane));
+        judgePair("PianoRoll note at velocity 127 on --lane", contrast(loud, lane), 3.0, hx(loud) + " on " + hx(lane));
+    }
+    // the automation curve over the fill under it (at its strongest, the range's top)
+    {
+        auto ls = paint::nodeStyles(r.w->timeline, "Lane", {"automation"}, {}, {"range", "fill"});
+        Color band = backgroundOver(ls[0], theme::c("automation_lane"));
+        Color filled = over(ui::style::color(ls[1], "color", Color(0, 0, 0, 0)), band), line = theme::c("automation_line");
+        judgePair("--automation-line over Lane.automation::fill", contrast(over(line, filled), filled), 3.0, hx(line) + " on " + hx(filled));
+    }
+    // the meters' dB ticks on the meter (as the skin gives them: the program's 3:1 rescue not counted)
+    {
+        Window win(plat::WindowOptions{});
+        auto* m = win.add<LevelMeter>(2);
+        Color bg = backgroundOver(m->computedStyle("track"), theme::c("meter_bg"));
+        Color tick = over(ui::style::foreground(m->computedStyle("tick")), bg);
+        judgePair("LevelMeter::tick on the meter", contrast(tick, bg), 3.0, hx(tick) + " on " + hx(bg));
+    }
+}
+
 void sweepMeter() {
     for (double rmsDb : {-20.0, -8.0}) {
         Window win(plat::WindowOptions{});
@@ -738,6 +804,7 @@ int main() {
         sweepControls();
         sweepMeter();
         sweepGroupKnob();
+        sweepMarks(r);
         sweepTimingLanes(r);
         ca::sweepGlyphs();
         size_t before = hunt::hits.size();

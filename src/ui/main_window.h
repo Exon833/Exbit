@@ -274,9 +274,12 @@ public:
     void fillSkinMenu();
     void collectSkinProblems();  // what the stylesheets showed wrong only while drawing (a var()'s value), added to the list
     void chooseSkin(const skin::Skin& s);
+    void chooseAutomaticSkin();  // Options → Skin → Automatic (Light/Dark): Dark or Light as the system is (remembered)
+    void adjustColours();        // Options → Skin → Adjust colours…: hue, saturation, brightness, contrast (remembered)
     void showSkin(const skin::Skin& s);
     void restyle();
     void setRoundedCorners(bool on);
+    void setGridContrast(int percent);
     void overviewResized(int height);
     void setColourOption(const std::string& attr, bool on);  // "random_track_colors" / "clips_follow_track"
     void applyColourOptions();
@@ -400,5 +403,6 @@ public:
 private:
     int frameId_ = -1, cpuTimer_ = -1, historyTimer_ = -1, skinTimer_ = -1, updateTimer_ = -1, noticeTimer_ = -1;
     std::string skinStamp_;  // skinFilesStamp() when the skin was last put on
+    bool systemDark_ = true; // the system's dark mode as last seen (checkSkinFile: Automatic follows its changes)
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
 };

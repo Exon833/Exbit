@@ -69,6 +69,36 @@ std::vector<std::string> apply(const Skin& skin);
 // the files the skin last put on was read from: default.css, its stylesheet, every file they @import, and every
 // image their url()s name (what to watch for changes: MainWindow puts the skin on again when one is saved)
 std::vector<std::string> watchedFiles();
+// --- Options → Skin → Automatic (Light/Dark): the system's light or dark mode ---
+extern const char* const AUTOMATIC;  // "Automatic": the skin's name in the settings; find() gives Dark or Light
+// the system prefers dark (Windows: AppsUseLightTheme; Linux: the desktop portal's color-scheme, else GNOME's
+// setting); read by a thread of its own every few seconds, so asking costs nothing; unknown: dark
+bool systemPrefersDark();
+
+// --- Options → Skin → Adjust colours…: every :root colour of the skin transformed as it is put on ---
+struct Adjustments {
+    int hue = 0;           // degrees the hues turn, -180…180
+    int saturation = 100;  // % of the saturation, 0…200
+    int brightness = 0;    // % towards white (+) or black (-), -50…50
+    int contrast = 100;    // % of each colour's distance from --window, 20…200
+    bool isDefault() const { return hue == 0 && saturation == 100 && brightness == 0 && contrast == 100; }
+    std::string toText() const;  // "hue saturation brightness contrast" (Preferences::skinAdjustments)
+    static Adjustments fromText(const std::string& text);  // clamped; unreadable: the defaults
+};
+// one colour adjusted (its alpha kept); `window`: --window, already adjusted, that contrast moves towards
+Color adjustColor(Color color, const Adjustments& adjust, Color window);
+// Options → Grid contrast: the grid's colours (--grid-fine, --grid, --grid-bar) at `percent` of their distance from
+// --lane, from the next apply() (100: the skin's own; clamped to 25…300)
+void setGridContrast(int percent);
+int gridContrast();
+void setAdjustments(const Adjustments& adjust);  // used by the next apply()
+const Adjustments& adjustments();
+// the main pairs (texts on their backgrounds 4.5:1, the playhead, meters and focus 3:1) under their floor now
+std::vector<std::string> contrastWarnings();
+// the Adjust colours window (modeless): a slider each; changed(the new values) at every move, which puts the skin
+// on again; it then shows contrastWarnings(). Returns it (closed: deleted).
+ui::Window* adjustColoursDialog(ui::Window* parent, const std::function<void(const Adjustments&)>& changed);
+
 // called after every apply() (e.g. the waveform tiles' cache: clear it); returns an id
 int onApply(std::function<void()> fn);
 void removeOnApply(int id);

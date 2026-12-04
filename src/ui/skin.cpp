@@ -1,8 +1,12 @@
 #include "ui/skin.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 #include <tuple>
 
 #include "core/format_marker.h"
@@ -17,10 +21,41 @@
 namespace skin {
 
 const char* const DEFAULT = "Dark";
+const char* const AUTOMATIC = "Automatic";
 
 namespace {
 std::string gUserDir, gBuiltinDir;
 std::vector<std::string> gWatched;
+Adjustments gAdjust;  // Options → Skin → Adjust colours… (setAdjustments)
+int gGridContrast = 100;  // Options → Grid contrast (setGridContrast)
+
+// a :root rule giving every colour variable of the skin put on now its adjusted colour
+std::string adjustedRootCss(const Adjustments& adjust) {
+    const css::Style& root = theme::styles().root();
+    Color window = theme::c("window");
+    Adjustments noContrast = adjust;
+    noContrast.contrast = 100;
+    window = adjustColor(window, noContrast, window);  // (the window as adjusted: what contrast moves towards)
+    std::string text = ":root {\n";
+    for (const auto& [name, value] : root.variables()) {
+        css::Rgba rgba;
+        if (!css::parseColor(value, rgba)) continue;
+        text += "    " + name + ": " + adjustColor(Color(rgba.r, rgba.g, rgba.b, rgba.a), adjust, window).hex() + ";\n";
+    }
+    return text + "}\n";
+}
+// a :root rule moving the grid's colours from the lane by `percent` of their distance from it now
+std::string gridContrastCss(int percent) {
+    Color lane = theme::c("lane");
+    auto scaled = [&](int c, int l) { return std::clamp((int)std::lround(l + (c - l) * percent / 100.0), 0, 255); };
+    std::string text = ":root {\n";
+    for (const char* name : {"grid_fine", "grid", "grid_bar"}) {
+        Color g = theme::c(name);
+        text += "    " + theme::variableName(name) + ": " +
+                Color(scaled(g.r, lane.r), scaled(g.g, lane.g), scaled(g.b, lane.b), g.a).hex() + ";\n";
+    }
+    return text + "}\n";
+}
 std::vector<std::pair<int, std::function<void()>>>& hooks() {
     static std::vector<std::pair<int, std::function<void()>>> h;
     return h;
@@ -377,6 +412,7 @@ std::vector<Skin> library(const std::string& user) {
 }
 
 Skin find(const std::string& name, const std::string& user) {
+    if (name == AUTOMATIC) return find(systemPrefersDark() ? "Dark" : "Light", user);
     std::vector<Skin> skins = library(user);
     for (auto& s : skins)
         if (!s.builtin && s.name == name) return s;
@@ -428,7 +464,7 @@ std::vector<std::string> apply(const Skin& s) {
         for (auto& f : css::imageFiles(sheet))  // (its url() images: saving one shows it at once)
             if (std::find(gWatched.begin(), gWatched.end(), f) == gWatched.end()) gWatched.push_back(f);
     }
-    theme::setStyles(std::move(sheets), &problems);
+    theme::setStyles(sheets, &problems);
     // values with var() that won't do wherever they are used (computing a node finds them only for that node)
     theme::styles().checkVarUses();
     for (css::Problem& p : theme::styles().takeProblems()) problems.push_back(std::move(p));
@@ -441,6 +477,18 @@ std::vector<std::string> apply(const Skin& s) {
         if (!declaredAt(files, var, p)) p.source = s.name;
         problems.push_back(p);
     }
+    if (!gAdjust.isDefault()) {  // (Adjust colours…: the skin's :root colours transformed, a sheet on top of it)
+        std::vector<css::Problem> generated;  // (made here: nothing in it to report)
+        sheets.push_back(css::parse(adjustedRootCss(gAdjust), "colour adjustments", generated));
+        theme::setStyles(sheets);
+        util::debugf("skin: colours adjusted (%s)", gAdjust.toText().c_str());
+    }
+    if (gGridContrast != 100) {  // (Grid contrast: after the adjustments, from the colours they made)
+        std::vector<css::Problem> generated;
+        sheets.push_back(css::parse(gridContrastCss(gGridContrast), "grid contrast", generated));
+        theme::setStyles(sheets);
+        util::debugf("skin: grid contrast %d %%", gGridContrast);
+    }
     colors::clearCache();
     auto copy = hooks();
     for (auto& h : copy)
@@ -449,6 +497,132 @@ std::vector<std::string> apply(const Skin& s) {
 }
 
 std::vector<std::string> watchedFiles() { return gWatched; }
+
+// --- Automatic (Light/Dark) ---
+
+bool systemPrefersDark() {
+    static std::atomic<int> scheme{plat::systemColorScheme()};  // (the first answer at once: the first skin needs it)
+    static std::once_flag started;
+    std::call_once(started, [] {  // (then read again every few seconds, off the main thread: it runs a program)
+        std::thread([] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::seconds(3));
+                int now = plat::systemColorScheme();
+                if (now != scheme.exchange(now)) util::debugf("skin: the system's colour scheme is now %d", now);
+            }
+        }).detach();
+    });
+    return scheme.load() != 0;  // (-1, unknown: dark)
+}
+
+// --- Adjust colours… ---
+
+std::string Adjustments::toText() const { return util::format("%d %d %d %d", hue, saturation, brightness, contrast); }
+
+Adjustments Adjustments::fromText(const std::string& text) {
+    Adjustments a;
+    if (std::sscanf(text.c_str(), "%d %d %d %d", &a.hue, &a.saturation, &a.brightness, &a.contrast) != 4) return {};
+    a.hue = std::clamp(a.hue, -180, 180);
+    a.saturation = std::clamp(a.saturation, 0, 200);
+    a.brightness = std::clamp(a.brightness, -50, 50);
+    a.contrast = std::clamp(a.contrast, 20, 200);
+    return a;
+}
+
+Color adjustColor(Color color, const Adjustments& adjust, Color window) {
+    if (adjust.isDefault()) return color;
+    int alpha = color.a;
+    float h, s, l;
+    color.toHsl(h, s, l);
+    if (h >= 0) h = std::fmod(h + adjust.hue + 360.f, 360.f);
+    color = Color::fromHsl(h, s * adjust.saturation / 100.f, l, alpha);
+    if (adjust.brightness)
+        color = mixColor(color, adjust.brightness > 0 ? Color(255, 255, 255) : Color(0, 0, 0), std::abs(adjust.brightness) / 100.f);
+    // (contrast: each colour's distance from the window scaled; the window stays)
+    auto scaled = [&](int c, int w) { return std::clamp((int)std::lround(w + (c - w) * adjust.contrast / 100.0), 0, 255); };
+    return Color(scaled(color.r, window.r), scaled(color.g, window.g), scaled(color.b, window.b), alpha);
+}
+
+void setAdjustments(const Adjustments& adjust) { gAdjust = adjust; }
+void setGridContrast(int percent) { gGridContrast = std::clamp(percent, 25, 300); }
+int gridContrast() { return gGridContrast; }
+const Adjustments& adjustments() { return gAdjust; }
+
+std::vector<std::string> contrastWarnings() {
+    struct Pair { const char* fg; const char* bg; double floor; };
+    static const Pair pairs[] = {
+        {"window_text", "window", 4.5}, {"text", "base", 4.5}, {"button_text", "button", 4.5},
+        {"highlighted_text", "highlight", 4.5}, {"ruler_text", "ruler_bg", 4.5}, {"accent_text", "accent", 4.5},
+        {"playhead", "lane", 3}, {"meter_ok", "meter_bg", 3}, {"focus", "window", 3}};
+    std::vector<std::string> out;
+    for (const Pair& p : pairs) {
+        Color bg = theme::c(p.bg);
+        double ratio = contrastRatio(blendOver(theme::c(p.fg), bg), bg);
+        if (ratio < p.floor)
+            out.push_back(util::format("--%s on --%s: %.2f:1 (needs %.1f)", p.fg, p.bg, ratio, p.floor));
+    }
+    for (std::string& w : out)
+        for (char& ch : w)
+            if (ch == '_') ch = '-';
+    return out;
+}
+
+ui::Window* adjustColoursDialog(ui::Window* parent, const std::function<void(const Adjustments&)>& changed) {
+    auto* dialog = new ui::Dialog(parent, "Adjust colours", 420, 260);
+    dialog->deleteOnClose = true;
+    ui::VBox* column = ui::styleRoom(ui::vbox(dialog, 12, 8), dialog->computedStyle());
+    auto form = std::make_unique<ui::FormLayout>();
+    struct Row { const char* name; int Adjustments::*field; int lo, hi; const char* unit; };
+    static const Row rows[] = {{"Hue", &Adjustments::hue, -180, 180, "°"},
+                               {"Saturation", &Adjustments::saturation, 0, 200, " %"},
+                               {"Brightness", &Adjustments::brightness, -50, 50, " %"},
+                               {"Contrast", &Adjustments::contrast, 20, 200, " %"}};
+    auto sliders = std::make_shared<std::vector<std::pair<ui::Slider*, ui::Label*>>>();
+    for (const Row& r : rows) {
+        ui::Label* label = dialog->add<ui::Label>();
+        ui::Slider* slider = dialog->add<ui::Slider>();
+        slider->setRange(r.lo, r.hi);
+        slider->setValueSilently(gAdjust.*r.field);
+        slider->setMinimumWidth(220);
+        label->setMinimumWidth(110);
+        form->addRow(label, slider);
+        sliders->emplace_back(slider, label);
+    }
+    column->addLayout(std::move(form));
+    ui::Label* warning = dialog->add<ui::Label>();
+    warning->setWordWrap(true);
+    column->addWidget(warning);
+    column->addStretch(1);
+    // the labels' values and the warning, as the sliders are now
+    auto show = [sliders, warning] {
+        for (size_t i = 0; i < sliders->size(); i++)
+            (*sliders)[i].second->setText(std::string(rows[i].name) + ": " + std::to_string((*sliders)[i].first->value()) +
+                                          rows[i].unit);
+        std::string low;
+        for (const std::string& w : contrastWarnings()) low += (low.empty() ? "" : "; ") + w;
+        warning->setText(low.empty() ? "Every main pair keeps its contrast." : "Under its contrast floor: " + low);
+    };
+    auto moved = [sliders, changed, show] {
+        Adjustments a;
+        for (size_t i = 0; i < sliders->size(); i++) a.*rows[i].field = (*sliders)[i].first->value();
+        changed(a);
+        show();
+    };
+    for (auto& s : *sliders) s.first->valueChanged.connect([moved](int) { moved(); });
+    auto buttons = std::make_unique<ui::HBox>();
+    buttons->addWidget(ui::pushButton(dialog, "Defaults", [sliders, moved] {
+        Adjustments none;
+        for (size_t i = 0; i < sliders->size(); i++) (*sliders)[i].first->setValueSilently(none.*rows[i].field);
+        moved();
+    }));
+    buttons->addStretch(1);
+    buttons->addWidget(ui::pushButton(dialog, "Close", [dialog] { dialog->accept(); }));
+    column->addLayout(std::move(buttons));
+    show();
+    dialog->adjustSize();
+    dialog->open();
+    return dialog;
+}
 
 void removeOnApply(int id) {
     auto& h = hooks();

@@ -78,13 +78,12 @@ uint8_t groundOf(const Style& st) { return st.attr & Reverse ? st.fg : st.bg; } 
 
 double dbOf(double gain) { return gain > 1e-6 ? 20 * std::log10(gain) : -120; }
 
-// a meter: how far its loudest channel reaches over MIN_DB … 0 dB, in cells
+// a meter: how far its loudest channel reaches over MIN_DB … 0 dB, in cells (on the window's scale: level_meter.h)
 std::string meterBar(const LevelMeter* m, int width, bool utf8) {
     double level = 0;
     if (m)
         for (double v : m->levels()) level = std::max(level, v);
-    double db = dbOf(level);
-    double f = std::clamp((db - config::MIN_DB) / -config::MIN_DB, 0.0, 1.0);
+    double f = level_meter::dbFraction(dbOf(level));
     int n = (int)std::lround(f * width);
     std::string out;
     for (int i = 0; i < width; i++) out += i < n ? (utf8 ? "█" : "#") : (utf8 ? "·" : ".");
@@ -1941,7 +1940,17 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
     double tp = w_.engine.metering ? w_.engine.metering->truePeakDb() : -INFINITY;
     char tpText[32] = "- dBTP";
     if (tp > -200) snprintf(tpText, sizeof tpText, "%.1f dBTP", tp);
-    row(y + h - 1, nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string(tpText), w_.engine.masterMute, false, w_.master->volume->value(), 0, w_.master->meter,
+    // …and its integrated loudness against the target (Options → Loudness target), when there's room: "I -12.8/-14 ▲"
+    std::string masterText = nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string(tpText);
+    double momentary = 0, shortTerm = 0, integrated = -INFINITY;
+    if (w_.engine.metering && w_.prefs.loudnessMeters) w_.engine.metering->read(audio::MASTER, momentary, shortTerm, integrated);
+    if (std::isfinite(integrated)) {
+        int verdict = loudness_display::againstTarget(integrated, w_.prefs.loudnessTarget);
+        std::string lufs = "  I " + loudness_display::fmtLufs(integrated) + "/" + std::to_string(w_.prefs.loudnessTarget) +
+                           (verdict > 0 ? " ▲" : verdict == 0 ? " ✓" : " ▼");
+        if (columns(masterText + lufs) <= nameW) masterText += lufs;
+    }
+    row(y + h - 1, masterText, w_.engine.masterMute, false, w_.master->volume->value(), 0, w_.master->meter,
         focused && laneRow == (int)ls.size(), White, true);
     if (focused && laneRow == (int)ls.size()) s.park(x + 1, y + h - 1);
 }

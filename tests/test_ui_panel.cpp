@@ -105,9 +105,20 @@ static void testMeterLogic() {
     using namespace level_meter;
     CHECK_NEAR(dbFraction(-60), 0, 1e-12);
     CHECK_NEAR(dbFraction(0), 1, 1e-12);
-    CHECK_NEAR(dbFraction(-30), 0.5, 1e-12);
     CHECK_NEAR(dbFraction(-90), 0, 1e-12);
     CHECK_NEAR(dbFraction(6), 1, 1e-12);
+    // more room for the top 12 dB: -60…-24 dB the first 35 %, -24…-12 the next 20 %, -12…0 the last 45 %
+    CHECK_NEAR(dbFraction(-24), 0.35, 1e-12);
+    CHECK_NEAR(dbFraction(-12), 0.55, 1e-12);
+    CHECK_NEAR(dbFraction(-6), 0.775, 1e-12);
+    CHECK_NEAR(dbPosition(6), 1.225, 1e-12);  // (over 0 dB: the top part's slope, for the faders' +6 dB)
+    bool rising = true, inverse = true;
+    for (double db = -70; db <= 6; db += 0.25) {
+        rising = rising && dbPosition(db + 0.25) > dbPosition(db) - (db < config::MIN_DB ? 1e-12 : 0);
+        if (db >= config::MIN_DB) inverse = inverse && std::fabs(dbAtPosition(dbPosition(db)) - db) < 1e-9;
+    }
+    CHECK(rising && inverse);
+    CHECK(TICKS_DB.size() == 4 && TICKS_DB[0] == -24 && TICKS_DB[3] == -3);
     CHECK(outputLabel({4, 5}) == "outputs 5 and 6");
     CHECK(outputLabel({0}) == "output 1");
     CHECK(outputLabel({0, 1, 2}) == "outputs 1, 2 and 3");
@@ -199,6 +210,26 @@ static void testMeterHolds() {
     next.takeOver(m);
     CHECK(next.clipped() && next.loudest() > 1.0 && next.levels() == m.levels());
     savePng(outDir() + "/meter-held.png", paintWidget(&m));
+    // the scale: a 1 px tick at -24, -12, -6 and -3 dB on the empty track, 3:1 on it
+    LevelMeter quiet(2);
+    quiet.resize(200, 20);
+    Image img = paintWidget(&quiet);
+    int y = quiet.barRects()[0].first + 1, bw = quiet.barsArea().w;
+    Color track = img.colorAt(2, y);
+    for (double db : TICKS_DB) {
+        Color tick = img.colorAt((int)(bw * dbFraction(db)), y);
+        CHECK(contrastRatio(tick, track) >= 3.0);
+    }
+    // the master's, when it is tall enough: the bars over a row of labels
+    LevelMeter master2(2, MASTER_CLIP_DB);
+    master2.setScaleLabels(true);
+    master2.resize(260, 10);  // (too low: bars only)
+    CHECK(master2.labelRowH() == 0);
+    master2.resize(260, 30);
+    auto rows = master2.barRects();
+    CHECK(rows[0].first == 0 && rows.back().first + rows.back().second <= 30 - master2.labelRowH());
+    CHECK(master2.labelRowH() >= 8);
+    savePng(outDir() + "/meter-scale.png", paintWidget(&master2));
     testNow = -1;
 }
 
@@ -895,7 +926,9 @@ static void testPanel() {
     panel->loudness[keys]->showValues(-20, -18.3, -21.0);
     std::vector<float> all{0.7f, 0.9f, 0.25f, 0.6f};
     master.meter->push(all);
+    master.loudness->target = -14;  // (the chip by I: louder than -14 ± 1; the bar past its marker)
     master.loudness->showValues(-10, -11.5, -12.8);
+    master.loudnessBar->showValue(-11.5, -14);
     master.showUpdate({"waiting", "2", update_check::PAGE + "/commits/main", 2});
     save(panel, "panel");
 
