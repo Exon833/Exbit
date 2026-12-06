@@ -4,31 +4,13 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
-#include <mutex>
 #include <stdexcept>
 
-#include "audio/workers.h"
+#include "ai/nn/cpu_threads.h"
 
 namespace nn {
 
 namespace {
-// --- the CPU's threads ---
-// body(begin, end) over 0…count, in chunks on the AI's own pool of every core (not real-time: playback comes first);
-// on this thread alone when small, or when already inside a pool's job
-void parallelFor(size_t count, const std::function<void(size_t, size_t)>& body, size_t smallest = 4096) {
-    static workers::Pool pool(std::max(0, workers::availableCores() - 1), false);
-    static std::mutex poolMutex;  // (one run at a time; another thread wanting it works alone meanwhile)
-    const size_t chunks = std::min<size_t>(count / std::max<size_t>(1, smallest) + 1, (size_t)pool.threads() * 4 + 1);
-    std::unique_lock<std::mutex> lock(poolMutex, std::try_to_lock);
-    if (chunks <= 1 || workers::inJob() || !lock.owns_lock()) return body(0, count);
-    struct Run { const std::function<void(size_t, size_t)>* body; size_t count, chunks; } run{&body, count, chunks};
-    pool.run((int)chunks, [](void* context, int index) {
-        const Run& r = *(const Run*)context;
-        (*r.body)(r.count * (size_t)index / r.chunks, r.count * (size_t)(index + 1) / r.chunks);
-    }, &run);
-}
-
 // the GPU both tensors are on, or null for the CPU (mixing the two: an error)
 gpu::Device* deviceOf(std::initializer_list<const Tensor*> tensors) {
     gpu::Device* device = (*tensors.begin())->device;
@@ -80,6 +62,7 @@ struct ConvolutionArguments {
     uint32_t batch, height, width, channels, kernelHeight, kernelWidth, strideHeight, strideWidth, padHeight, padWidth,
         outHeight, outWidth, accumulate;
 };
+// the geometry as the kernels' arguments
 ConvolutionArguments convolutionArguments(const Tensor& columns, const Tensor& input, const ConvolutionShape& s, bool accumulate) {
     return {addressOf(columns), addressOf(input), (uint32_t)s.batch, (uint32_t)s.height, (uint32_t)s.width,
             (uint32_t)s.channels, (uint32_t)s.kernelHeight, (uint32_t)s.kernelWidth, (uint32_t)s.strideHeight,
@@ -120,6 +103,7 @@ void matmul(const Tensor& a, const Tensor& b, Tensor& c, bool transposeA, bool t
     }, std::max<size_t>(1, 65536 / std::max<size_t>(1, inner * columns)));
 }
 
+// elementwise.comp, or each value on the CPU's cores
 void elementwise(int operation, const Tensor& a, const Tensor* b, Tensor& out, float alpha, float beta) {
     const Tensor& second = b ? *b : a;
     const bool pairs = operation == ELEMENTWISE_PAIR_MAGNITUDE;
@@ -141,6 +125,7 @@ void elementwise(int operation, const Tensor& a, const Tensor* b, Tensor& out, f
     });
 }
 
+// reduce_columns.comp, or each column summed in double precision on the CPU
 void sumRows(const Tensor& a, Tensor& out, bool accumulate) {
     const size_t rows = a.rows(), columns = (size_t)a.columns();
     if (out.size() != columns) throw std::runtime_error("nn: sumRows of mismatched shapes");
@@ -162,6 +147,7 @@ void sumRows(const Tensor& a, Tensor& out, bool accumulate) {
     }, 16);
 }
 
+// rows.comp, or each row on the CPU's cores (the same formulas)
 void rowOperation(int operation, const Tensor& a, const Tensor* b, const Tensor* c, Tensor& out, float epsilon) {
     const size_t rows = a.rows(), n = (size_t)a.columns();
     if (out.size() != a.size()) throw std::runtime_error("nn: a row operation of mismatched shapes");
@@ -233,6 +219,7 @@ void adamStep(Tensor& parameters, const Tensor& gradients, Tensor& m, Tensor& v,
     });
 }
 
+// im2col.comp, or each patch row copied on the CPU
 void imageToColumns(const Tensor& input, Tensor& columns, const ConvolutionShape& s) {
     const size_t patch = (size_t)s.kernelHeight * s.kernelWidth * s.channels;
     const size_t count = (size_t)s.batch * s.outHeight() * s.outWidth() * patch;
@@ -261,6 +248,7 @@ void imageToColumns(const Tensor& input, Tensor& columns, const ConvolutionShape
     }, 64);
 }
 
+// col2im.comp, or each input value's copies gathered on the CPU
 void columnsToImage(const Tensor& columns, Tensor& inputGradient, const ConvolutionShape& s, bool accumulate) {
     const size_t patch = (size_t)s.kernelHeight * s.kernelWidth * s.channels;
     const size_t count = (size_t)s.batch * s.height * s.width * s.channels;

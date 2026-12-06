@@ -152,15 +152,18 @@ Loader makeLoader() {
     return l;
 }
 
+// the loader, made on first use
 Loader& loader() {
     static Loader l = makeLoader();
     return l;
 }
 
+// guards the open devices and the preferred name
 std::mutex& devicesMutex() {
     static std::mutex m;
     return m;
 }
+// the AI dialog's choice of GPU
 std::string& preferredName() {
     static std::string name;
     return name;
@@ -425,11 +428,13 @@ Device* Device::shared() {
     return open(chosen < 0 ? 0 : chosen);
 }
 
+// the name shared() looks for first (after EXBIT_GPU)
 void Device::setPreferredDevice(const std::string& name) {
     std::lock_guard<std::mutex> lock(devicesMutex());
     preferredName() = name;
 }
 
+// a device around its state (openDevice made it)
 Device::Device(std::unique_ptr<State> state) : state_(std::move(state)) {}
 Device::~Device() = default;
 
@@ -450,6 +455,7 @@ void Device::upload(Buffer& buffer, const float* values, size_t count, size_t of
     state_->stagingInUse.push_back(staging);
 }
 
+// a fill of zeros, recorded
 void Device::zero(Buffer& buffer, size_t count) {
     if (!count) return;
     state_->beforeCommand();
@@ -467,6 +473,7 @@ void Device::download(const Buffer& buffer, float* values, size_t count, size_t 
     std::memcpy(values, staging->mapped, count * sizeof(float));
 }
 
+// the pipeline bound, the arguments pushed, the workgroups dispatched: recorded
 void Device::dispatch(Kernel kernel, const void* arguments, uint32_t argumentBytes, uint32_t groupsX, uint32_t groupsY) {
     if (argumentBytes > ARGUMENT_BYTES) throw std::runtime_error("gpu: a kernel's arguments are too long");
     state_->beforeCommand();

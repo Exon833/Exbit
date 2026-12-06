@@ -84,6 +84,7 @@ Tensor Convolution::backward(const Tensor& outputGradient) {
     return inputGradient;
 }
 
+// the activation of every value (the input kept for the gradient)
 Tensor Activation::forward(const Tensor& input) {
     input_ = input;
     Tensor output = makeTensor(input.shape, input.device);
@@ -98,6 +99,7 @@ Tensor Activation::backward(const Tensor& outputGradient) {
     return inputGradient;
 }
 
+// each row normalised (input and output kept for the gradient)
 Tensor LayerNorm::forward(const Tensor& input) {
     input_ = input;
     output_ = makeTensor(input.shape, input.device);
@@ -105,12 +107,14 @@ Tensor LayerNorm::forward(const Tensor& input) {
     return output_;
 }
 
+// the gradient through the normalisation (rows.comp's LAYER_NORM_BACKWARD)
 Tensor LayerNorm::backward(const Tensor& outputGradient) {
     Tensor inputGradient = makeTensor(input_.shape, input_.device);
     rowOperation(ROWS_LAYER_NORM_BACKWARD, outputGradient, &output_, &input_, inputGradient);
     return inputGradient;
 }
 
+// batch × the rest (the shape kept, to give the gradient back in it)
 Tensor Flatten::forward(const Tensor& input) {
     inputShape_ = input.shape;
     const int batch = input.shape.empty() ? 1 : input.shape[0];
@@ -119,17 +123,20 @@ Tensor Flatten::forward(const Tensor& input) {
 
 Tensor Flatten::backward(const Tensor& outputGradient) { return reshaped(outputGradient, inputShape_); }
 
+// each layer in turn
 Tensor Network::forward(const Tensor& input) {
     Tensor x = input;
     for (auto& layer : layers_) x = layer->forward(x);
     return x;
 }
 
+// each layer in reverse, its parameters' gradients added to
 void Network::backward(const Tensor& outputGradient) {
     Tensor g = outputGradient;
     for (size_t i = layers_.size(); i-- > 0;) g = layers_[i]->backward(g);
 }
 
+// every layer's parameters, in order (the order files keep)
 std::vector<Parameter*> Network::parameters() {
     std::vector<Parameter*> all;
     for (auto& layer : layers_)
@@ -137,6 +144,7 @@ std::vector<Parameter*> Network::parameters() {
     return all;
 }
 
+// the number of learned values
 size_t Network::parameterCount() {
     size_t count = 0;
     for (Parameter* p : parameters()) count += p->value.size();

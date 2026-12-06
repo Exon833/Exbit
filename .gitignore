@@ -12,3 +12,4 @@ build-appimage/
 build-appimage-native/
 CLAUDE.md
 .claude/
+data/ai/*.checkpoint

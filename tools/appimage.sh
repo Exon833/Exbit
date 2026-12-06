@@ -12,7 +12,7 @@
 # podman or docker (the program is built on an older system: see below).
 # Inside: the program, linked with libstdc++ and libgcc built in, so it needs only the system's C library;
 # X11, ALSA, PulseAudio, JACK, Wine and curl stay as ever: used when installed. The data (skins, icons,
-# templates, presets, the symbol fonts) is in usr/share/exbit, where the program looks (plat::dataDir). The Wine
+# templates, presets, the symbol fonts, the AI's network) is in usr/share/exbit, where the program looks (plat::dataDir). The Wine
 # host is put beside the program when it was built (make, with winegcc installed); without it Windows plugins say
 # they need it.
 set -eu
@@ -98,6 +98,7 @@ fi
 if [ -f wine-fixes/x86_64-windows/msi.dll ]; then
     cp -r wine-fixes "$app/usr/bin/"
 fi
+mkdir -p "$app/usr/share/exbit/ai" && cp data/ai/*.exbitnn "$app/usr/share/exbit/ai/"
 cp -r data/icons data/skins data/templates data/presets data/fonts "$app/usr/share/exbit/"
 cp LICENSE LICENSE.md "$app/usr/share/exbit/"
 cp data/icons/exbit.svg "$app/exbit.svg"

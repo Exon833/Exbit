@@ -25,8 +25,7 @@ const NoteDimensionInfo DIMENSIONS[NOTE_DIMENSIONS] = {
     {"spread", SPREAD, 0, 50, false, false},
     {"distortion", FX(fx::FX_DISTORTION_DRIVE), 0, 36, false, false},
     {"reverb", FX(fx::FX_REVERB_MIX), 0, 60, false, false},
-    {"velocity", -1, 20, 127, false, true},
-    {"length", -1, 0.08, 1.6, false, false},
+    {"length", -1, 0.08, 3.0, false, false},
 };
 constexpr double EFFECT_ON_AT = 2;  // the distortion's drive (dB) and the reverb's mix (%) from which they are on
 }  // namespace
@@ -53,7 +52,6 @@ SynthNote synthNoteFromVector(const std::vector<float>& normalisedValues, double
     note.patch.v[E2_A] = 0.002, note.patch.v[E2_S] = 0;  // (Env 2: a plain decay, the filter's sweep)
     note.patch.v[FX(fx::FX_DISTORTION_ON)] = note.patch[FX(fx::FX_DISTORTION_DRIVE)] >= EFFECT_ON_AT;
     note.patch.v[FX(fx::FX_REVERB_ON)] = note.patch[FX(fx::FX_REVERB_MIX)] >= EFFECT_ON_AT;
-    note.velocity = dimensionValue(VELOCITY, normalisedValues.size() > VELOCITY ? normalisedValues[VELOCITY] : 0.5f);
     note.lengthSeconds = dimensionValue(NOTE_LENGTH, normalisedValues.size() > NOTE_LENGTH ? normalisedValues[NOTE_LENGTH] : 0.5f);
     note.patch.name = "AI recreation";
     return note;
@@ -69,7 +67,7 @@ std::vector<float> randomNoteVector(std::mt19937& randomGenerator) {
     return values;
 }
 
-// "wave=Saw cutoff=1.20 kHz …" (the synth's own value texts)
+// "wave Saw, cutoff 1.20 kHz, …" (the synth's own value texts)
 std::string describeNoteVector(const std::vector<float>& normalisedValues) {
     std::string text;
     for (int d = 0; d < NOTE_DIMENSIONS && d < (int)normalisedValues.size(); d++) {
@@ -77,16 +75,16 @@ std::string describeNoteVector(const std::vector<float>& normalisedValues) {
         int parameter = DIMENSIONS[d].synthParameter;
         char number[32];
         snprintf(number, sizeof number, "%.3g", value);
-        text += std::string(d ? " " : "") + DIMENSIONS[d].name + "=" + (parameter >= 0 ? valueText(parameter, value) : number);
+        text += std::string(d ? ", " : "") + DIMENSIONS[d].name + " " + (parameter >= 0 ? valueText(parameter, value) : number + std::string(" s"));
     }
     return text;
 }
 
 // subsynth::render's stereo note, as mono, cut or padded to `seconds`
-std::vector<float> renderSynthNoteMono(const SynthNote& note, int sampleRate, double seconds) {
+std::vector<float> renderSynthNoteMono(const SynthNote& note, int sampleRate, double seconds, double startSeconds) {
     Note played;
-    played.start = 0, played.end = note.lengthSeconds, played.pitch = note.pitch, played.velocity = note.velocity;
-    AudioPtr stereo = render(note.patch, {played}, sampleRate, note.lengthSeconds);
+    played.start = startSeconds, played.end = startSeconds + note.lengthSeconds, played.pitch = note.pitch, played.velocity = note.velocity;
+    AudioPtr stereo = render(note.patch, {played}, sampleRate, played.end);
     std::vector<float> mono((size_t)std::max(0.0, seconds * sampleRate), 0.f);
     const int64_t frames = std::min<int64_t>(stereo ? stereo->frames() : 0, (int64_t)mono.size());
     for (int64_t i = 0; i < frames; i++) mono[(size_t)i] = 0.5f * (stereo->frame(i)[0] + stereo->frame(i)[1]);
@@ -95,14 +93,14 @@ std::vector<float> renderSynthNoteMono(const SynthNote& note, int sampleRate, do
 
 // a handful of everyday synth notes, each a different corner of the space
 const std::vector<BenchmarkNote>& benchmarkNotes() {
-    //                        wave  pw   cut  res  fenv fdec att  dec  sus  rel  uni  spr  dist rev  vel  len
+    //                        wave  pw   cut  res  fenv fdec att  dec  sus  rel  uni  spr  dist rev  len
     static const std::vector<BenchmarkNote> notes = {
-        {"saw pluck",           {0.67f, .5f, .45f, .30f, .60f, .35f, .05f, .40f, .00f, .30f, .00f, .30f, .00f, .00f, .80f, .30f}, 57},
-        {"square bass",         {1.0f, .35f, .30f, .20f, .30f, .30f, .02f, .50f, .70f, .20f, .00f, .30f, .00f, .00f, .90f, .40f}, 40},
-        {"supersaw pad",        {0.67f, .5f, .60f, .10f, .00f, .50f, .70f, .70f, .80f, .70f, .70f, .40f, .00f, .40f, .60f, .80f}, 64},
-        {"sine sub",            {0.0f, .5f, .70f, .00f, .00f, .50f, .10f, .60f, 1.0f, .30f, .00f, .30f, .00f, .00f, .70f, .50f}, 45},
-        {"triangle lead",       {0.33f, .5f, .75f, .40f, .20f, .40f, .20f, .50f, .80f, .40f, .30f, .20f, .00f, .30f, .75f, .60f}, 69},
-        {"distorted saw lead",  {0.67f, .5f, .55f, .50f, .40f, .30f, .10f, .40f, .60f, .30f, .00f, .30f, .50f, .00f, .85f, .45f}, 62},
+        {"saw pluck",           {0.67f, .5f, .45f, .30f, .60f, .35f, .05f, .40f, .00f, .30f, .00f, .30f, .00f, .00f, .30f}, 57},
+        {"square bass",         {1.0f, .35f, .30f, .20f, .30f, .30f, .02f, .50f, .70f, .20f, .00f, .30f, .00f, .00f, .40f}, 40},
+        {"supersaw pad",        {0.67f, .5f, .60f, .10f, .00f, .50f, .70f, .70f, .80f, .70f, .70f, .40f, .00f, .40f, .80f}, 64},
+        {"sine sub",            {0.0f, .5f, .70f, .00f, .00f, .50f, .10f, .60f, 1.0f, .30f, .00f, .30f, .00f, .00f, .50f}, 45},
+        {"triangle lead",       {0.33f, .5f, .75f, .40f, .20f, .40f, .20f, .50f, .80f, .40f, .30f, .20f, .00f, .30f, .60f}, 69},
+        {"distorted saw lead",  {0.67f, .5f, .55f, .50f, .40f, .30f, .10f, .40f, .60f, .30f, .00f, .30f, .50f, .00f, .45f}, 62},
     };
     return notes;
 }

@@ -44,6 +44,9 @@
 // change: slicePreview) and, on Slice, makes a new MIDI track under the clip's with a Pad Kit holding a slice
 // per pad and a MIDI clip playing them where the clip had them (makeSlicedKit; audio/padkit.h SLICING). The
 // audio clip stays as it was (mute or delete it to hear only the kit).
+// Right-click an audio clip → Recreate with AI… recreates its note with the built-in synth (recreate_dialog.h;
+// ai/recreate/note_recreation.h) and, on Keep, makes a new MIDI track under the clip's playing it
+// (makeRecreatedTrack). The audio clip stays as it was.
 // Editing every selected clip at once (timeline_slip.cpp, model/clip_edits.h): Ctrl+Alt+drag a clip (anywhere on
 // it) SLIPS the selected clips' contents: the audio (or notes) moves inside them while they stay put, by whole
 // grid steps (Shift as well: freely); the pointer is a ⇔ and the status bar says "Slip" and how far. Dragging an
@@ -149,6 +152,8 @@
 
 class MasterLaneView;
 namespace pad_kit_dialog { class SliceDialog; }
+namespace recreate_dialog { class RecreateDialog; }
+namespace ai { struct RecreationResult; }
 namespace commands { class Registry; }
 
 namespace timeline {
@@ -484,6 +489,11 @@ public:
     // a new MIDI track under the clip's: a Pad Kit with the clip's sound cut at `starts` (frames into its window)
     // and a MIDI clip replaying the slices at the clip's place; null if the clip has no sound
     TrackPtr makeSlicedKit(const ClipPtr& clip, const std::vector<int64_t>& starts);
+    // Recreate with AI…: its window for an audio clip (it returns at once; the track is made on Keep)
+    recreate_dialog::RecreateDialog* recreateWithAi(const ClipPtr& clip);
+    // a new MIDI track under the clip's: the built-in synth playing the recreation's patch, a MIDI clip with its note
+    // where the clip's note starts, its volume matching the clip's level; null if the result isn't one
+    TrackPtr makeRecreatedTrack(const ClipPtr& clip, const ai::RecreationResult& result);
     // clips looping or not: a MIDI clip's notes repeat (each pass as long as the clip is now); an audio
     // clip's window as it is now becomes its loop, repeated when it is made longer (model's looped())
     void setLoopNotes(const std::vector<ClipPtr>& clips, bool on);

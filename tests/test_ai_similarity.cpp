@@ -47,8 +47,8 @@ int main() {
     CHECK(closenessScore(silence, sounds[0], ANALYSIS_RATE) < 10);
     CHECK_NEAR(closenessScore(silence, silence, ANALYSIS_RATE), 100, 1e-9);
 
-    // the score falls steadily (the square bass) as the cutoff, the decay or the velocity moves away; a tiny change still scores high
-    for (int dimension : {(int)CUTOFF, (int)DECAY, (int)VELOCITY}) {
+    // the score falls steadily (the square bass) as the cutoff, the decay or the release moves away; a tiny change still scores high
+    for (int dimension : {(int)CUTOFF, (int)DECAY, (int)RELEASE}) {
         double previous = 100;
         printf("%-10s", noteDimensionInfo(dimension).name);
         for (float change : {0.01f, 0.05f, 0.15f, 0.3f}) {
@@ -59,7 +59,7 @@ int main() {
             previous = score;
         }
         printf("\n");
-        if (dimension == CUTOFF) CHECK(previous < 50);  // (the decay and the velocity: less heard in a held bass)
+        if (dimension == CUTOFF) CHECK(previous < 50);  // (the decay and the release: less heard in a held bass)
     }
     // a different length (padded with silence) is compared, not refused
     std::vector<float> shorter(sounds[1].begin(), sounds[1].begin() + (long)sounds[1].size() / 6);
@@ -74,6 +74,6 @@ int main() {
     CHECK(note.patch[subsynth::O1_WAVE] == subsynth::PULSE);
     CHECK(note.patch[subsynth::UNISON] == 7);
     CHECK(note.patch[subsynth::FX_FIRST + subsynth::fx::FX_REVERB_ON] == 1);
-    CHECK_NEAR(note.velocity, 127, 1e-9);
+    CHECK_NEAR(note.velocity, NOTE_VELOCITY, 1e-9);
     TEST_MAIN_END();
 }

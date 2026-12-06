@@ -422,6 +422,26 @@ fonts, imported stylesheets) into a folder of its own beside the copy, so a copy
 
 **docs/skins.md** lists every variable, type, part, class, state and property.
 
+## Recreate with AI
+
+Right-click an audio clip holding one synth note → **Recreate with AI…** (also in the command palette;
+in `exbit --tui` the same window, as text). Exbit listens to the note (where it starts, its pitch),
+a small neural network makes a first guess at the built-in synth's settings, and a search (CMA-ES)
+refines them, rendering each try with the synth and comparing it with the clip. Choose the **Device**
+(each GPU, or the CPU) and a **Time budget** (10 s to 5 min), press **Start**; the window shows the
+progress and a **Closeness** score (100 = the same sound). **Play original** / **Play recreation**
+compare them; **Keep** makes a new MIDI track under the clip's, its built-in synth playing the patch
+found, with the note where the clip's note starts (undo removes it); **Discard** changes nothing.
+
+- The network runs on the GPU through Vulkan when there is one (nothing to install: the driver's own
+  Vulkan library is used if it is there); without one everything runs on the CPU, and the window says so.
+  `EXBIT_GPU` (a number or part of a name) picks the GPU; `EXBIT_NO_VULKAN=1` keeps to the CPU.
+- It recreates one note for now (a patch of one oscillator, its filter, envelopes, unison, distortion and
+  reverb). Phrases, drums and whole songs come later.
+- The network was trained only on sounds Exbit made itself (`data/ai/patch-encoder.exbitnn`). Train your
+  own with `exbit --train patch-encoder [--steps N] [--minutes M] [--resume]`: it is saved in your data
+  folder and used from then on.
+
 ## Several cores
 
 The tracks of a song are worked out side by side on all of the processor's cores, so a song with
@@ -710,7 +730,7 @@ Testing aids of the running program (hidden; see `src/ui/test_script.h`):
 ## Folder layout
 
     Makefile
-    data/            icons/ (transport buttons), skins/ (default.css and the program's own skins),
+    data/            ai/ (the AI's trained network), icons/ (transport buttons), skins/ (default.css and the program's own skins),
                      templates/ (Recording, Songwriting), fonts/ (the interface's symbols: tools/symbol_fonts.py)
     docs/skins.md    everything a skin can style: variables, types, parts, states, properties
     docs/development/  the notes the program was ported from Python with
@@ -730,6 +750,9 @@ Testing aids of the running program (hidden; see `src/ui/test_script.h`):
     src/winehost/    the Wine host for Windows plugins (a Winelib program; include/: Exbit's
                      own declaration of the Win32 functions it uses)
     src/importers/   Ableton Live sets (gzip + XML)
+    src/ai/          the AI recreation: vulkan/ (the GPU runtime and its compute kernels), nn/ (tensors,
+                     layers, training), data/ (training data from Exbit's own synth), recreate/ (the
+                     closeness score, the patch encoder, CMA-ES, recreating a note)
     src/ui/toolkit/  the GUI toolkit (widgets, layouts, controls, menus, dialogs, file chooser)
     src/ui/          every window and panel (main_window, timeline, lane_panel, midi_editor, …)
     src/winefix/     Exbit's Wine fixes: stand-ins for Wine's msi.dll and dxgi.dll (built with MinGW)
