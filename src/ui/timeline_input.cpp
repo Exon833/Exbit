@@ -838,6 +838,10 @@ void Timeline::fillMenu(ui::Menu& menu, std::optional<Point> pos) {
     slice->tooltip = "Cut the clip at its hits: a new MIDI track with a Pad Kit, a slice on each pad, and a clip "
                      "playing them where they were";
     slice->setEnabled(audioClips.size() == 1 && !audioClips[0]->track->frozen && audioClips[0]->data);
+    ui::Action* recreate = menu.addAction("Recreate with AI…", [this, audioClips] { recreateWithAi(audioClips[0]); });
+    recreate->tooltip = "Recreate the clip's note with the built-in synth: a new MIDI track playing a patch the AI "
+                        "found by listening to it";
+    recreate->setEnabled(audioClips.size() == 1 && audioClips[0]->data);
     ui::Action* join = menu.addAction("Join clips", [this] { joinSelected(); }, "Ctrl+J");
     join->setEnabled(hasRange || selection.clips.size() >= 1);
     ui::Action* group = menu.addAction("Group these tracks", [this] { groupSelected(); }, "Ctrl+G");

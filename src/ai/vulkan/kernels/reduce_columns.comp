@@ -1,0 +1,25 @@
+// out[column] = the sum of a's rows' values in that column (+ out when accumulating): a bias's gradient. One
+// workgroup per column, its 256 threads striding down the rows, then a tree sum in shared memory.
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FloatArray { float values[]; };
+layout(push_constant, std430) uniform Arguments {
+    FloatArray result; FloatArray a;
+    uint rows, columns, accumulate;
+} arguments;
+shared float partial[256];
+
+void main() {
+    uint column = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x, t = gl_LocalInvocationID.x;
+    if (column >= arguments.columns) return;  // (the whole workgroup alike: no barrier is skipped by some only)
+    float sum = 0.0;
+    for (uint row = t; row < arguments.rows; row += 256) sum += arguments.a.values[row * arguments.columns + column];
+    partial[t] = sum;
+    barrier();
+    for (uint half_ = 128; half_ > 0; half_ >>= 1) {
+        if (t < half_) partial[t] += partial[t + half_];
+        barrier();
+    }
+    if (t == 0) arguments.result.values[column] = partial[0] + (arguments.accumulate != 0 ? arguments.result.values[column] : 0.0);
+}

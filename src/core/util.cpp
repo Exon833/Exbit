@@ -39,8 +39,10 @@ bool& debugFlag() {
 }  // namespace
 bool debug() { return debugFlag(); }
 void setDebug(bool on) { debugFlag() = on; }
+static thread_local bool threadQuiet = false;
+void setThreadQuiet(bool quiet) { threadQuiet = quiet; }
 void debugf(const char* fmt, ...) {
-    if (!debug()) return;
+    if (!debug() || threadQuiet) return;
     va_list ap;
     va_start(ap, fmt);
     vfprintf(stderr, fmt, ap);

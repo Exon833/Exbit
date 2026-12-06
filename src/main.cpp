@@ -3,6 +3,7 @@
 //   exbit --tui [...]          the same in the terminal, by the keyboard alone (tui/app.h): no window
 //                                system needed (--screen-reader: for screen readers and braille displays)
 //   exbit --render <project>   its mix (or stems) to a file, no window (ui/render_cli.h)
+//   exbit --train patch-encoder  train the AI recreation's network on Exbit's own renders (ai/recreate/patch_encoder.h)
 //   exbit --probe <listfile>   the background plugin probe's child process (plugins/probe.h): finds
 //                                out the kinds of the plugins listed, without touching the display
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "ai/recreate/patch_encoder.h"
 #include "core/util.h"
 #include "platform/platform.h"
 #include "plugins/probe.h"
@@ -36,6 +38,7 @@ int main(int argc, char** argv) {
     if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
         printf("usage: exbit [--tui [--screen-reader]] [project.json | audio and MIDI files to add...]\n"
                "       exbit --render <project.json> [options]  (exbit --render --help: the options)\n"
+               "       exbit --train patch-encoder [--steps N] [--minutes M] [--resume] [--out file] [--cpu]\n"
                "  --tui            run in the terminal, by the keyboard alone (no window system needed)\n"
                "  --screen-reader  (with --tui) the cursor on the item with the keyboard, no redraws between keys\n");
         return 0;
@@ -51,6 +54,7 @@ int main(int argc, char** argv) {
         plat::shutdown();
         return rc;
     }
+    if (argc >= 2 && std::strcmp(argv[1], "--train") == 0) return ai::trainingCommand(std::vector<std::string>(argv + 2, argv + argc));
     if (util::debug()) setenv("EXBIT_WINE_TRACE", "1", 0);  // (the Wine host's diagnostics too)
 
     ui::App& app = ui::App::get();

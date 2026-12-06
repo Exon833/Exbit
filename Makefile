@@ -345,6 +345,16 @@ $(BUILD)/src/ui/main_window_help.o: $(BUILD)/gen/manual.inc
 $(BUILD)/src/ui/main_window_help.o: CXXFLAGS += -I$(BUILD)/gen
 
 # (test_wine looks at plugins' windows itself, through Xlib: linked to it, as the program no longer is)
+# the AI's GPU kernels (src/ai/vulkan/kernels/*.comp): GLSL compute shaders as SPIR-V words in .spv.inc files, which
+# are committed, so a build without glslc (the Vulkan SDK's, or the shaderc package's) uses them as they are
+GLSLC ?= $(shell command -v glslc 2>/dev/null)
+AI_KERNELS := $(patsubst %.comp,%.spv.inc,$(wildcard src/ai/vulkan/kernels/*.comp))
+ifneq ($(GLSLC),)
+src/ai/vulkan/kernels/%.spv.inc: src/ai/vulkan/kernels/%.comp src/ai/vulkan/kernels/kernel_codes.h
+	$(GLSLC) --target-env=vulkan1.2 -O -mfmt=num -o $@ $<
+endif
+$(BUILD)/src/ai/vulkan/vulkan_kernels.o: $(AI_KERNELS)
+
 $(BUILD)/tests/test_wine: LDLIBS += -lX11 -lXrandr
 # (test_jack_midi makes ALSA MIDI ports itself: linked to libasound, as the program no longer is)
 $(BUILD)/tests/test_jack_midi: LDLIBS += -lasound

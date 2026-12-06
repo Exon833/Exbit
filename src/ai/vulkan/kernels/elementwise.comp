@@ -1,0 +1,46 @@
+// out[i] = f(a[i], b[i % bLength]) for the operation chosen (kernel_codes.h), over `count` values
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+#include "kernel_codes.h"
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FloatArray { float values[]; };
+layout(push_constant, std430) uniform Arguments {
+    FloatArray result; FloatArray a; FloatArray b;
+    uint count, bLength, operation, columns;
+    float alpha, beta;
+} arguments;
+
+const float GELU_SCALE = 0.7978845608;  // sqrt(2 / pi)
+
+// one value of the operation
+float operate(uint i) {
+    uint op = arguments.operation;
+    if (op == ELEMENTWISE_PAIR_MAGNITUDE) {
+        uint row = i / arguments.columns, column = i % arguments.columns;
+        float re = arguments.a.values[row * 2 * arguments.columns + column];
+        float im = arguments.a.values[row * 2 * arguments.columns + arguments.columns + column];
+        return sqrt(re * re + im * im);
+    }
+    float x = arguments.a.values[i];
+    if (op == ELEMENTWISE_RELU) return max(x, 0.0);
+    if (op == ELEMENTWISE_GELU) return 0.5 * x * (1.0 + tanh(GELU_SCALE * (x + 0.044715 * x * x * x)));
+    if (op == ELEMENTWISE_TANH) return tanh(x);
+    if (op == ELEMENTWISE_SIGMOID) return 1.0 / (1.0 + exp(-x));
+    float y = arguments.b.values[i % arguments.bLength];
+    if (op == ELEMENTWISE_AXPBY) return arguments.alpha * x + arguments.beta * y;
+    if (op == ELEMENTWISE_MULTIPLY) return arguments.alpha * x * y;
+    if (op == ELEMENTWISE_RELU_BACKWARD) return y > 0.0 ? x : 0.0;
+    if (op == ELEMENTWISE_GELU_BACKWARD) {
+        float t = tanh(GELU_SCALE * (y + 0.044715 * y * y * y));
+        return x * (0.5 * (1.0 + t) + 0.5 * y * (1.0 - t * t) * GELU_SCALE * (1.0 + 3.0 * 0.044715 * y * y));
+    }
+    if (op == ELEMENTWISE_TANH_BACKWARD) { float t = tanh(y); return x * (1.0 - t * t); }
+    float s = 1.0 / (1.0 + exp(-y));  // ELEMENTWISE_SIGMOID_BACKWARD
+    return x * s * (1.0 - s);
+}
+
+void main() {
+    uint stride = gl_NumWorkGroups.x * 256;
+    for (uint i = gl_GlobalInvocationID.x; i < arguments.count; i += stride) arguments.result.values[i] = operate(i);
+}

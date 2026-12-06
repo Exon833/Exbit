@@ -1,0 +1,71 @@
+// A row operation (kernel_codes.h: softmax, layer normalisation, and their gradients): one workgroup per row of
+// `columns` values, its sums and maxima by a tree in shared memory.
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_GOOGLE_include_directive : require
+#include "kernel_codes.h"
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FloatArray { float values[]; };
+layout(push_constant, std430) uniform Arguments {
+    FloatArray result; FloatArray a; FloatArray b; FloatArray c;
+    uint rows, columns, operation;
+    float epsilon;
+} arguments;
+shared float partial[256];
+
+// the sum (or the maximum) of every thread's value, given to all of them
+float combine(float value, bool maximum) {
+    uint t = gl_LocalInvocationID.x;
+    partial[t] = value;
+    barrier();
+    for (uint half_ = 128; half_ > 0; half_ >>= 1) {
+        if (t < half_) partial[t] = maximum ? max(partial[t], partial[t + half_]) : partial[t] + partial[t + half_];
+        barrier();
+    }
+    float all = partial[0];
+    barrier();
+    return all;
+}
+
+void main() {
+    uint row = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x, t = gl_LocalInvocationID.x;
+    if (row >= arguments.rows) return;
+    uint n = arguments.columns, base = row * n, op = arguments.operation;
+    if (op == ROWS_SOFTMAX) {
+        float largest = -3.4e38;
+        for (uint i = t; i < n; i += 256) largest = max(largest, arguments.a.values[base + i]);
+        largest = combine(largest, true);
+        float sum = 0.0;
+        for (uint i = t; i < n; i += 256) sum += exp(arguments.a.values[base + i] - largest);
+        sum = combine(sum, false);
+        for (uint i = t; i < n; i += 256) arguments.result.values[base + i] = exp(arguments.a.values[base + i] - largest) / sum;
+    } else if (op == ROWS_SOFTMAX_BACKWARD) {
+        float dotProduct = 0.0;
+        for (uint i = t; i < n; i += 256) dotProduct += arguments.a.values[base + i] * arguments.b.values[base + i];
+        dotProduct = combine(dotProduct, false);
+        for (uint i = t; i < n; i += 256)
+            arguments.result.values[base + i] = arguments.b.values[base + i] * (arguments.a.values[base + i] - dotProduct);
+    } else {
+        // (both need x's mean and deviation: x is a in the forward pass, c in the backward one)
+        FloatArray x = op == ROWS_LAYER_NORM ? arguments.a : arguments.c;
+        float sum = 0.0;
+        for (uint i = t; i < n; i += 256) sum += x.values[base + i];
+        float mean = combine(sum, false) / float(n);
+        float squares = 0.0;
+        for (uint i = t; i < n; i += 256) { float d = x.values[base + i] - mean; squares += d * d; }
+        float deviation = sqrt(combine(squares, false) / float(n) + arguments.epsilon);
+        if (op == ROWS_LAYER_NORM) {
+            for (uint i = t; i < n; i += 256) arguments.result.values[base + i] = (x.values[base + i] - mean) / deviation;
+        } else {
+            float sumDy = 0.0, sumDyY = 0.0;
+            for (uint i = t; i < n; i += 256) {
+                sumDy += arguments.a.values[base + i];
+                sumDyY += arguments.a.values[base + i] * arguments.b.values[base + i];
+            }
+            float meanDy = combine(sumDy, false) / float(n), meanDyY = combine(sumDyY, false) / float(n);
+            for (uint i = t; i < n; i += 256)
+                arguments.result.values[base + i] =
+                    (arguments.a.values[base + i] - meanDy - arguments.b.values[base + i] * meanDyY) / deviation;
+        }
+    }
+}

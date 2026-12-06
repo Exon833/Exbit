@@ -1,0 +1,30 @@
+// A convolution's input (batch × height × width × channels) laid out as rows of the patches the kernel sees
+// (batch·outHeight·outWidth rows of kernelHeight·kernelWidth·channels), so the convolution is one matmul; also
+// a sound cut into overlapping frames (height 1, one channel, the hop as the stride).
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FloatArray { float values[]; };
+layout(push_constant, std430) uniform Arguments {
+    FloatArray columns; FloatArray input_;
+    uint batch, height, width, channels, kernelHeight, kernelWidth, strideHeight, strideWidth, padHeight, padWidth,
+         outHeight, outWidth, accumulate;
+} arguments;
+
+void main() {
+    uint patchSize = arguments.kernelHeight * arguments.kernelWidth * arguments.channels;
+    uint count = arguments.batch * arguments.outHeight * arguments.outWidth * patchSize;
+    uint stride = gl_NumWorkGroups.x * 256;
+    for (uint i = gl_GlobalInvocationID.x; i < count; i += stride) {
+        uint inPatch = i % patchSize, position = i / patchSize;
+        uint c = inPatch % arguments.channels, kw = (inPatch / arguments.channels) % arguments.kernelWidth;
+        uint kh = inPatch / (arguments.channels * arguments.kernelWidth);
+        uint ow = position % arguments.outWidth, oh = (position / arguments.outWidth) % arguments.outHeight;
+        uint n = position / (arguments.outWidth * arguments.outHeight);
+        int ih = int(oh * arguments.strideHeight + kh) - int(arguments.padHeight);
+        int iw = int(ow * arguments.strideWidth + kw) - int(arguments.padWidth);
+        bool inside = ih >= 0 && iw >= 0 && ih < int(arguments.height) && iw < int(arguments.width);
+        arguments.columns.values[i] =
+            inside ? arguments.input_.values[((n * arguments.height + uint(ih)) * arguments.width + uint(iw)) * arguments.channels + c] : 0.0;
+    }
+}
