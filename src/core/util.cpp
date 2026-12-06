@@ -22,6 +22,7 @@
 #include <cstring>
 #include <mutex>
 #include <set>
+#include <utility>
 
 #include "platform/platform.h"
 #include "core/program_environment.h"
@@ -40,7 +41,7 @@ bool& debugFlag() {
 bool debug() { return debugFlag(); }
 void setDebug(bool on) { debugFlag() = on; }
 static thread_local bool threadQuiet = false;
-void setThreadQuiet(bool quiet) { threadQuiet = quiet; }
+bool setThreadQuiet(bool quiet) { return std::exchange(threadQuiet, quiet); }
 void debugf(const char* fmt, ...) {
     if (!debug() || threadQuiet) return;
     va_list ap;

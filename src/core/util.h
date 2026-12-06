@@ -14,8 +14,8 @@ namespace util {
 // texts): always on, unless EXBIT_DEBUG=0. The terminal UI sends them to a file (tui/app.cpp)
 bool debug();
 void setDebug(bool on);  // (tests, headless: off)
-// this thread's diagnostics held back (the AI's thousands of trial renders, ai/recreate: it logs a summary of them)
-void setThreadQuiet(bool quiet);
+// this thread's diagnostics held back (the AI's thousands of trial renders, ai/recreate: it logs a summary of them); returns whether they were before
+bool setThreadQuiet(bool quiet);
 // printf to stderr when debug() is on (never from the audio thread: it may block)
 #ifdef _WIN32
 #define EXBIT_PRINTF gnu_printf  // (the C runtime's own printf takes %zu too; MinGW checks against Microsoft's)
