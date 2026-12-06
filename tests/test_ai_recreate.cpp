@@ -1,4 +1,5 @@
-// The AI recreation of one synth note (ai/recreate/): CMA-ES finds the minima of test functions; the population's
+// The AI recreation of one synth note (ai/recreate/): CMA-ES finds the minima of test functions; a smoke-size training
+// run of the patch encoder saves, loads and resumes; the population's
 // scores are the same on every GPU as on the CPU; the patch encoder's features and training data are the same for the
 // same seed; and each benchmark note — rendered by Exbit at 48 kHz, after a little silence — is recreated within a
 // time budget (20 s; the first argument) at the right pitch and onset, to a score of at least 90 (70 for the two with
@@ -13,10 +14,13 @@
 #include <string>
 
 #include "ai/data/training_examples.h"
+#include "ai/nn/network_file.h"
 #include "ai/recreate/cma_es.h"
 #include "ai/recreate/note_recreation.h"
+#include "ai/recreate/patch_encoder.h"
 #include "ai/recreate/similarity_batch.h"
 #include "check.h"
+#include "core/util.h"
 
 using namespace ai;
 
@@ -88,6 +92,26 @@ int main(int argc, char** argv) {
     for (float v : f1) lowest = std::min(lowest, v), highest = std::max(highest, v);
     printf("features: %.2f … %.2f\n", lowest, highest);
     CHECK(lowest >= -1.5f && highest <= 1.5f && highest > 0);
+
+    // a smoke-size training run (exbit --train patch-encoder): saved, loadable, resumed from its checkpoint
+    {
+        util::makeDirs("build/test-ai-recreate");
+        EncoderTraining training;
+        training.steps = 30, training.batch = 16, training.out = "build/test-ai-recreate/encoder.exbitnn";
+        training.device = gpu::Device::shared();
+        double validation = 0;
+        std::string error;
+        CHECK(trainPatchEncoder(training, validation, error));
+        printf("smoke training: validation loss %.4f %s\n", validation, error.c_str());
+        CHECK(validation > 0 && validation < 0.2);
+        nn::Network loaded;
+        buildPatchEncoder(loaded, nullptr, 9);
+        CHECK(nn::loadNetwork(training.out, PATCH_ENCODER_MODEL, loaded, nullptr, nullptr, error));
+        training.steps = 35, training.resume = true;
+        int lastStep = 0;
+        training.progress = [&](int step, double, double) { return lastStep = step, true; };
+        CHECK(trainPatchEncoder(training, validation, error) && lastStep == 35);
+    }
 
     // a population scored on each GPU as on the CPU
     std::vector<float> target = renderSynthNoteMono(synthNoteFromVector(benchmarkNotes()[2].normalisedValues, 64), ANALYSIS_RATE, 2.5);
