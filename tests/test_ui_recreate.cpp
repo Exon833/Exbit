@@ -95,6 +95,9 @@ static void testKeep() {
     const size_t gpus = gpu::availableDevices().size();
     CHECK(d->device->count() == (int)gpus + 1 && d->budget->count() == 5 && d->budget->currentText() == "30 s");
     CHECK(!d->keepButton->isEnabled() && !d->playRecreation->isEnabled() && d->startButton->isEnabled());
+    // Device and Time budget in one form: their boxes start at the same place; Start is the default button
+    CHECK(d->device->x() == d->budget->x() && d->startButton->isDefault() && !d->keepButton->isDefault());
+    const int narrowest = d->minimumSizeHint().x;
     tui::Screen screen(100, 34);
     tui::drawWindow(screen, *d, 0, 0, 100, 34);
     std::string text = screen.lines();
@@ -109,10 +112,15 @@ static void testKeep() {
     CHECK(d->result.ok && d->result.score >= 85 && d->startButton->text() == "Start");
     CHECK(d->keepButton->isEnabled() && d->playRecreation->isEnabled());
     CHECK(d->score->text().find("Closeness") == 0);
+    // done: Keep is the default button now; the long "Done in … on <GPU>" line wraps (the window no wider); no GPU: why
+    CHECK(d->keepButton->isDefault() && !d->startButton->isDefault());
+    CHECK(d->minimumSizeHint().x <= narrowest);
+    if (gpus == 0) CHECK(d->notes->text().find("Running on the CPU") != std::string::npos);
+    CHECK(d->notes->text().find("((") == std::string::npos && d->notes->text().find("))") == std::string::npos);
     App::get().doLayouts();  // (as the terminal's loop does before each frame)
     tui::drawWindow(screen, *d, 0, 0, 100, 34);
     std::ofstream(OUT + "/after.txt") << screen.lines();
-    CHECK(screen.lines().find("Closeness") != std::string::npos && screen.lines().find("The patch: wave Saw") != std::string::npos);
+    CHECK(screen.lines().find("Closeness") != std::string::npos && screen.lines().find("wave Saw") != std::string::npos);
     // A/B: the clip, then the recreation (as long as its onset and note and tail), on the preview
     d->playOriginal->click();
     auto voice = w.engine.previewVoice();
@@ -125,6 +133,10 @@ static void testKeep() {
     for (const char* name : {"Dark", "Light", "High contrast"}) {
         CHECK(skin::apply(skin::find(name)).empty());
         savePicture(*d, std::string("done-") + name);
+        const Point smallest = d->minimumSizeHint();
+        d->resize(smallest.x, smallest.y);
+        savePicture(*d, std::string("done-") + name + "-smallest");
+        d->resize(560, 360);
     }
     // Keep: one new MIDI track under the clip's, the synth's patch, the note at the clip's note, the level; one undo
     history.check(SR);

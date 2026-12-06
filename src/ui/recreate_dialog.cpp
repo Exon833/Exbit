@@ -15,6 +15,8 @@ const int BUDGET_SECONDS[5] = {10, 30, 60, 120, 300};
 namespace {
 // "30 s", "2 min"
 std::string budgetText(int seconds) { return seconds < 60 ? std::to_string(seconds) + " s" : std::to_string(seconds / 60) + " min"; }
+// why the CPU does the work (no GPU here, or Vulkan switched off)
+std::string noGpuNote() { return "No GPU: " + gpu::unavailableReason() + ". Running on the CPU. "; }
 }  // namespace
 
 // the rows of the window (recreate_dialog.h); the clip's sound kept for the A/B
@@ -27,9 +29,7 @@ RecreateDialog::RecreateDialog(ui::Window* parent, ClipPtr clip_, audio::Engine&
                                      "playing a patch found by listening, guessing and refining.");
     what->setWordWrap(true);
     col->addWidget(what);
-    auto settingsRow = std::make_unique<ui::HBox>();
-    settingsRow->setSpacing(8);
-    settingsRow->addWidget(add<ui::Label>("Device"));
+    auto form = std::make_unique<ui::FormLayout>();  // (Device and Time budget: their boxes in one column)
     device = add<ui::ComboBox>();
     std::vector<gpu::DeviceDescription> gpus = gpu::availableDevices();
     for (const gpu::DeviceDescription& d : gpus) device->addItem("GPU: " + d.name);
@@ -39,34 +39,31 @@ RecreateDialog::RecreateDialog(ui::Window* parent, ClipPtr clip_, audio::Engine&
             if (d.name == chosen->name()) device->setCurrentIndexSilently(d.index);
     device->setToolTip(gpus.empty() ? "No GPU: " + gpu::unavailableReason() + ". The CPU does the work (slower)."
                                     : "Where the network runs and the sounds are compared (the synth renders on the CPU)");
-    settingsRow->addWidget(device, 1);
-    col->addLayout(std::move(settingsRow));
-    auto budgetRow = std::make_unique<ui::HBox>();
-    budgetRow->setSpacing(8);
-    budgetRow->addWidget(add<ui::Label>("Time budget"));
+    form->addRow(add<ui::Label>("Device"), device);
     budget = add<ui::ComboBox>();
     for (int s : BUDGET_SECONDS) budget->addItem(budgetText(s));
     budget->setCurrentIndexSilently(DEFAULT_BUDGET);
     budget->setToolTip("How long to search: longer finds closer patches (it stops sooner once it can't do better)");
-    budgetRow->addWidget(budget);
-    budgetRow->addStretch(1);
-    startButton = ui::pushButton(this, "Start", [this] { startOrCancel(); });
-    startButton->setDefault(true);
-    budgetRow->addWidget(startButton);
-    col->addLayout(std::move(budgetRow));
+    form->addRow(add<ui::Label>("Time budget"), budget);
+    col->addLayout(std::move(form));
     progress = add<ui::Label>("Press Start to listen to the clip.");
+    progress->setWordWrap(true);  // ("Done in … on <the GPU's long name>…" and errors: never wider than the window)
     col->addWidget(progress);
     score = add<ui::Label>("Closeness: –");
     score->setToolTip("How close the recreation sounds: 100 is the same sound (spectra at three resolutions and the "
                       "loudness over time compared)");
     col->addWidget(score);
-    notes = add<ui::Label>(gpus.empty() ? "No GPU (" + gpu::unavailableReason() + "): running on the CPU." : "");
+    notes = add<ui::Label>(gpus.empty() ? noGpuNote() : "");
     notes->setWordWrap(true);
     notes->setProperty("hint", "true");
     col->addWidget(notes);
     col->addStretch(1);
+    col->addSpacing(6);  // (the buttons apart from the last line of text at the smallest size)
     auto buttons = std::make_unique<ui::HBox>();
     buttons->setSpacing(8);
+    startButton = ui::pushButton(this, "Start", [this] { startOrCancel(); });
+    startButton->setDefault(true);  // (until there is a result: then Keep)
+    buttons->addWidget(startButton);
     playOriginal = ui::pushButton(this, "Play original", [this] { engine.preview(original_); });
     playRecreation = ui::pushButton(this, "Play recreation", [this] {
         if (recreated_) engine.preview(recreated_);
@@ -128,7 +125,7 @@ void RecreateDialog::startOrCancel() {
         }
         finished_ = true;
     });
-    startButton->setText("Cancel");
+    startButton->setText("Cancel"), startButton->setDefault(true), keepButton->setDefault(false);
     keepButton->setEnabled(false), playRecreation->setEnabled(false), device->setEnabled(false), budget->setEnabled(false);
     progress->setText("Listening…");
     timer_ = ui::App::get().every(100, [this] { poll(); });
@@ -169,7 +166,7 @@ void RecreateDialog::showResult() {
     progress->setText(text);
     snprintf(text, sizeof text, "Closeness %.1f / 100 (first guess %.1f)", result.score, result.guessScore);
     score->setText(text);
-    notes->setText(result.notes + "The patch: " + ai::describeNoteVector(result.settings) + ".");
+    notes->setText((gpu::availableDevices().empty() ? noGpuNote() : "") + result.notes + "The patch: " + ai::describeNoteVector(result.settings) + ".");
     Note note;
     note.start = result.onsetSeconds, note.end = result.onsetSeconds + result.note.lengthSeconds;
     note.pitch = result.note.pitch, note.velocity = result.note.velocity;
@@ -178,6 +175,7 @@ void RecreateDialog::showResult() {
     for (float& v : rendered->samples) v *= gain;
     recreated_ = rendered;
     playRecreation->setEnabled(true), keepButton->setEnabled(true);
+    startButton->setDefault(false), keepButton->setDefault(true);  // (the next step: Keep)
     keepButton->setFocus();
 }
 

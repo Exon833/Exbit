@@ -139,7 +139,7 @@ RecreationResult recreateNote(const AudioBuffer& audio, int sampleRate, const Re
 
     // 2. guess: the encoder (on the chosen device), then each wave with that guess
     gpu::Device* device = settings.useGpu ? gpu::Device::shared() : nullptr;
-    if (settings.useGpu && !device) result.notes += "No GPU (" + gpu::unavailableReason() + "): running on the CPU. ";
+    if (settings.useGpu && !device) result.notes += "No GPU: " + gpu::unavailableReason() + ". Running on the CPU. ";
     auto score = [&](const std::vector<std::vector<float>>& vectors, std::vector<double>& gains) {
         std::vector<std::vector<float>> sounds = renderAll(vectors, pitch, seconds, renderRate, targetRms, gains);
         std::vector<SimilarityParts> parts;

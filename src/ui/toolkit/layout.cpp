@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/util.h"
 #include "ui/theme.h"
 #include "ui/toolkit/controls.h"
 
@@ -472,6 +473,7 @@ void FormLayout::addRow(Widget* label, Widget* field) {
 void FormLayout::addRow(const std::string& label, Widget* field) {
     Label* l = nullptr;
     if (owner) l = owner->add<Label>(label);
+    else util::debugf("FormLayout: \"%s\" dropped: the form has no owner yet (pass a Label made by the window)\n", label.c_str());
     addRow(l, field);
 }
 
