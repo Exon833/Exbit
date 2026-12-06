@@ -27,6 +27,14 @@ each came from) are in [data/skins/fonts/README.md](data/skins/fonts/README.md).
 | `data/fonts/NotoSansSymbols-Symbols.ttf` | A subset of Noto Sans Symbols 2.003, Noto Sans Symbols 2 2.008 and Noto Sans Math 3.000 merged: the symbols DejaVu Sans lacks (⏮ ⏸ ⤓ ⤢ 🔊) | © 2022 The Noto Project Authors; © 2022 Google LLC | SIL Open Font License 1.1: [Noto-OFL.txt](data/fonts/Noto-OFL.txt) |
 
 The fonts are separate works shipped beside the program (an aggregate); their licences, not the GPL, apply to them.
+
+Code from elsewhere:
+
+| Files | What | Copyright | Licence |
+|---|---|---|---|
+| `src/ai/vulkan/vulkan_declarations.h` | The few Vulkan declarations the AI's GPU runtime uses (types, structures, function pointer types), copied from the Khronos header `vulkan_core.h` by `tools/vulkan_declarations.py` (the Vulkan library itself is loaded at run time, never shipped) | © 2015-2026 The Khronos Group Inc. | Apache License 2.0 or MIT (the header's own SPDX: `Apache-2.0 OR MIT`); used here under MIT |
+
+The AI's network weights (`data/ai/`) are Exbit's own: trained by `exbit --train` only on sounds Exbit itself made.
 Anything else added to the project from elsewhere is listed here when it is added.
 
 ## Used when installed, never shipped

@@ -1,0 +1,60 @@
+// C (rows × columns) = op(A) · op(B) (+ C when accumulating), op: as stored or transposed; A is rows × inner, B is
+// inner × columns after op. Tiled: each 16×16 workgroup makes a 64×64 block of C, each thread 4×4 of it, through
+// 16-deep slices of A and B kept in shared memory (the classic register + shared-memory tiling, as in siboehm's
+// "How to optimize a CUDA matmul kernel" and the Khronos compute samples).
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FloatArray { float values[]; };
+layout(push_constant, std430) uniform Arguments {
+    FloatArray c; FloatArray a; FloatArray b;
+    uint rows, columns, inner, transposeA, transposeB, accumulate;
+} arguments;
+
+const uint TILE = 64, DEPTH = 16, PER_THREAD = 4;
+shared float tileA[DEPTH][TILE];
+shared float tileB[DEPTH][TILE];
+
+// A's value at (row, k) as op(A) has it; 0 outside
+float elementOfA(uint row, uint k) {
+    if (row >= arguments.rows || k >= arguments.inner) return 0.0;
+    return arguments.transposeA != 0 ? arguments.a.values[k * arguments.rows + row] : arguments.a.values[row * arguments.inner + k];
+}
+// B's value at (k, column) as op(B) has it; 0 outside
+float elementOfB(uint k, uint column) {
+    if (k >= arguments.inner || column >= arguments.columns) return 0.0;
+    return arguments.transposeB != 0 ? arguments.b.values[column * arguments.inner + k] : arguments.b.values[k * arguments.columns + column];
+}
+
+void main() {
+    uint tx = gl_LocalInvocationID.x, ty = gl_LocalInvocationID.y, thread = ty * 16 + tx;
+    uint rowBase = gl_WorkGroupID.y * TILE, columnBase = gl_WorkGroupID.x * TILE;
+    float sums[PER_THREAD][PER_THREAD];
+    for (uint r = 0; r < PER_THREAD; r++)
+        for (uint c = 0; c < PER_THREAD; c++) sums[r][c] = 0.0;
+    for (uint k0 = 0; k0 < arguments.inner; k0 += DEPTH) {
+        // (neighbouring threads read neighbouring memory: along k where it is the stored rows' direction)
+        for (uint i = thread; i < DEPTH * TILE; i += 256) {
+            uint kA = arguments.transposeA != 0 ? i / TILE : i % DEPTH, mA = arguments.transposeA != 0 ? i % TILE : i / DEPTH;
+            tileA[kA][mA] = elementOfA(rowBase + mA, k0 + kA);
+            uint kB = arguments.transposeB != 0 ? i % DEPTH : i / TILE, nB = arguments.transposeB != 0 ? i / DEPTH : i % TILE;
+            tileB[kB][nB] = elementOfB(k0 + kB, columnBase + nB);
+        }
+        barrier();
+        for (uint k = 0; k < DEPTH; k++) {
+            float fromA[PER_THREAD], fromB[PER_THREAD];
+            for (uint r = 0; r < PER_THREAD; r++) fromA[r] = tileA[k][ty + 16 * r];
+            for (uint c = 0; c < PER_THREAD; c++) fromB[c] = tileB[k][tx + 16 * c];
+            for (uint r = 0; r < PER_THREAD; r++)
+                for (uint c = 0; c < PER_THREAD; c++) sums[r][c] += fromA[r] * fromB[c];
+        }
+        barrier();
+    }
+    for (uint r = 0; r < PER_THREAD; r++)
+        for (uint c = 0; c < PER_THREAD; c++) {
+            uint row = rowBase + ty + 16 * r, column = columnBase + tx + 16 * c;
+            if (row >= arguments.rows || column >= arguments.columns) continue;
+            uint at = row * arguments.columns + column;
+            arguments.c.values[at] = sums[r][c] + (arguments.accumulate != 0 ? arguments.c.values[at] : 0.0);
+        }
+}

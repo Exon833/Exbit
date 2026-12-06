@@ -1,0 +1,35 @@
+// im2col's gradient: each input value's gradient is the sum of its copies' in the patches (gathered, so no two
+// threads write one value); + the input gradient already there when accumulating.
+#version 460
+#extension GL_EXT_buffer_reference : require
+layout(local_size_x = 256) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FloatArray { float values[]; };
+layout(push_constant, std430) uniform Arguments {
+    FloatArray columns; FloatArray input_;
+    uint batch, height, width, channels, kernelHeight, kernelWidth, strideHeight, strideWidth, padHeight, padWidth,
+         outHeight, outWidth, accumulate;
+} arguments;
+
+void main() {
+    uint patchSize = arguments.kernelHeight * arguments.kernelWidth * arguments.channels;
+    uint count = arguments.batch * arguments.height * arguments.width * arguments.channels;
+    uint stride = gl_NumWorkGroups.x * 256;
+    for (uint i = gl_GlobalInvocationID.x; i < count; i += stride) {
+        uint c = i % arguments.channels, w = (i / arguments.channels) % arguments.width;
+        uint h = (i / (arguments.channels * arguments.width)) % arguments.height;
+        uint n = i / (arguments.channels * arguments.width * arguments.height);
+        float sum = 0.0;
+        for (uint kh = 0; kh < arguments.kernelHeight; kh++) {
+            int oh = int(h + arguments.padHeight) - int(kh);
+            if (oh < 0 || oh % int(arguments.strideHeight) != 0 || oh / int(arguments.strideHeight) >= int(arguments.outHeight)) continue;
+            for (uint kw = 0; kw < arguments.kernelWidth; kw++) {
+                int ow = int(w + arguments.padWidth) - int(kw);
+                if (ow < 0 || ow % int(arguments.strideWidth) != 0 || ow / int(arguments.strideWidth) >= int(arguments.outWidth)) continue;
+                uint position = (n * arguments.outHeight + uint(oh) / arguments.strideHeight) * arguments.outWidth +
+                                uint(ow) / arguments.strideWidth;
+                sum += arguments.columns.values[position * patchSize + (kh * arguments.kernelWidth + kw) * arguments.channels + c];
+            }
+        }
+        arguments.input_.values[i] = sum + (arguments.accumulate != 0 ? arguments.input_.values[i] : 0.0);
+    }
+}
