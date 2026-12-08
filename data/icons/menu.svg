@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Main menu: cut from the user's design (Exbit-Style.svg), its paths unchanged, moved to 0,0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16.283 16.283">
+  <path d="M1.914 0.365 L14.368 0.365 C15.425 0.365 16.283 1.221 16.283 2.279 L16.283 4.194 L0 4.194 L0 2.279 C0 1.221 0.857 0.365 1.914 0.365 Z" fill="#4d4d4d"/>
+  <rect x="0" y="6.106" width="16.283" height="3.965" fill="#4d4d4d"/>
+  <path d="M0 11.985 L16.283 11.985 L16.283 13.952 C16.283 15.038 15.402 15.919 14.316 15.919 L1.967 15.919 C0.88 15.919 0 15.038 0 13.952 Z" fill="#4d4d4d"/>
+</svg>

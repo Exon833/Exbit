@@ -609,7 +609,7 @@ std::string Front::explorerPath(int i, bool* isDir) const {
     return listing ? ex.results->itemAtRow(i)->path : util::joinPath(folder, entries[(size_t)i].name);
 }
 
-// the Explorer's F2: the file's menu (★, Tags…, Find similar sounds), a filter for the search, the places, ♩ Sync
+// the Explorer's F2: the file's menu (★, Tags…, Find similar sounds), a filter for the search, the places, ♩ Sync, ⟲ Loop
 void Front::explorerMenu() {
     Explorer& ex = *w_.explorer;
     auto menu = std::make_unique<ui::Menu>();
@@ -631,6 +631,8 @@ void Front::explorerMenu() {
     }
     menu->addCheckable("Previews at the song's tempo and key (\xe2\x99\xa9 Sync)", ex.syncButton->isChecked(),
                        [&ex](bool on) { ex.syncButton->setChecked(on); });
+    menu->addCheckable("Play previews over and over (\xe2\x9f\xb2 Loop)", ex.loopButton->isChecked(),
+                       [&ex](bool on) { ex.loopButton->setChecked(on); });
     showOwnMenu(std::move(menu));
 }
 

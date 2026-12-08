@@ -34,7 +34,7 @@ struct Preferences {
     int loudnessTarget = -14;               // Options → Loudness target: the master's LUFS chip and bar measure against it
     int refreshFps = 60;
     bool metronome = false;
-    std::string skin = "Dark";              // a skin's name, or "Automatic" (skin::AUTOMATIC: Dark or Light, as the system)
+    std::string skin = "Exbit";             // a skin's name, or "Automatic" (skin::AUTOMATIC: Dark or Light, as the system)
     int gridContrast = 100;                 // Options → Grid contrast: % of the grid lines' distance from the lane
     std::string skinAdjustments;            // Options → Skin → Adjust colours…: skin::Adjustments::toText ("" = none)
     int overviewH = 44;

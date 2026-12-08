@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Hide (cross): cut from the user's design (Exbit-Style.svg), its paths unchanged, moved to 0,0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12.873 12.873">
+  <line x1="1" y1="11.873" x2="11.872" y2="1" fill="#ffffff" stroke="#ffffff" stroke-width="2" stroke-miterlimit="10"/>
+  <line x1="1" y1="1" x2="11.872" y2="11.873" fill="#ffffff" stroke="#ffffff" stroke-width="2" stroke-miterlimit="10"/>
+</svg>

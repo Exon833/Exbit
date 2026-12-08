@@ -522,6 +522,12 @@ Each entry gives the type's own properties (what it reads besides its box), its 
   style up when it repaints.
 - **`IconButton`** (a `ToolButton`): `::icon` `color`, with `:checked` and `:disabled`. Without its SVG
   (`data/icons`), its Unicode stand-in (▶ ● ⏮ ⟲ ⇥ ⌨ ⤓) is scaled so its ink is `--transport-icon-size` and centred.
+- **Icons from the user's design** (Exbit-Style.svg, the Exbit skin's look; each file's paths are the design's, moved
+  to a 0-based square viewBox, its class styles written as attributes): `menu`, `options`, `view`, `draw`, `play`,
+  `record`, `stop`, `minimise`, `maximise`, `close`, `automation`, `automation-toggle`, `waveform`, `sine`, `cross`,
+  `slider-handle` (`data/icons/<name>.svg`). The gear's and the eye's holes are cut out (fill-rule evenodd), so a
+  tinted icon keeps them; the automation icons' dots are filled in the design's #1a1a1a (drawn untinted, they are
+  rings; tinted, dots).
 
 ### Text and boxes
 
@@ -638,7 +644,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 - **`MetronomeDialog`**: parts `::editors`, `::buttons`. **`ClickEditor`** (a `GroupBox`: one click's sound): parts
   `::column`, `::form`. **`EnvelopeGraph`**: below, and `min-width` / `min-height`.
 - **`PadKitDialog`**: parts `::columns`, `::pads`, `::settings`. **`SliceDialog`** (Slice to a Pad Kit): `::count`.
-  **`SamplerDialog`**.
+  **`SamplerDialog`**. **`RecreateDialog`** (Recreate with AI): its room (`padding`, `row-gap`).
 - **`PluginsDialog`** (a track's effects or instrument): parts `::header`, `::buttons`. **`MidiEffectsDialog`**:
   parts `::settings`, `::value`. **`PluginChooser`**, **`PluginFoldersDialog`**, **`WinePrefixesDialog`**,
   **`WarpDialog`** (Warp…: warping, stretch and pitch): part `::row`. **`ParameterDialog`**, **`LinksDialog`** (MIDI learn's links).
@@ -815,8 +821,9 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 
 ### The Explorer, waveforms and the Pad Kit
 
-- **`Explorer`**: `padding`, `row-gap`; parts `::folder-row` and `::preview-row` (`column-gap`), `::folder` (the
-  folder list: `min-width`). **`ExplorerDock`** (the Explorer with its title): `::title-bar` (a box: a caption
+- **`Explorer`**: `padding`, `row-gap`; parts `::waveform` (`height`), `::play` (the ▶'s `height`), `::list` (the
+  box of the list and its two header rows: a box, `padding`, `row-gap`), `::folder-row` (`column-gap`), `::folder` (the
+  folder list: `min-width`); the ▶ is `ToolButton.explorer-play`. **`ExplorerDock`** (the Explorer with its title): `::title-bar` (a box: a caption
   bar's gradient, a border; `padding`, `column-gap`; its `color` and font go to the title "Explorer").
 - **`FileView`** (the Explorer's list): a box, `color`. Parts `::row` (`:hover`, `:selected`), `::icon` (`color`,
   `fill-opacity`; `:selected`), `::header` (a box).

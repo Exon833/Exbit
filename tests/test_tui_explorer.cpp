@@ -152,12 +152,20 @@ static void testTuiExplorer() {
     d.keys({key(plat::Key_Backspace)});
     CHECK(!w->explorer->showingResults() && d.shows("Hat C.wav"));
 
-    // F2 → Previews at the song's tempo and key (♩ Sync), the last entry
+    // F2 still lists the Explorer's controls: the filter, the places (the window's folder list), ♩ Sync and ⟲ Loop
+    d.keys({key(plat::Key_F2)});
+    CHECK(d.shows("Filter the search") && d.shows("Go to") && d.shows("Sync") && d.shows("Loop"));
+    d.keys({key(plat::Key_Escape)});
+    // F2 → Previews at the song's tempo and key (♩ Sync), the one before the last
     bool sync = w->explorer->syncButton->isChecked();
-    d.keys({key(plat::Key_F2), key(plat::Key_End), key(plat::Key_Return)});
+    d.keys({key(plat::Key_F2), key(plat::Key_End), key(plat::Key_Up), key(plat::Key_Return)});
     CHECK(w->explorer->syncButton->isChecked() == !sync);
-    d.keys({key(plat::Key_F2), key(plat::Key_End), key(plat::Key_Return)});
+    d.keys({key(plat::Key_F2), key(plat::Key_End), key(plat::Key_Up), key(plat::Key_Return)});
     CHECK(w->explorer->syncButton->isChecked() == sync);
+    // F2 → ⟲ Loop, the last entry: the window's Loop switch
+    bool loop = w->explorer->loopButton->isChecked();
+    d.keys({key(plat::Key_F2), key(plat::Key_End), key(plat::Key_Return)});
+    CHECK(w->explorer->loopButton->isChecked() == !loop);
     w->requestClose();
 }
 

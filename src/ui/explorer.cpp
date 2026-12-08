@@ -21,6 +21,7 @@
 #include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/layout.h"
 #include "ui/toolkit/style.h"
+#include "ui/transport_bar.h"
 
 namespace explorer {
 
@@ -785,6 +786,18 @@ std::string FileView::toolTipAt(Point p) const {
 // =================================================================================================
 
 namespace {
+// a part of a widget drawn as its style's box: the dock's title bar (ExplorerDock::title-bar), the list's (Explorer::list)
+class PartBox : public ui::Widget {
+public:
+    PartBox(const ui::Widget& owner, std::string part) : owner_(owner), part_(std::move(part)) {}
+    void paint(Painter& p) override { ui::style::box(p, rect(), owner_.computedStyle(part_)); }
+
+private:
+    const ui::Widget& owner_;
+    std::string part_;
+};
+
+// a small square button of the Explorer's (--explorer-button-size)
 ui::Button* smallButton(ui::Widget* parent, const std::string& text, const std::string& tip, std::function<void()> slot) {
     ui::Button* b = ui::toolButton(parent, text, std::move(slot), tip);
     int size = theme::metric("explorer-button-size", explorer::SMALL_BUTTON);
@@ -798,9 +811,25 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     setStyleType("Explorer");
     waveform = add<SampleWaveform>();
     waveform->clicked.connect([this](double f) { playFrom(f); });
+    // (Explorer::waveform's height: the Exbit skin's taller one; else --sample-waveform-height, as everywhere)
+    if (int waveformHeight = ui::style::px(computedStyle("waveform"), "height", 0); waveformHeight > 0)
+        waveform->setFixedHeight(waveformHeight);
+    // ▶ under the waveform: hear the sample shown (data/icons/play.svg, Explorer::play's height)
+    int playSize = std::max(8, ui::style::px(computedStyle("play"), "height", 11));
+    playButton = ui::toolButton(this, "", [this] { playFrom(0); }, "Hear the sample shown (from its start)");
+    std::string playSvg;
+    if (util::readFile(transport_bar::iconDir() + "/play.svg", playSvg)) playButton->setIconSvg(playSvg, playSize);
+    else playButton->setText("\xe2\x96\xb6");  // (the icon's file missing: its glyph)
+    playButton->setProperty("autoRaise", "true");
+    playButton->addStyleClass("explorer-play");
+    playButton->setFixedSize(playSize + 2, playSize + 2);  // (its 1 px edge around the icon: the keyboard focus)
     folders = explorer::loadFolders();
 
-    folderBox = add<ui::ComboBox>();
+    // the list's box (Explorer::list): its header rows (the folders, the search, the preview's switches), the list,
+    // the status and the hint
+    ui::Widget* list = add<PartBox>(*this, "list");
+
+    folderBox = list->add<ui::ComboBox>();
     folderBox->setToolTip("Folder to browse");
     folderBox->hPolicy = ui::SizePolicy::Expanding;
     // (long folder names give way to the buttons: Explorer::folder's min-width)
@@ -808,10 +837,10 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     folderBox->currentIndexChanged.connect([this](int) {
         if (!filling_) showFolder();
     });
-    addButton = smallButton(this, "+", "Add a folder with samples", [this] { addFolder(); });
-    removeButton = smallButton(this, "\xe2\x88\x92", "Remove this folder from the explorer (nothing is deleted)",
+    addButton = smallButton(list, "+", "Add a folder with samples", [this] { addFolder(); });
+    removeButton = smallButton(list, "\xe2\x88\x92", "Remove this folder from the explorer (nothing is deleted)",
                                [this] { removeFolder(); });
-    rescanButton = smallButton(this, "\xe2\x9f\xb3", "Look for new samples in the folders", [this] {
+    rescanButton = smallButton(list, "\xe2\x9f\xb3", "Look for new samples in the folders", [this] {
         tree->reload();  // (the tree has no watcher of its own: read it again too)
         reindex();
     });
@@ -820,7 +849,7 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     top->addWidget(folderBox, 1);
     for (ui::Button* b : {addButton, removeButton, rescanButton}) top->addWidget(b);
 
-    searchBox = add<ui::LineEdit>();
+    searchBox = list->add<ui::LineEdit>();
     searchBox->setPlaceholder("Search samples\xe2\x80\xa6");
     searchBox->setToolTip("Every word in a file's name or tags. kick OR snare: either; -loop or NOT loop: without; "
                           "tag:drums: that tag; type:midi, type:audio, type:wav: that kind");
@@ -834,7 +863,7 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
             runSearch();
         });
     });
-    filterButton = smallButton(this, "\xe2\x96\xbe", "Add a filter to the search: audio or MIDI files, \xe2\x98\x85 favourites, a tag", nullptr);
+    filterButton = smallButton(list, "\xe2\x96\xbe", "Add a filter to the search: audio or MIDI files, \xe2\x98\x85 favourites, a tag", nullptr);
     filterMenu_ = std::make_unique<ui::Menu>();
     filterMenu_->aboutToShow = [this](ui::Menu* menu) {
         menu->clear();
@@ -849,7 +878,7 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     searchRow->addWidget(searchBox, 1);
     searchRow->addWidget(filterButton);
 
-    stack_ = add<Stack>();
+    stack_ = list->add<Stack>();
     tree = stack_->add<FileView>(FileView::Mode::Tree);
     results = stack_->add<FileView>(FileView::Mode::Results);
     for (FileView* view : {tree, results}) {
@@ -865,36 +894,30 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
         });
     }
     results->setVisible(false);
-    status = add<WrapLabel>();
+    status = list->add<WrapLabel>();
 
-    previewButton = ui::toolButton(this, "\xf0\x9f\x94\x8a Preview", nullptr,
-                                   "Play a sample when you click it (or move to it with the arrow keys)");
+    // the preview's switches, glyphs in the search row (their names in their tooltips)
+    previewButton = smallButton(list, "\xf0\x9f\x94\x8a", "Preview: play a sample when you click it (or move to it with the arrow keys)", nullptr);
     previewButton->setCheckable(true);
     previewButton->setCheckedSilently(settings::value(explorer::PREVIEW_KEY, Json(true)).toBool(true));
     previewButton->setProperty("accent", "true");  // lit in the skin's accent colour when on
     previewButton->toggled.connect([this](bool on) { setPreviewOn(on); });
-    stopButton = smallButton(this, "\xe2\x96\xa0", "Stop the preview", [this] { stopPreview(); });
-    loopButton = ui::toolButton(this, "\xe2\x9f\xb2 Loop", nullptr, "Play previews over and over, until \xe2\x96\xa0 or another sample");
+    stopButton = smallButton(list, "\xe2\x96\xa0", "Stop the preview", [this] { stopPreview(); });
+    loopButton = smallButton(list, "\xe2\x9f\xb2", "Loop: play previews over and over, until \xe2\x96\xa0 or another sample", nullptr);
     loopButton->setCheckable(true);
     loopButton->setCheckedSilently(settings::value(explorer::LOOP_KEY, Json(false)).toBool(false));
     loopButton->setProperty("accent", "true");
     loopButton->toggled.connect([this](bool on) { setLoopOn(on); });
-    syncButton = ui::toolButton(this, "\xe2\x99\xa9 Sync", nullptr,
-                                "Play loops at the song's tempo, and in its key when both keys are known (the tempo and key from "
-                                "the file's acid chunk or its name, as \"Loop 120bpm Am.wav\")");
+    syncButton = smallButton(list, "\xe2\x99\xa9",
+                             "Sync: play loops at the song's tempo, and in its key when both keys are known (the tempo and key "
+                             "from the file's acid chunk or its name, as \"Loop 120bpm Am.wav\")", nullptr);
     syncButton->setCheckable(true);
     syncButton->setCheckedSilently(settings::value(explorer::SYNC_KEY, Json(false)).toBool(false));
     syncButton->setProperty("accent", "true");
     syncButton->toggled.connect([this](bool on) { settings::set(explorer::SYNC_KEY, Json(on)); });
-    auto previewRow = std::make_unique<ui::HBox>();
-    previewRow->spacing = ui::style::px(computedStyle("preview-row"), "column-gap", 6);
-    previewRow->addWidget(previewButton);
-    previewRow->addWidget(loopButton);
-    previewRow->addWidget(syncButton);
-    previewRow->addWidget(stopButton);
-    previewRow->addStretch(1);
+    for (ui::Button* b : {previewButton, loopButton, syncButton, stopButton}) searchRow->addWidget(b);
 
-    hint = add<WrapLabel>("Click a sample to hear it. Drag samples onto a track, or double-click to add it at the cursor.");
+    hint = list->add<WrapLabel>("Click a sample to hear it. Drag samples onto a track, or double-click to add it at the cursor.");
     hint->setEnabled(false);  // dimmed
 
     const css::Style& own = computedStyle();
@@ -902,12 +925,17 @@ Explorer::Explorer(std::function<void(const std::string&)> addFile_, audio::Engi
     ui::style::Insets pad = ui::style::insets(own, "padding");
     col->setContentsMargins(pad.left, pad.top, pad.right, pad.bottom);
     col->addWidget(waveform);
-    col->addLayout(std::move(top));
-    col->addLayout(std::move(searchRow));
-    col->addLayout(std::move(previewRow));
-    col->addWidget(stack_, 1);
-    col->addWidget(status);
-    col->addWidget(hint);
+    col->addWidget(playButton, 0, AlignLeft);
+    col->addWidget(list, 1);
+    const css::Style& listStyle = computedStyle("list");
+    ui::VBox* inside = ui::vbox(list, 0, ui::style::px(listStyle, "row-gap", 5));
+    ui::style::Insets listPad = ui::style::insets(listStyle, "padding");
+    inside->setContentsMargins(listPad.left, listPad.top, listPad.right, listPad.bottom);
+    inside->addLayout(std::move(top));
+    inside->addLayout(std::move(searchRow));
+    inside->addWidget(stack_, 1);
+    inside->addWidget(status);
+    inside->addWidget(hint);
     fillFolderBox();
     reindex();
 }
@@ -1271,22 +1299,10 @@ void Explorer::presetsChanged() {
 // ExplorerDock
 // ============================================================================================
 
-namespace {
-// the Explorer's title bar: ExplorerDock::title-bar's box (none in the default look; a caption bar's gradient…)
-class DockTitleBar : public ui::Widget {
-public:
-    explicit DockTitleBar(const ui::Widget& dock) : dock_(dock) {}
-    void paint(Painter& p) override { ui::style::box(p, rect(), dock_.computedStyle("title-bar")); }
-
-private:
-    const ui::Widget& dock_;
-};
-}  // namespace
-
 ExplorerDock::ExplorerDock(ui::Widget* content, std::function<void()> onClose) {
     auto* col = ui::vbox(this, 0, 0);
     setStyleType("ExplorerDock");
-    auto* bar = bar_ = add<DockTitleBar>(*this);
+    auto* bar = bar_ = add<PartBox>(*this, "title-bar");  // (none in the default look; a caption bar's gradient…)
     row_ = ui::hbox(bar, 0, 0);
     auto* row = row_;
     row->setContentsMargins(6, 0, 2, 0);
@@ -1321,6 +1337,7 @@ void ExplorerDock::fit() {
     }
     ui::styleRoom(row_, computedStyle("title-bar"));
     int h = theme::metric("dock-title-height", 22), x = theme::metric("dock-close-size", 18);
-    if (bar_->minimumSize().y != h || bar_->maximumSize().y != h) bar_->setFixedHeight(h);
+    bar_->setVisible(h > 0);  // (a skin without one: the Exbit skin; View → Explorer hides it)
+    if (h > 0 && (bar_->minimumSize().y != h || bar_->maximumSize().y != h)) bar_->setFixedHeight(h);
     if (close_->minimumSize() != Point(x, x) || close_->maximumSize() != Point(x, x)) close_->setFixedSize(x, x);
 }

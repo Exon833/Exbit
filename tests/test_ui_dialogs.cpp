@@ -120,12 +120,13 @@ static void testSkinFiles() {
         CHECK(theme::fonts().ui.empty() && theme::fonts().uiSize == 9 && theme::fonts().mono == "Consolas");
     }
 
-    // the program's own skins: read without problems; Dark first; default.css isn't one
+    // the program's own skins: read without problems; Exbit (the default) first; default.css and the parts a skin
+    // @imports (exbit-lanes.css) aren't ones
     std::vector<skin::Skin> lib = skin::library();
-    CHECK(lib.size() == 9 && lib[0].name == "Dark" && lib[0].builtin);
+    CHECK(lib.size() == 10 && lib[0].name == "Exbit" && lib[0].builtin);
     std::vector<std::string> names;
     for (auto& s : lib) names.push_back(s.name);
-    CHECK((names == std::vector<std::string>{"Dark", "7", "90s", "High contrast", "Light", "Midnight", "Neon District", "OLED", "XP"}));
+    CHECK((names == std::vector<std::string>{"Exbit", "7", "90s", "Dark", "High contrast", "Light", "Midnight", "Neon District", "OLED", "XP"}));
     for (auto& s : lib) {
         std::vector<std::string> problems = skin::apply(s);
         CHECK(problems.empty());
@@ -136,7 +137,7 @@ static void testSkinFiles() {
         CHECK(same(sh.hover, mixColor(q("button"), q("button_text"), 0.10f)));
         CHECK(same(sh.pressed, mixColor(q("button"), q("button_text"), 0.18f)));
         CHECK(same(sh.disabled, mixColor(q("button"), q("window"), 0.5f)));
-        CHECK(same(sh.line, mixColor(q("window"), q("window_text"), 0.10f)));
+        CHECK(same(sh.line, mixColor(q("window"), q("window_text"), 0.10f)) || s.name == "Exbit");  // (its dividers: the design's #949494)
         CHECK(same(sh.fieldEdge, mixColor(q("base"), q("text"), 0.22f)));
         CHECK(same(sh.fieldHover, mixColor(q("base"), q("text"), 0.36f)));
         CHECK(same(sh.itemHover, mixColor(q("base"), q("text"), 0.07f)));
@@ -230,13 +231,13 @@ static void testSkinFiles() {
         CHECK(theme::c("button").hex() == "#102030" && theme::fonts().ui == "Mine UI Face");
     }
     lib = skin::library();
-    CHECK(lib.size() == 10 && lib.back().name == "Bob's \"own\"" && !lib.back().builtin);
+    CHECK(lib.size() == 11 && lib.back().name == "Bob's \"own\"" && !lib.back().builtin);
     // yours first, under the same name as one of the program's own
     util::writeFile(TMP + "/skins/Midnight.css", ":root { --skin-name: \"Midnight\"; --lane: #010203; }");
     CHECK(!skin::find("Midnight").builtin && skin::find("Midnight").path == TMP + "/skins/Midnight.css");
     util::removeFile(TMP + "/skins/Midnight.css");
     CHECK(skin::find("Midnight").builtin);
-    CHECK(skin::find("No such skin").name == "Dark");
+    CHECK(skin::find("No such skin").name == skin::DEFAULT);
     // a file without --skin-name: named after the file
     util::writeFile(TMP + "/skins/Nameless.css", ":root { --lane: #010203; }");
     CHECK(skin::find("Nameless").path == TMP + "/skins/Nameless.css");
@@ -437,7 +438,7 @@ static void testSkinCopies() {
         CHECK(applied(imported));
         CHECK(colours() == want);
     }
-    CHECK(withFiles == 4);  // (90s, XP, 7, Neon District)
+    CHECK(withFiles == 5);  // (90s, XP, 7, Neon District; Exbit: the stylesheets it @imports)
 
     // a different file in the copy's folder is never overwritten: the copy's files go to "<name> (2)/"
     {
