@@ -1,1 +1,99 @@
-/* The Exbit skin's lanes, track headers, master section and automation rows: filled by Agent 3 of the redesign. */
+/* The Exbit skin's track headers, master section and timeline surface (Exbit-Style.svg; imported by exbit.css).
+   Greys only: rows #1a1a1a, surfaces #333333, buttons #4d4d4d, text and icons #ffffff / #e6e6e6, lines #949494.
+   Where the controls go is the program's (ui/lane_panel_header.h THE HEADER); these are their sizes and colours. */
+
+:root {
+    --ruler-height: 48px;            /* the Master row (the ruler's bars in a thin strip at its top): 47 px + 1 gap */
+    --tempo-lane-height: 29px;       /* "Master - BPM": 28 px + 1 gap */
+    --signature-lane-height: 29px;   /* "Master - Signature" */
+    --master-divider-height: 2px;    /* the line under the master section, across the timeline and the rows */
+    --master-divider: #949494;
+    --panel-width: 235px;            /* the headers: x 1684.8 … 1920 */
+    --header-button-size: 16px;      /* M S ● FX, automation, ✕ (the design's 16.45) */
+    --scrollbar-width: 16px;         /* the timeline's scroll bar: the bottom strip */
+}
+
+/* --- the timeline surface: #333, clips in their tracks' colours --- */
+Lane, Lane:alternate, Lane.group, Lane.automation, Lane.take, Lane.below { background-color: #333333; border-top-width: 0; }
+Timeline::grid-fine { color: #383838; }
+Timeline::grid { color: #3d3d3d; }
+Timeline::grid-bar { color: #4d4d4d; }
+/* the ruler is the Master row's timeline side: #333 with its bar numbers in a #1a1a1a strip at the top */
+Ruler {
+    background-color: #333333;
+    background-image: linear-gradient(to bottom, #1a1a1a 0%, #1a1a1a 29%, #333333 29%, #333333 100%);
+    color: #e6e6e6;
+}
+Ruler::label { padding-left: 4px; baseline: 11px; }
+Ruler::tempo { color: #e6e6e6; baseline: 11px; }
+Lane.automation::hint { color: #b3b3b3; }
+Ruler::tick, Ruler::tick-fine, Ruler::tick-beat { height: 0; }
+Ruler::tick-bar { height: 0; }
+Ruler::tick, Ruler::tick-fine, Ruler::tick-beat, Ruler::tick-bar { color: #4d4d4d; }  /* (a labelled bar's line: down the row) */
+MasterLane { background-color: #333333; border-top-width: 0; }
+ScrollArea#timeline ScrollBar { background-color: #1a1a1a; }
+ScrollArea#timeline ScrollBar::thumb { background-color: #4d4d4d; }
+ScrollArea#timeline ScrollBar::thumb:hover, ScrollArea#timeline ScrollBar::thumb:pressed { background-color: #5e5e5e; }
+
+/* --- the header rows: #1a1a1a, a 1 px #333 gap under each --- */
+TrackPanel { background-color: #333333; }
+TrackRow, TrackRow:alternate, TrackRow.group, TrackRow.take, TrackRow.automation, LaneFrame.master, TimingLaneRow {
+    background-color: #1a1a1a;
+    border: 0 solid #1a1a1a;
+    border-bottom: 1px solid #333333;
+    padding: 0;
+}
+TrackRow.audio, TrackRow.midi, TrackRow.return, TrackRow.group, TrackRow.automation { border-left-color: #1a1a1a; }
+TrackRow::group-bar { background-color: #949494; width: 3px; }
+LaneFrame::stripe { width: 0; }
+LaneFrame::current { border-width: 1px 1px 1px 0; border-color: #949494; }
+LaneFrame.master::title, TimingLaneRow Label.name { font-weight: normal; }
+TrackPanel Label, LaneFrame.master Label, TimingLaneRow Label { color: #ffffff; }
+
+/* M S ● FX, automation, ✕: #4d4d4d squares with white letters and icons; lit: light grey */
+TrackPanel Button, LaneFrame.master Button, TimingLaneRow Button {
+    background-color: #4d4d4d;
+    color: #ffffff;
+    border: none;
+    border-radius: 2px;
+    padding: 0;
+    min-width: 0;
+    min-height: 0;
+    box-shadow: none;
+}
+TrackPanel Button:hover, LaneFrame.master Button:hover, TimingLaneRow Button:hover { background-color: #5e5e5e; }
+TrackPanel Button:checked, TrackPanel Button:toggled, TrackPanel Button:lit,
+LaneFrame.master Button:checked, LaneFrame.master Button:toggled, LaneFrame.master Button:lit {
+    background-color: #e6e6e6;
+    color: #1a1a1a;
+}
+TrackPanel Button:checked:hover, TrackPanel Button:toggled:hover, TrackPanel Button:lit:hover, TrackPanel Button:pressed,
+TrackPanel Button:toggled:pressed, LaneFrame.master Button:checked:hover, LaneFrame.master Button:toggled:hover,
+LaneFrame.master Button:lit:hover, LaneFrame.master Button:pressed, LaneFrame.master Button:toggled:pressed {
+    background-color: #cccccc;
+    color: #1a1a1a;
+}
+
+/* the meters: two #333 columns of 6 px, lit in greys */
+TrackPanel LevelMeter::track, LaneFrame.master LevelMeter::track { background-color: #333333; width: 6px; }
+TrackPanel LevelMeter::bar:ok, TrackPanel LevelMeter::peak:ok,
+LaneFrame.master LevelMeter::bar:ok, LaneFrame.master LevelMeter::peak:ok { background-color: #b3b3b3; }
+TrackPanel LevelMeter::bar:warn, TrackPanel LevelMeter::peak:warn,
+LaneFrame.master LevelMeter::bar:warn, LaneFrame.master LevelMeter::peak:warn { background-color: #e6e6e6; }
+TrackPanel LevelMeter::bar:hot, TrackPanel LevelMeter::peak:hot,
+LaneFrame.master LevelMeter::bar:hot, LaneFrame.master LevelMeter::peak:hot { background-color: #ffffff; }
+
+/* the fader: a #949494 line with a ◀ handle at its level */
+TrackPanel Slider, LaneFrame.master Slider { height: 9px; min-width: 0; min-height: 0; }
+TrackPanel Slider::groove, LaneFrame.master Slider::groove { height: 1px; background-color: #949494; border-radius: 0; }
+TrackPanel Slider::fill, LaneFrame.master Slider::fill { background-color: #949494; border-radius: 0; }
+TrackPanel Slider::handle, LaneFrame.master Slider::handle,
+TrackPanel Slider::handle:hover, LaneFrame.master Slider::handle:hover,
+TrackPanel Slider::handle:pressed, LaneFrame.master Slider::handle:pressed {
+    width: 9px;                      /* (the ◀ inside a square: its file's viewBox) */
+    height: 9px;
+    border-radius: 0;
+    background-color: transparent;
+    background-image: url(../icons/slider-handle.svg);
+    box-shadow: none;
+}

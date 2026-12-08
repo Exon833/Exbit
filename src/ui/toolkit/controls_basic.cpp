@@ -337,9 +337,11 @@ void Button::paint(Painter& p) {
     Color tc = style::foreground(st);
     // (its content: inside the border and padding; a tool button's centred in the whole of it, as before)
     bool autoRaise = style_ == Style::Tool && property("autoRaise") == "true";
+    // (a tool button too narrow for its text gives up its 3 px margin first: "FX" in a 16 px square)
+    int margin = text_.empty() ? 3 : std::clamp((r.w - style::textWidth(font(), text_)) / 2, 0, 3);
     Rect content = style_ == Style::Push ? style::contents(r, st)
                    : autoRaise           ? r.adjusted(5, 4, -5, -4)
-                                         : r.adjusted(3, 3, -3, -3);
+                                         : r.adjusted(margin, 3, -margin, -3);
     // the menu parts
     if (menu_ && split_) {
         Rect ar(r.right() - 13, 0, 13, r.h);

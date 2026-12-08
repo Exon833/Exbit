@@ -366,7 +366,7 @@ void testWindow() {
     for (ui::Widget* c : {(ui::Widget*)w->tempoRow->minBox, (ui::Widget*)w->tempoRow->maxBox, (ui::Widget*)w->tempoRow->autoBox,
                           (ui::Widget*)w->tempoRow->close, (ui::Widget*)w->signatureRow->close}) {
         Rect g = c->geometry();
-        CHECK(g.x >= 0 && g.y >= 0 && g.right() <= c->parent()->width() && g.bottom() <= c->parent()->height() && g.w > 8);
+        CHECK(!c->isVisible() || (g.x >= 0 && g.y >= 0 && g.right() <= c->parent()->width() && g.bottom() <= c->parent()->height() && g.w > 8));  // (THE MASTER SECTION: the range boxes hidden, on its menu)
         if (!(g.bottom() <= c->parent()->height())) printf("  %s below its row: %d > %d\n", c->type().c_str(), g.bottom(), c->parent()->height());
     }
     CHECK(w->tempoRow->autoBox->isChecked());
@@ -508,7 +508,7 @@ void testTerminal() {
     CHECK(d.shows("song's own"));
     // Shift+T: the tempo lane's row too; Shift+R its range (Max typed: Auto off)
     d.keys({key('T', plat::ModShift, "T")});
-    CHECK(lanes::tempoLaneShown() && d.shows("Tempo  ") && d.shows("(Auto)"));
+    CHECK(lanes::tempoLaneShown() && d.shows("Master - BPM  ") && d.shows("(Auto)"));
     TempoRangeDialog::testRun = [](TempoRangeDialog& dlg) {
         CHECK(dlg.autoBox->isChecked());
         dlg.maxBox->setValue(180);
@@ -520,7 +520,7 @@ void testTerminal() {
     TempoRangeDialog::testRun = nullptr;
     CHECK(t.tempoLaneFixed() && t.tempoLaneLo == 60 && t.tempoLaneHi == 180);
     d.keys({});
-    CHECK(d.shows("Tempo  60-180 BPM") && !d.shows("(Auto)"));
+    CHECK(d.shows("Master - BPM  60-180") && !d.shows("(Auto)"));
     std::string screen = d.screen.lines();
     // F1 lists the keys
     d.keys({key(plat::Key_F1)});

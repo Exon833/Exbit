@@ -79,6 +79,7 @@ public:
     const std::vector<double>& levels() const { return levels_; }
     int channels() const { return channels_; }
     void paint(Painter& p) override;
+    void paintUpright(Painter& p);  // (taller than wide: a column per output, lit from the bottom)
     Point sizeHint() const override { return Point(0, 4); }
     Point minimumSizeHint() const override { return Point(0, 4); }
 

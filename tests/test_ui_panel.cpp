@@ -605,8 +605,9 @@ static void testPanel2() {
     ui::Button* returnAuto = nullptr;
     for (auto* b : findAll<ui::Button>(panel->frames[reverb]))
         if (b->text().empty() && b->isCheckable()) returnAuto = b;
-    CHECK(buttonText(panel->frames[drums], "Auto") && buttonText(panel->frames[drums], "Auto")->width() == 36 && returnAuto &&
-          !buttonText(panel->frames[reverb], "Auto"));
+    // (THE HEADER: a track's automation button is an icon, as the return's; no "Auto" left)
+    CHECK(!buttonText(panel->frames[drums], "Auto") && returnAuto && !buttonText(panel->frames[reverb], "Auto"));
+
     // the delay after the name; the take's row
     bool named = false;
     for (auto* l : findAll<ui::Label>(panel->frames[drums]))
@@ -825,8 +826,11 @@ static void testPanel() {
     CHECK(hasText(texts, "Remove from Rhythm") && !hasText(texts, "Add to group") && !hasText(texts, "Show automation"));
     ui::Menu menu3;
     panel->fillGroupMenu(menu3, group);
-    CHECK(menuTexts(menu3) == std::vector<std::string>({"Rename group…", "Group colour…", "Fold its tracks away", "Add track",
-                                                        "Fold only (no bus)", "Effects…", "Automate a parameter…",
+    std::vector<std::string> texts3 = menuTexts(menu3);  // (its bus's loudness, as the meters had it: said, not compared)
+    texts3.erase(std::remove_if(texts3.begin(), texts3.end(), [](const std::string& t) { return t.rfind("Loudness:", 0) == 0; }),
+                 texts3.end());
+    CHECK(texts3 == std::vector<std::string>({"Rename group…", "Group colour…", "Fold its tracks away", "Add track",
+                                                        "Fold only (no bus)", "Effects…", "Mixer", "Pan… (C)", "Device outputs", "Automate a parameter…",
                                                         "Bus delay…", "Output: Master", "Put in group", "---",
                                                         "Ungroup (the tracks stay)"}));
 

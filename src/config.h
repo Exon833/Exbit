@@ -9,17 +9,17 @@ namespace config {
 constexpr int RULER_H = 24;           // (skin: --ruler-height) time ruler at the top; the CPU monitor uses the same height
 constexpr int TEMPO_LANE_H = 56;     // (skin: --tempo-lane-height) the tempo lane under the ruler (View → Tempo lane)
 constexpr int SIGNATURE_LANE_H = 28; // (skin: --signature-lane-height) the time-signature lane under it (View → Time signature lane)
-constexpr int TRACK_H = 72;           // default lane height
+constexpr int TRACK_H = 48;           // default lane height (the redesign's header row: 47 px and a 1 px gap)
 constexpr int MASTER_FOOTER_H = 14;   // under the master's controls: the update notice
 constexpr int SCOPE_H = 78;            // the master scope (ui/scope_view.h), under them while shown
 constexpr int MASTER_H = TRACK_H + MASTER_FOOTER_H;  // (skin: --master-height) the master lane and its row (pinned to the bottom)
 constexpr int GROUP_H = 52;           // (skin: --group-height) a group's header lane (and its row in the panel)
 constexpr int TAKE_H = 46;            // (skin: --take-height) a take lane (recorded takes shown under their track, for comping)
-constexpr int AUTOMATION_H = 64;      // an automation lane under its track (and its row in the panel)
-constexpr int AUTOMATION_MIN_H = 40, AUTOMATION_MAX_H = 320;
+constexpr int AUTOMATION_H = 29;      // an automation lane under its track (and its row in the panel: 28 px and a gap)
+constexpr int AUTOMATION_MIN_H = 29, AUTOMATION_MAX_H = 320;
 constexpr int AUTOMATION_PAD = 6;     // (skin: --automation-padding) px above and below the curve in an automation lane
 constexpr int AUTOMATION_GRAB_PX = 6; // how close to a point the mouse must be to drag it
-constexpr int MIN_TRACK_H = 60, MAX_TRACK_H = 320;
+constexpr int MIN_TRACK_H = 48, MAX_TRACK_H = 320;
 constexpr int RETURN_H = 96, RETURN_MIN_H = 96;  // a return track's row (lane_panel_return.cpp): its name, then two rows of controls
 constexpr int LANE_EDGE_GRAB_PX = 4;  // how close to a lane's bottom edge the mouse must be to resize it
 constexpr int PANEL_W = 276;          // (skin: --panel-width) right-hand panel with the track buttons

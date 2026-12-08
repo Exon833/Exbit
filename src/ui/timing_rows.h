@@ -1,4 +1,5 @@
-// The rows beside the tempo lane and the time-signature lane (timeline.h), in the right-hand panel under the CPU
+// THE MASTER SECTION (lanes.h): its "Master - BPM" row is the tempo lane's. The rows beside the tempo lane and the
+// time-signature lane (timeline.h), in the right-hand panel under the CPU
 // monitor, as tall as their lanes (so the track rows under them line up) and shown with them:
 //   Tempo      its name, ✕ (hides the lane: View → Tempo lane), and its BPM range: Min, Max and Auto (fitted to the
 //              tempo changes). A view saved with the song (Timing::tempoLaneLo / Hi), not an undo step. Max not
@@ -28,6 +29,7 @@ public:
     void fit();                        // as wide as the panel, as tall as its lane (hidden with it)
     void paint(Painter& p) override;
     void resized() override { fit(); }
+    bool contextMenu(ui::MouseEvent& e) override;  // (the tempo row's: its BPM range, Auto, Minimum…, Maximum…)
 
 private:
     Timeline& timeline_;
