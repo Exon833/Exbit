@@ -144,6 +144,13 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
 
     menuBar = add<ui::MenuBar>();
     transport = add<TransportBar>();
+    setTitleBarInside(true);  // (the title bar is the window's: Exbit's own frame keeps its border only)
+    App::get().ownFramesRefused.connect([this] { transport->arrange(); });
+    transport->spectrum = transport->add<ScopeView>(engine);  // (the master's: the title bar's spectrum and waveform)
+    transport->spectrum->objectName = "spectrum";
+    transport->spectrum->settings.spectrum = true;
+    transport->waveform = transport->add<ScopeView>(engine);
+    transport->waveform->objectName = "waveform";
     scroll = add<TimelineView>();
     timeline = scroll->makeContent<Timeline>(project, engine, scroll);
     wine::setPrefixes(prefs.wineList());  // (Windows plugins: the prefixes they're found in)
@@ -247,7 +254,9 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
     buildEditMenu();
     buildViewMenu();
     buildOptionsMenu();
+    buildPlaybackMenu();
     buildHelpMenu();  // (main_window_help.cpp)
+    buildTitleMenus();
     setUpCommands();  // every menu entry's keys, and the other keys, as the keymap binds them (ui/commands.h)
     connectControls();
     startTimers();
@@ -377,22 +386,26 @@ void MainWindow::buildLayout() {
     caption->setFixedHeight(overview->height());  // same height as the overview
 
     auto* root = ui::vbox(this, 0, 0);
-    menuBar->setSizePolicy(ui::SizePolicy::Expanding, ui::SizePolicy::Fixed);
-    root->addWidget(menuBar);
+    // (the menu bar isn't shown: its menus open from the title bar's ≡ ⚙ 👁; it stays, 0 px and out of the layout,
+    // as the owner of their keyboard shortcuts)
+    menuBar->setGeometry(0, 0, 0, 0);
     transport->setFixedHeight(transport->sizeHint().y);
     transport->hPolicy = ui::SizePolicy::Expanding;
     root->addWidget(transport);
 
-    auto* body = add<ui::Widget>();
+    auto* body = add<ui::Canvas>();
+    body->onResized = [this] { placeExplorerHandle(); };
     auto* row = ui::hbox(body, 0, 0);
     explorerDock = body->add<ExplorerDock>(explorer, [this] { setExplorerVisible(false); });
+    // the splitter lies over the Explorer's right edge (out of the layout: the timeline starts where the Explorer
+    // ends, as the design has it), drawn only as the skin says (the Exbit skin: not at all), dragged as ever
     explorerHandle = body->add<ui::SplitterHandle>(ui::Orientation::Horizontal);
+    explorerHandle->objectName = "explorerSplitter";
     setExplorerWidth(theme::metric("explorer-width", config::EXPLORER_W));
     auto start = std::make_shared<int>(0);
     explorerHandle->pressed.connect([this, start] { *start = explorerWidth; });
     explorerHandle->dragged.connect([this, start](int d) { setExplorerWidth(*start + d); });
     row->addWidget(explorerDock);
-    row->addWidget(explorerHandle);
 
     auto* central = body->add<ui::Widget>();
     central->hPolicy = ui::SizePolicy::Expanding;
@@ -420,8 +433,9 @@ void MainWindow::buildLayout() {
     line->addLayout(std::move(right));
     row->addWidget(central, 1);
     root->addWidget(body, 1);
-    status->setSizePolicy(ui::SizePolicy::Expanding, ui::SizePolicy::Fixed);
-    root->addWidget(status);
+    // (the status bar isn't shown either: the Explorer runs to the bottom, as the design has it; its messages show in
+    // the title bar's middle, TransportBar::showMessage. It stays, 0 px and out of the layout: the log, the hints)
+    status->setGeometry(0, 0, 0, 0);
     fitTimelineFrame();
 }
 
@@ -443,6 +457,13 @@ void MainWindow::setExplorerVisible(bool on) {
     if (explorerAction) explorerAction->checked = on;
 }
 
+// the splitter over the Explorer's right edge (its last 4 px), above it
+void MainWindow::placeExplorerHandle() {
+    if (!explorerHandle || !explorerHandle->parent()) return;
+    explorerHandle->setGeometry(explorerWidth - 4, 0, 4, explorerHandle->parent()->height());
+    explorerHandle->raise();
+}
+
 void MainWindow::setExplorerWidth(int w) {
     explorerChosen = w;
     fitExplorerWidth();
@@ -455,6 +476,7 @@ void MainWindow::fitExplorerWidth() {
     int most = width() > 0 ? width() - lane_panel::panelWidth() - 200 : explorerChosen;
     explorerWidth = std::max(least, std::min(std::max(160, most), explorerChosen));
     explorerDock->setFixedWidth(explorerWidth);
+    placeExplorerHandle();
 }
 
 Point MainWindow::leastSize() const {
@@ -465,7 +487,7 @@ Point MainWindow::leastSize() const {
                      ? std::max(0, explorerWidth - std::max(120, explorerDock->minimumSizeHint().x)) : 0;
     if (excess) {  // (the body that much narrower; the menu bar, transport and status bar as they need)
         auto least = [](const ui::Widget* w) { return std::max(w->minimumSize().x, w->minimumSizeHint().x); };
-        m.x = std::max({least(menuBar), least(transport), least(status), m.x - excess});
+        m.x = std::max({least(transport), m.x - excess});
     }
     return m;
 }
@@ -677,6 +699,26 @@ void MainWindow::historyMoved(bool forward) {
     showStatus((forward ? "Redone" : "Undone") + stepName(!forward, ": "), 3000);
 }
 
+// ≡ → Playback: the transport's controls the title bar doesn't show (Loop, Follow, the grid, Key, Swing, Sync…),
+// filled as it opens; its entries run the transport's commands (their keys shown, rebound with them)
+void MainWindow::buildPlaybackMenu() {
+    ui::Menu* menu = menuBar->addMenu("&Playback");
+    menu->aboutToShow = [this](ui::Menu* m) { transport->fillPlaybackMenu(*m); };
+}
+
+// the title bar's three menus: ≡ (every menu but Options and View, as submenus), ⚙ Options, 👁 View
+void MainWindow::buildTitleMenus() {
+    mainMenu = std::make_unique<ui::Menu>("Menu");
+    for (auto& m : menuBar->menus()) {
+        std::string title = m->title;
+        title.erase(std::remove(title.begin(), title.end(), '&'), title.end());
+        if (title == "Options") transport->menus[1] = m.get();
+        else if (title == "View") transport->menus[2] = m.get();
+        else mainMenu->addMenu(m.get());
+    }
+    transport->menus[0] = mainMenu.get();
+}
+
 void MainWindow::buildViewMenu() {
     ui::Menu* menu = menuBar->addMenu("&View");
     explorerAction = menu->addCheckable("&Explorer", true, [this](bool on) { setExplorerVisible(on); }, "Ctrl+E");
@@ -776,8 +818,8 @@ void MainWindow::buildOptionsMenu() {
             prefs.statusHints = on;
             prefs.save();
             status->followHints(on);
-        })->tooltip = "The status bar at the bottom shows what the control under the mouse does (the first line "
-                      "of its tooltip)";
+        })->tooltip = "The title bar's middle shows what the control under the mouse does (the first line of its "
+                      "tooltip)";
     menu->addCheckable("Screen-reader mode (&terminal)", prefs.screenReader, [this](bool on) {
             prefs.screenReader = on;
             prefs.save();
@@ -907,6 +949,7 @@ void MainWindow::setWindowFrames(bool own) {
     prefs.windowFrames = own ? "own" : "system";
     prefs.save();
     App::get().setOwnFrames(own);
+    transport->arrange();  // (its window buttons: shown with Exbit's own frame only)
 }
 
 bool MainWindow::interfaceSizeFits(int size) {
@@ -915,7 +958,7 @@ bool MainWindow::interfaceSizeFits(int size) {
     Rect screen = App::get().screenAt(App::get().cursorPos());
     if (screen.empty()) return true;
     double across = screen.w * (double)App::get().scale();  // (in screen pixels)
-    int narrowest = std::max(minimumSizeHint().x, transport->narrowestWidth());
+    int narrowest = std::max(minimumSizeHint().x, transport->minimumSizeHint().x);
     return narrowest * size / 100.0 <= across + 1;
 }
 
@@ -1074,8 +1117,7 @@ void MainWindow::restyle() {
     overviewCaption->update();
     overview->forgetImage();  // (its cached image used the old colours)
     overview->refresh();
-    transport->fit();  // (another font: the top bar's controls may be wider or narrower)
-    transport->setFixedHeight(transport->sizeHint().y);  // (and taller or lower: the skin's buttons)
+    transport->setFixedHeight(transport->sizeHint().y);  // (the skin's title row height)
     refreshTimingRows();  // (the skin's lane heights and panel width)
     App::get().repaintAll();
 }
@@ -1382,6 +1424,11 @@ void MainWindow::connectControls() {
     t->recordAction->triggered.connect([this] { recording->toggle(); });
     t->recordButton->rightClicked.connect([this](ui::MouseEvent&) { recording->showSettings(); });
     t->startAction->triggered.connect([this] { goToStart(); });
+    t->stopAction->triggered.connect([this] {  // Stop: the playhead back where Play started (the selection cursor)
+        stop();
+        timeline->seek(timeline->cursor);
+    });
+    t->drawAction->toggled.connect([this](bool on) { timeline->drawTool = on; });
     t->loopAction->toggled.connect([this](bool on) { setLooping(on); });
     timeline->loopChanged.connect([this] { syncLoop(); });
     timeline->loopRangeChosen.connect([this] { setLooping(true); });
@@ -1821,7 +1868,13 @@ void MainWindow::markSaved() {
     savedSnapshot = snapshot();
     plugins->saved();
     std::string name = projectPath.empty() ? "Untitled" : util::baseName(projectPath);
+    showTitle(name);
+}
+
+// the project's name in the window's title (the taskbar's) and the title bar's
+void MainWindow::showTitle(const std::string& name) {
     setTitle(name + " — Exbit");
+    transport->setTitleText(name);
 }
 
 bool MainWindow::hasUnsavedChanges() { return plugins->changed() || !(snapshot() == savedSnapshot); }
@@ -1886,7 +1939,7 @@ bool MainWindow::startFromTemplate(const std::string& path) {
     projectPath.clear();
     project.createdUnixSeconds = (int64_t)std::time(nullptr);  // (a new project: made now, not when the template was)
     markSaved();  // (unchanged until you change it: nothing to ask about)
-    setTitle("Untitled — Exbit");
+    showTitle("Untitled");
     showStatus("New project from the template " + util::stem(path), 5000);
     return true;
 }
@@ -1952,7 +2005,7 @@ void MainWindow::openBackup() {
     if (chosen.empty() || !openProjectFile(chosen)) return;
     projectPath = path;
     savedSnapshot = Json();  // (unsaved: it differs from the project's file)
-    setTitle(util::baseName(path) + " (from a backup) — Exbit");
+    showTitle(util::baseName(path) + " (from a backup)");
     showStatus("Opened the backup " + util::baseName(chosen) + ": save to make it the project again", 10000);
 }
 
@@ -1960,7 +2013,7 @@ void MainWindow::recovered(const std::string& original) {
     projectPath = original;
     savedSnapshot = Json();  // (unsaved: it differs from the file, if there is one)
     std::string name = projectPath.empty() ? "Untitled" : util::baseName(projectPath);
-    setTitle(name + " (recovered) — Exbit");
+    showTitle(name + " (recovered)");
     showStatus("Recovered: save it to keep it (File → Save)", 10000);
 }
 
@@ -2043,6 +2096,7 @@ void MainWindow::onFrame() {
     overview->refresh();
     int64_t shown = engine.playing ? heard : tl->cursor;  // stopped: where Play will start
     transport->setTime((double)shown / engine.sr, project.timing);
+    transport->showMessage(status->shownText(), status->permanentText());  // (the status bar's: shown in the title's place)
     std::vector<float> masterPeaks;
     std::map<const Track*, std::vector<float>> trackPeaks, meanSquares;
     engine.metering->takePeaks(masterPeaks, trackPeaks, &meanSquares);  // also queues audio for LUFS
@@ -2106,6 +2160,7 @@ void MainWindow::onCpuTimer() {
     double cur = 0, avg = 0;
     if (engine.isOpen() && engine.cpu.read(config::CPU_AVERAGE_SECONDS, cur, avg)) load = std::make_pair(cur, avg);
     cpuMonitor->showLoad(load, engine.cpu.late);
+    transport->cpu->show(cur, avg, engine.cpu.late, load.has_value());
     feedDiscordPresence(load ? load->second : -1);
     {  // each track's share of a core (the monitor's tooltip; the rows' bars: Options → CPU per track)
         std::vector<const Track*> known;

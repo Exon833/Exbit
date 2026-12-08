@@ -30,6 +30,7 @@
 #include "platform/platform.h"
 #include "core/folder_migration.h"
 #include "core/old_name.h"
+#include "core/util.h"
 #include "gfx/svg.h"
 
 #include <algorithm>
@@ -1278,6 +1279,15 @@ void XWindow::readFrameExtents() {
     std::vector<long> e = readLongs(win_, S().a.NET_FRAME_EXTENTS, XA_CARDINAL);
     if (e.size() >= 4)
         for (int i = 0; i < 4; i++) frame_[i] = e[i];
+    // (left, right, top, bottom) a top taller than a border while asked for none: the window manager put its title
+    // bar on all the same
+    if (e.size() >= 4 && !opts_.decorated && !opts_.popup && !opts_.offscreen && e[2] > e[0] + 4) {
+        util::debugf("x11: the window manager framed an undecorated window (_NET_FRAME_EXTENTS %ld %ld %ld %ld)\n", e[0],
+                     e[1], e[2], e[3]);
+        Event ev;
+        ev.type = Event::FrameRefused;
+        emit(ev);
+    }
 }
 
 void XWindow::updatePosition() {

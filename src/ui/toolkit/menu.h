@@ -46,6 +46,7 @@ public:
                          const std::string& shortcut = "");
     Action* addSeparator();
     Menu* addMenu(const std::string& title);       // a submenu (owned)
+    Action* addMenu(Menu* shown);                  // an entry opening a menu owned elsewhere (the title bar's ≡: File…)
     Action* addSection(const std::string& text);   // a disabled, bold heading ("Recently tweaked")
     void clear();
     bool isEmpty() const { return actions_.empty(); }

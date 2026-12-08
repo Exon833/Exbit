@@ -503,6 +503,10 @@ public:
     // frame or none, as App::ownFrames says (and the window is one that can have one), and its sizes from the
     // stylesheets again (App::repaintAll, after a skin change): its inside keeps its size
     void updateFrame();
+    // its own widgets are its title bar (the main window's title row, which forwards presses on its empty room to
+    // titleBar()): the frame's TitleBar kept hidden, only its border drawn around the window
+    void setTitleBarInside(bool on);
+    bool titleBarInside() const { return titleBarInside_; }
     // the frame's buttons and menu (and the platform's: the window manager's own do the same)
     void minimizeWindow();                 // to the taskbar
     void setWindowMaximized(bool on);      // as big as the screen allows, or back
@@ -588,6 +592,7 @@ private:
     int shapeRadii_[4] = {-1, -1, -1, -1};  // the corner radii last given to the native window (device px)
     void updateShape();                // its corners cut round as its frame's style says (isFramed, not maximized)
     std::unique_ptr<TitleBar> titleBar_;
+    bool titleBarInside_ = false;      // (setTitleBarInside)
     bool maximizedHeadless_ = false, minimizedHeadless_ = false;  // (no native window: what was asked)
     int edgeHover_ = 0;                // the resize band's edges under the pointer (plat::Edge flags)
     struct FrameDrag {
@@ -707,6 +712,7 @@ public:
     // border drawn as the skin says) or by the window manager. Applied to every window at once. Frames are only
     // drawn with a display: windows without one (tests) have none, unless setFramesWhenHeadless(true).
     void setOwnFrames(bool on);
+    Signal<> ownFramesRefused;  // the window manager drew its title bar over an undecorated window: frames turned off
     bool ownFrames() const { return ownFrames_; }
     bool framesDrawn() const { return ownFrames_ && (!headless_ || headlessFrames_); }
     void setFramesWhenHeadless(bool on);  // (tests: frames on without a display; every window at once)

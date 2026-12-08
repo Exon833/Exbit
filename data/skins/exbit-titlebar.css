@@ -1,0 +1,61 @@
+/* The title bar (src/ui/transport_bar.h) in the Exbit skin: the design's greys (docs/research/redesign-plan.md,
+   Exbit-Style.svg). No accent colour. Its places and sizes are the program's (transport_bar::PLACES); default.css gives
+   the icons' sizes. exbit.css @imports this file first, so its own rules come later: every selector here names its
+   element's #id, to stay the more specific. */
+
+Transport#Transport { background-color: #1a1a1a; border-width: 0; padding: 0; }
+
+/* the icons: ≡ ⚙ 👁 ✎ dim grey, the playback ones white, the window's light grey; no button face behind them */
+IconButton#menu, IconButton#options, IconButton#view, IconButton#draw, IconButton#play, IconButton#pause,
+IconButton#record, IconButton#stop, IconButton#minimise, IconButton#maximise, IconButton#close {
+    background-color: transparent;
+    border-width: 0;
+    box-shadow: none;
+}
+IconButton#menu::icon, IconButton#options::icon, IconButton#view::icon, IconButton#draw::icon { color: #4d4d4d; }
+IconButton#menu:hover::icon, IconButton#options:hover::icon, IconButton#view:hover::icon, IconButton#draw:hover::icon,
+IconButton#draw:checked::icon { color: #e6e6e6; }
+IconButton#play::icon, IconButton#pause::icon, IconButton#record::icon, IconButton#stop::icon { color: #ffffff; }
+IconButton#minimise::icon, IconButton#maximise::icon, IconButton#close::icon { color: #e6e6e6; }
+IconButton#minimise:hover::icon, IconButton#maximise:hover::icon, IconButton#close:hover::icon { color: #ffffff; }
+
+/* the metronome toggle: a #333 box, its bar #ccc (dimmer while the metronome is off) */
+MetronomeToggle#metronome { background-color: #333333; border-radius: 2px; }
+MetronomeToggle#metronome::bar { color: #cccccc; width: 3px; height: 10px; }
+
+/* the time signature "4 │ 4", the tempo, the position, the time: #333 boxes, white 12 px text */
+TitleField#signature, TitleField#bpm, TitleField#position, TitleField#time {
+    background-color: #333333;
+    color: #ffffff;
+    font-size: 12px;
+    border-radius: 2px;
+    padding-left: 5px;
+}
+TitleField#signature::divider { background-color: #4d4d4d; width: 2px; }
+TitleField#bpm { border-radius: 2px 0 0 2px; }
+TitleField#time { padding-left: 3px; }
+Button#tap {
+    background-color: #4d4d4d;
+    color: #ffffff;
+    font-size: 8px;
+    border-width: 0;
+    border-radius: 0 2px 2px 0;
+    padding: 0;
+    box-shadow: none;
+}
+
+Label#title { color: #e6e6e6; font-size: 12px; }
+
+/* the master's spectrum and waveform: #333 boxes, a white trace (a flat line when silent) */
+Scope#spectrum, Scope#waveform { background-color: #333333; border-width: 0; border-radius: 2px; }
+Scope#spectrum::trace, Scope#waveform::trace { color: #ffffff; stroke-width: 0.75px; }
+
+/* "CPU %" and its bar: #ccc on #333 */
+TitleCpu#cpu { color: #ffffff; font-size: 9.6px; }
+TitleCpu#cpu::track { background-color: #333333; }
+TitleCpu#cpu::bar { background-color: #cccccc; }
+
+/* the splitter over the Explorer's right edge: no line (the design has none), still dragged (its ↔ cursor) */
+SplitterHandle#explorerSplitter, SplitterHandle#explorerSplitter:hover, SplitterHandle#explorerSplitter:pressed {
+    color: transparent;
+}

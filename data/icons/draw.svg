@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Draw tool (pencil): cut from the user's design (Exbit-Style.svg), its paths unchanged, moved to 0,0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10.756 10.756">
+  <polygon points="8.435,0 10.33,1.715 4.161,8.532 2.266,6.818" fill="#4d4d4d"/>
+  <polygon points="1.572,7.585 3.467,9.3 0.426,10.756" fill="#4d4d4d"/>
+</svg>

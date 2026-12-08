@@ -1,4 +1,4 @@
-// The top bar (transport_bar.py).
+// The title bar (transport_bar.h).
 #include "ui/transport_bar.h"
 
 #include "audio/midi_effects.h"
@@ -14,6 +14,8 @@
 #include "platform/platform.h"
 #include "ui/commands.h"
 #include "ui/formatting.h"
+#include "ui/metronome_turn.h"
+#include "ui/scope_view.h"
 #include "ui/theme.h"
 #include "ui/toolkit/style.h"
 #include "ui/track_dialogs.h"
@@ -73,8 +75,6 @@ std::string iconFolder;
 
 std::string iconDir() { return iconFolder.empty() ? plat::dataDir() + "/icons" : iconFolder; }
 
-int timeW() { return std::max(0, theme::metric("transport-time-width", TIME_W)); }
-
 const Image& tinted(const std::string& name, Color color, int px) {
     // (icon, colour, px) -> image, or an empty one if its file is missing
     static std::map<std::tuple<std::string, uint32_t, int>, Image> cache;
@@ -125,6 +125,7 @@ void drawFittedGlyph(Painter& p, const Rect& box, const std::string& glyph, Font
 IconButton::IconButton(const std::string& icon, const std::string& glyph) : icon_(icon), glyph_(glyph) {
     setStyle(ui::Button::Style::Tool);
     setStyleType("IconButton");
+    objectName = icon;  // (#play, #menu…: each its own colour and size in the skins)
     int px = theme::metric("transport-button-size", config::TRANSPORT_BUTTON_PX);
     setFixedSize(px, px);
 }
@@ -135,11 +136,12 @@ void IconButton::setIcon(const std::string& icon, const std::string& glyph) {
     update();
 }
 
+// the skin's button, then its icon in the middle (::icon's color and width)
 void IconButton::paint(Painter& p) {
-    ui::Button::paint(p);  // the skin's button only (it has no text): the icon is drawn below
-    // (IconButton::icon in its states: :checked, :disabled…; it repaints only when they change)
-    Color color = ui::style::foreground(computedStyle("icon"));
-    int px = std::max(1, theme::metric("transport-icon-size", config::TRANSPORT_ICON_PX));
+    ui::Button::paint(p);  // the skin's button only (it has no text)
+    const css::Style& iconStyle = computedStyle("icon");
+    Color color = ui::style::foreground(iconStyle);
+    int px = std::max(1, ui::style::px(iconStyle, "width", theme::metric("transport-icon-size", config::TRANSPORT_ICON_PX)));
     const Image& img = transport_bar::tinted(icon_, color, px);
     if (!img.empty()) {
         p.drawImage(Point((width() - px) / 2, (height() - px) / 2), img);
@@ -149,31 +151,136 @@ void IconButton::paint(Painter& p) {
 }
 
 // ============================================================================================
+// the title bar's places, texts and fields
+// ============================================================================================
+
+namespace transport_bar {
+
+// (measured from Exbit-Style.svg: each icon's box as data/icons has it cut, each field's box)
+const std::vector<Place> PLACES = {
+    {"menu", 4.64, 4.16, 16.28, 16.28, false},        {"options", 26.12, 4.5, 15.61, 15.61, false},
+    {"view", 47.4, 4.04, 16.55, 16.55, false},     {"draw", 69.22, 6.44, 10.76, 10.76, false},
+    {"play", 295.01, 6.08, 10.79, 10.79, false},     {"record", 310.88, 5.69, 11.57, 11.57, false},
+    {"stop", 328.15, 5.55, 11.57, 11.57, false},    {"metronome", 369.57, 4.19, 14.65, 14.64, false},
+    {"signature", 389.45, 4.12, 31.21, 14.64, false}, {"bpm", 426.36, 4.33, 52.85, 14.64, false},
+    {"tap", 479.21, 4.32, 22.01, 14.64, false},     {"position", 531.08, 4.38, 51.04, 14.64, false},
+    {"time", 593.82, 4.42, 52.85, 14.64, false},    {"spectrum", 1549.21, 4.52, 72.48, 15.18, true},
+    {"waveform", 1627.39, 4.52, 50.25, 15.18, true}, {"cpu", 1682.58, 4.5, 163.84, 15, true},
+    {"minimise", 1854.92, 10.43, 13.52, 13.52, true}, {"maximise", 1877.13, 5.44, 13.52, 13.52, true},
+    {"close", 1900.33, 5.54, 13.52, 13.52, true},
+};
+
+// (rounded to whole pixels; the right group keeps its distance from the right edge)
+Rect placeAt(const Place& place, int width) {
+    int x = (int)std::lround(place.x), w = (int)std::lround(place.x + place.w) - x;
+    if (place.fromRight) x = width - (int)std::lround(DESIGN_WIDTH - place.x);
+    int y = (int)std::lround(place.y);
+    return Rect(x, y, w, (int)std::lround(place.y + place.h) - y);
+}
+
+// mm:ss:mmm
+std::string clockText(double seconds) {
+    long long ms = std::llround(std::max(0.0, seconds) * 1000);
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%03lld", ms / 60000, ms / 1000 % 60, ms % 1000);
+    return buf;
+}
+
+// bar . beat . part
+std::string positionText(double seconds, const Timing& timing) {
+    int bar = 1, beat = 1, part = 1;
+    timing.position(std::max(0.0, seconds), bar, beat, part);
+    return std::to_string(bar) + " . " + std::to_string(beat) + " . " + std::to_string(part);
+}
+
+}  // namespace transport_bar
+
+TitleField::TitleField(const std::string& name, const std::string& tip) {
+    setStyleType("TitleField");
+    objectName = name;
+    setToolTip(tip);
+    setFocusPolicy(ui::FocusPolicy::None);
+}
+
+void TitleField::setParts(const std::vector<std::string>& texts) {
+    if (texts == parts) return;
+    parts = texts;
+    update();
+}
+
+// which of its parts is under p (two: the left or right half)
+int TitleField::partAt(Point p) const { return parts.size() > 1 && p.x >= width() / 2 ? 1 : 0; }
+
+// its box; one text (left-aligned after padding-left, or centred), or two halves with ::divider between
+void TitleField::paint(Painter& p) {
+    const css::Style& st = computedStyle();
+    ui::style::box(p, rect(), st);
+    Color color = ui::style::foreground(st);
+    int count = std::max(1, (int)parts.size());
+    int dividerW = count > 1 ? std::max(0, ui::style::px(computedStyle("divider"), "width", 2)) : 0;
+    int partW = (width() - dividerW) / count;
+    if (dividerW) p.fillRect(Rect(partW, 0, width() - 2 * partW, height()), ui::style::color(computedStyle("divider"), "background-color"));
+    int padding = count > 1 ? 0 : ui::style::px(st, "padding-left", 0);
+    for (int i = 0; i < (int)parts.size(); i++) {
+        Rect box(i * (width() - partW) + padding, 0, partW - padding, height());
+        Font f = ui::style::font(st, theme::uiFont());
+        float textW = f.width(parts[i]);
+        if (textW > box.w - 1) f = f.withPixelSize(f.pixelSize() * (box.w - 1) / textW);  // (a wider font: shrunk to fit)
+        int align = (count > 1 || padding == 0 ? AlignHCenter : AlignLeft) | AlignVCenter;
+        ui::style::text(p, box, align, parts[i], f, color);
+    }
+}
+
+bool TitleField::mousePress(ui::MouseEvent& e) {
+    if (e.button == plat::LeftButton && edit) edit(partAt(e.pos));
+    return true;
+}
+
+bool TitleField::wheel(ui::WheelEvent& e) {
+    if (!stepped || e.dy == 0) return false;
+    stepped(partAt(e.pos), e.dy > 0 ? 1 : -1);
+    return true;
+}
+
+TitleCpu::TitleCpu() {
+    setStyleType("TitleCpu");
+    objectName = "cpu";
+    setToolTip("The audio thread's load: no audio running");
+}
+
+void TitleCpu::show(double current, double average, int late, bool running) {
+    char tip[160];
+    if (running)
+        std::snprintf(tip, sizeof tip, "The audio thread's load: %.0f %% now, %.0f %% on average; %d late buffer%s since Play",
+                      current * 100, average * 100, late, late == 1 ? "" : "s");
+    setToolTip(running ? tip : "The audio thread's load: no audio running");
+    double shown = running ? std::clamp(average, 0.0, 1.0) : 0;
+    if (shown == load) return;
+    load = shown;
+    update();
+}
+
+// "CPU %", then the bar (as tall as ::track's height, rounded) filled as far as the load
+void TitleCpu::paint(Painter& p) {
+    const css::Style& st = computedStyle();
+    Font f = ui::style::font(st, theme::uiFont());
+    std::string label = "CPU %";
+    int labelW = (int)std::ceil(f.width(label)) + std::max(0, ui::style::px(st, "column-gap", 4));
+    ui::style::text(p, Rect(0, 0, labelW, height()), AlignLeft | AlignVCenter, label, f, ui::style::foreground(st));
+    const css::Style& track = computedStyle("track");
+    int left = std::max(labelW, ui::style::px(track, "margin-left", labelW)), barH = std::max(1, ui::style::px(track, "height", 7));
+    RectF room((float)left, (height() - barH) / 2.0f, (float)std::max(0, width() - left), (float)barH);
+    p.fillRoundedRect(room, barH / 2.0f, ui::style::color(track, "background-color", theme::c("base")));
+    if (load > 0)
+        p.fillRoundedRect(RectF(room.x, room.y, std::max((float)barH, (float)(room.w * load)), room.h), barH / 2.0f,
+                          ui::style::color(computedStyle("bar"), "background-color", theme::c("button_text")));
+}
+
+// ============================================================================================
 // TransportBar
 // ============================================================================================
 
 namespace {
-// InstantPopup without the toolkit's menu indicator (the stylesheet hides it: the text has its ▾)
-void openMenuOnClick(ui::Button* b, ui::Menu* menu) {
-    b->clicked.connect([b, menu] {
-        Point g = b->mapToGlobal(Point(0, 0));
-        menu->execBelow(Rect(g.x, g.y, b->width(), b->height()), b);
-    });
-}
-
-// a plain upright line between groups of controls (the stylesheet's QFrame#separator)
-ui::Widget* separator(ui::Widget* parent) {
-    auto* line = parent->add<ui::Separator>(ui::Orientation::Vertical);
-    line->objectName = "separator";
-    line->setFixedWidth(theme::metric("transport-separator-width", 7));  // (the line is 1 px: the margins take the rest)
-    return line;
-}
-
-ui::HBox* partLayout(ui::Widget* holder, int spacing) {
-    ui::HBox* row = ui::hbox(holder, 0, spacing);
-    return row;
-}
-
 std::string g(double v) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%g", v);
@@ -184,57 +291,25 @@ std::string g(double v) {
 TransportBar::TransportBar() {
     objectName = "Transport";
     setStyleType("Transport");
-    left_ = add<ui::Widget>();
-    middle_ = add<ui::Widget>();
-    right_ = add<ui::Widget>();
-    int spacing = std::max(0, ui::style::px(computedStyle(), "column-gap", 2));  // (between its controls)
-    ui::HBox* left = partLayout(left_, spacing);
-    partLayout(middle_, spacing);
-    ui::HBox* right = partLayout(right_, spacing);
-
-    // (each action's text is for menus, its icon text for its button)
-    addFileAction = button(left_, "Add file…", "Add file");
-    addFileAction->setToolTip("Add audio or MIDI files (Ctrl+I)");
-    addFileAction->setShortcut("Ctrl+I");
-    // (the track actions keep their shortcuts and commands, but their buttons are never shown: tracks are added from
-    // the track panel's right-click menu, LanePanel::fillAddMenu)
-    addAudioTrackAction = button(left_, "Audio track", "+ Audio");
-    addAudioTrackAction->setShortcut("Ctrl+T");
-    addAudioTrackAction->setToolTip("Add an audio track (Ctrl+T)");
-    addMidiTrackAction = button(left_, "MIDI track", "+ MIDI");
-    addMidiTrackAction->setShortcut("Ctrl+Shift+T");
-    addMidiTrackAction->setToolTip("Add a MIDI track (Ctrl+Shift+T)");
-    addReturnTrackAction = button(left_, "Return track", "+ Return");
-    addReturnTrackAction->setShortcut("Ctrl+Alt+T");
-    addReturnTrackAction->setToolTip("Add a return track (Ctrl+Alt+T): effects (a reverb, a delay) the other tracks "
-                                     "share, each sending it as much as you like (→ on their rows)");
-    for (auto* a : {addAudioTrackAction.get(), addMidiTrackAction.get(), addReturnTrackAction.get()}) a->button->hide();
-    keyButton = menuButton(left_, "Key \xe2\x96\xbe", &keyMenu,
-                           "The song's key and scale (a MIDI clip can have its own): the MIDI editor shades the notes "
-                           "outside it and can snap to it. Detect suggests keys from the notes");
-    keyMenu->aboutToShow = [this](ui::Menu* m) {
-        m->clear();
-        if (fillKeyMenu) fillKeyMenu(*m);
-    };
-    keyButton->show();
-    swingButton = menuButton(left_, "Swing \xe2\x96\xbe", &swingMenu,
-                             "Swing for the whole song: the off-beat 8ths or 16ths of every MIDI clip come later "
-                             "(0 %: straight). A track, or a Steps row, can have its own");
-    swingMenu->aboutToShow = [this](ui::Menu* m) {
-        m->clear();
-        if (fillSwingMenu) fillSwingMenu(*m);
-    };
-    swingButton->show();
-    syncButton = menuButton(left_, "Sync ▾", &syncMenu,
-                            "What the transport follows: Internal (its own), MIDI clock (an input with Clock in, Options "
-                            "→ MIDI ports…) or JACK's transport (both ways)");
-    syncMenu->aboutToShow = [this](ui::Menu* m) {
-        m->clear();
-        if (fillSyncMenu) fillSyncMenu(*m);
-    };
-    syncButton->show();
-    left->addStretch(1);
-
+    // ≡ ⚙ 👁: their menus (the main window's) under them; ✎ the draw tool
+    menuAction = iconButton("Menu", "menu", "≡");
+    menuAction->setToolTip("The main menu: File, Edit, Playback, Help");
+    optionsAction = iconButton("Options", "options", "⚙");
+    optionsAction->setToolTip("Options: audio, MIDI, skins, window frames…");
+    viewAction = iconButton("View", "view", "👁");
+    viewAction->setToolTip("View: the Explorer, the lanes, the command palette…");
+    for (int i = 0; i < 3; i++) {
+        TransportAction* a = i == 0 ? menuAction.get() : i == 1 ? optionsAction.get() : viewAction.get();
+        a->triggered.connect([this, i, a] {
+            if (!menus[i]) return;
+            Point g = a->button->mapToGlobal(Point(0, 0));
+            menus[i]->execBelow(Rect(g.x, g.y, a->button->width(), a->button->height()), a->button);
+        });
+    }
+    drawAction = iconButton("Draw tool", "draw", "✎");
+    drawAction->setCheckable(true);
+    drawAction->setToolTip("The draw tool: a click on an empty spot of a MIDI track makes a clip there, on an "
+                           "automation lane a point (as a double-click does)");
     playAction = iconButton("Play", "play", "▶");
     playAction->setShortcut("Space");
     playAction->setToolTip("Play (Space), from the selection cursor");
@@ -244,102 +319,102 @@ TransportBar::TransportBar() {
                              "stop. Right-click for the input and a count-in");
     recordButton = static_cast<IconButton*>(recordAction->button);
     recordButton->setProperty("toggle", "record");  // red while recording
-    startAction = iconButton("Start", "return_to_start", "⏮");
-    startAction->setShortcut("Home");
-    startAction->setToolTip("Back to the start (Home): both cursors to 0 s");
-    loopAction = iconButton("Loop", "loop", "⟲");
+    stopAction = iconButton("Stop", "stop", "■");
+    stopAction->setToolTip("Stop, the playhead back to the selection cursor");
+    for (auto* action : {playAction.get(), stopAction.get()})  // also from the plugins (FX) windows
+        action->setShortcutContext(ui::ShortcutScope::ApplicationWide);
+    playButton = static_cast<IconButton*>(playAction->button);
+    metronome = add<MetronomeToggle>();
+    // the window's own buttons (shown while it has Exbit's frame)
+    minimiseAction = iconButton("Minimise", "minimise", "_");
+    maximiseAction = iconButton("Maximise", "maximise", "□");
+    closeAction = iconButton("Close", "close", "✕");
+    minimiseAction->triggered.connect([this] { window()->minimizeWindow(); });
+    maximiseAction->triggered.connect([this] { window()->setWindowMaximized(!window()->isWindowMaximized()); });
+    closeAction->triggered.connect([this] { window()->close(); });  // (as the window manager's ✕: it asks first)
+
+    // hidden: their actions and keys stay (≡ → Playback has them)
+    addFileAction = hiddenButton("Add file…");
+    addFileAction->setToolTip("Add audio or MIDI files (Ctrl+I)");
+    addFileAction->setShortcut("Ctrl+I");
+    addAudioTrackAction = hiddenButton("Audio track");
+    addAudioTrackAction->setShortcut("Ctrl+T");
+    addMidiTrackAction = hiddenButton("MIDI track");
+    addMidiTrackAction->setShortcut("Ctrl+Shift+T");
+    addReturnTrackAction = hiddenButton("Return track");
+    addReturnTrackAction->setShortcut("Ctrl+Alt+T");
+    startAction = hiddenButton("Back to the start");
+    startAction->setShortcut("Home", ui::ShortcutScope::ApplicationWide);
+    loopAction = hiddenButton("Loop");
     loopAction->setCheckable(true);
     loopAction->setShortcut("L");
-    loopAction->setToolTip("Loop playback (L): from the loop range's end back to its start. Turning it on "
-                           "with a time range selected loops that range; drag the ends of the band on the "
-                           "ruler to change it");
-    for (auto* action : {playAction.get(), startAction.get()})  // also from the plugins (FX) windows
-        action->setShortcutContext(ui::ShortcutScope::ApplicationWide);
-    followAction = iconButton("Follow", "follow", "⇥");
+    followAction = hiddenButton("Follow the playhead");
     followAction->setCheckable(true);
     followAction->setCheckedSilently(true);
     followAction->setShortcut("F");
-    followAction->setToolTip("Keep the playhead in view during playback (F)");
-    keysAction = iconButton("Computer keyboard", "keyboard", "⌨");
+    keysAction = hiddenButton("Computer keyboard");
     keysAction->setCheckable(true);
     keysAction->setShortcut("Ctrl+K", ui::ShortcutScope::ApplicationWide);  // (from the MIDI editor too)
-    keysAction->setToolTip("Play the selected MIDI track (or every track whose keyboard focus toggle is lit) on the "
-                           "computer keyboard (Ctrl+K): A S D F G H J K L are white keys from C, W E T Y U O P black keys; Z / X octave down / up, C / V velocity down / up. "
-                           "While on, those letters play notes instead of their shortcuts");
-    captureAction = iconButton("Capture", "capture", "⤓");
+    captureAction = hiddenButton("Capture");
     captureAction->setShortcut("Ctrl+Alt+R", ui::ShortcutScope::ApplicationWide);
-    captureAction->setToolTip("Capture (Ctrl+Alt+R): turn what you just played on a MIDI keyboard or the computer "
-                              "keyboard into a clip on the selected MIDI track, even though you weren't recording");
-    playButton = middleButtons[0];
-
-    right->addStretch(1);
-    timeLabel = right_->add<ui::Label>();
-    timeLabel->objectName = "time";  // the skin's numbers font
-    timeLabel->setMinimumWidth(transport_bar::timeW());
-    timeLabel->setAlignment(AlignCenter);
-    right->addWidget(timeLabel);
-    timeSeparator = separator(right_);
-    right->addWidget(timeSeparator);
     buildTimingControls();
-    moreButton = menuButton(right_, "»", &moreMenu, "More: the controls there's no room for on the bar");
-    moreMenu->aboutToShow = [this](ui::Menu* m) { fillMoreMenu(*m); };
-    buildFitting();
+    showWindowButtons();
 }
 
 TransportBar::~TransportBar() = default;
 
-std::unique_ptr<TransportAction> TransportBar::button(ui::Widget* part, const std::string& text, const std::string& shortText) {
-    auto* b = part->add<ui::Button>(shortText.empty() ? text : shortText);
-    b->setStyle(ui::Button::Style::Tool);
-    b->setProperty("autoRaise", "true");
-    b->setFocusPolicy(ui::FocusPolicy::None);
-    static_cast<ui::HBox*>(part->layout())->addWidget(b);
-    auto action = std::make_unique<TransportAction>(b, text);
-    action->iconText = shortText;
-    action->shortcutOwner = this;  // (its shortcut works while the button is hidden too)
-    return action;
-}
-
-ui::Button* TransportBar::menuButton(ui::Widget* part, const std::string& text, ui::Menu** menu, const std::string& tip) {
-    // a toolbar-style button opening a menu; hidden until fit shows it
-    auto* b = part->add<ui::Button>(text);
-    b->setStyle(ui::Button::Style::Tool);
-    b->setProperty("autoRaise", "true");
-    b->setFocusPolicy(ui::FocusPolicy::None);
-    b->setToolTip(tip);
-    *menu = widgets::ownedMenu(b);
-    openMenuOnClick(b, *menu);
+// a button never shown: the action's keys and menu entry are what is left of it
+std::unique_ptr<TransportAction> TransportBar::hiddenButton(const std::string& text) {
+    auto* b = add<ui::Button>(text);
     b->hide();
-    static_cast<ui::HBox*>(part->layout())->addWidget(b);
-    return b;
+    auto action = std::make_unique<TransportAction>(b, text);
+    action->shortcutOwner = this;  // (its shortcut works while the button is hidden)
+    return action;
 }
 
 std::unique_ptr<TransportAction> TransportBar::iconButton(const std::string& text, const std::string& icon,
                                                           const std::string& glyph) {
-    auto* b = middle_->add<IconButton>(icon, glyph);
+    auto* b = add<IconButton>(icon, glyph);
     b->setProperty("autoRaise", "true");
     b->setFocusPolicy(ui::FocusPolicy::None);
-    static_cast<ui::HBox*>(middle_->layout())->addWidget(b);
-    middleButtons.push_back(b);
     auto action = std::make_unique<TransportAction>(b, text);
-    action->shortcutOwner = this;  // (its shortcut works while the button is hidden too)
+    action->shortcutOwner = this;
     return action;
 }
 
 void TransportBar::buildTimingControls() {
-    auto* right = static_cast<ui::HBox*>(right_->layout());
-    bpmBox = right_->add<ui::SpinBox>();
-    bpmBox->objectName = "bpm";  // (the skin's numbers font)
+    // (hidden) the boxes the main window listens to; the fields below set them
+    bpmBox = add<ui::SpinBox>();
     bpmBox->setRange(config::MIN_BPM, config::MAX_BPM);
     bpmBox->setDecimals(2);
-    bpmBox->setSuffix(" BPM");
-    bpmBox->setKeyboardTracking(false);  // apply typed tempos on Enter, not at every digit
-    bpmBox->setToolTip("Tempo in beats (quarter notes) per minute");
-    right->addWidget(bpmBox);
+    bpmBox->setKeyboardTracking(false);
+    signatureBox = add<ui::SpinBox>();
+    signatureBox->setRange(1, config::MAX_BEATS_PER_BAR);
+    unitBox = add<ui::ComboBox>();
+    for (int den : {1, 2, 4, 8, 16, 32}) unitBox->addItem(std::to_string(den), den);
+    unitBox->setCurrentIndexSilently(unitBox->findData(4));
+    for (ui::Widget* w : std::initializer_list<ui::Widget*>{bpmBox, signatureBox, unitBox}) w->hide();
+    metronomeAction = hiddenButton("Metronome");
+    metronomeButton = metronomeAction->button;
+    metronomeAction->setCheckable(true);
+    metronomeAction->setShortcut("Ctrl+M");
+    metronomeButton->toggled.connect([this](bool on) { metronome->setOn(on); });
+    metronome->toggled = [this] { metronomeAction->trigger(); };
+    metronome->rightClicked = [this](ui::MouseEvent& e) { metronomeButton->rightClicked.emit(e); };
+    signatureField = add<TitleField>("signature", "Time signature: beats per bar │ the note a beat is. Click to type "
+                                                  "it (7/8, 6/8, 3/4…); the wheel changes the number under it");
+    signatureField->stepped = [this](int part, int step) {
+        if (part == 0) signatureBox->setValue(signatureBox->value() + step);
+        else unitBox->setCurrentIndex(std::clamp(unitBox->currentIndex() + step, 0, unitBox->count() - 1));
+    };
+    signatureField->edit = [this](int) { askSignature(); };
+    bpmField = add<TitleField>("bpm", "Tempo in beats (quarter notes) per minute. Click to type it; the wheel changes it "
+                                      "by 1");
+    bpmField->stepped = [this](int, int step) { bpmBox->setValue(std::round(bpmBox->value()) + step); };
+    bpmField->edit = [this](int) { askTempo(); };
     // Tap counts on the button's press (the moment of the tap), not its click; T presses it too
-    tapButton = right_->add<ui::Button>("Tap");
-    tapButton->setStyle(ui::Button::Style::Tool);
-    tapButton->setProperty("autoRaise", "true");
+    tapButton = add<ui::Button>("TAP");
+    tapButton->objectName = "tap";
     tapButton->setFocusPolicy(ui::FocusPolicy::None);
     tapButton->setToolTip("Tap tempo (T): click in time with the music, at least twice; the BPM follows "
                           "the average of your last " + std::to_string(config::TAP_COUNT) + " taps. A pause of " +
@@ -349,194 +424,33 @@ void TransportBar::buildTimingControls() {
         tapButton->released.emit();
         tapButton->clicked.emit();
     });
-    right->addWidget(tapButton);
-    metronomeAction = button(right_, "Metronome", "Metronome");
-    metronomeButton = metronomeAction->button;
-    metronomeAction->setCheckable(true);
-    metronomeAction->setShortcut("Ctrl+M");
-    metronomeAction->setToolTip("Metronome on/off while playing (Ctrl+M). Right-click for its sounds");
-    metronomeButton->setProperty("accent", "true");  // lit in the skin's accent colour when on
-    signatureBox = right_->add<ui::SpinBox>();
-    signatureBox->setRange(1, config::MAX_BEATS_PER_BAR);
-    signatureBox->setSuffix(" /");
-    signatureBox->setKeyboardTracking(false);
-    signatureBox->setToolTip("Time signature: beats per bar");
-    right->addWidget(signatureBox);
-    unitBox = right_->add<ui::ComboBox>();
-    for (int den : {1, 2, 4, 8, 16, 32}) unitBox->addItem(std::to_string(den), den);
-    unitBox->setCurrentIndexSilently(unitBox->findData(4));
-    unitBox->setWheelEnabled(false);
-    unitBox->setToolTip("Time signature: the note a beat is (4 a quarter, 8 an eighth: 6/8 is six eighths a bar)");
-    right->addWidget(unitBox);
-    for (ui::SpinBox* box : {bpmBox, signatureBox}) {  // only take the keyboard when clicked
-        box->setFocusPolicy(ui::FocusPolicy::Click);
-        if (box->editor()) box->editor()->setFocusPolicy(ui::FocusPolicy::Click);
-    }
-    beatsAction = button(right_, "♩ Beats", "♩ Beats");
+    positionField = add<TitleField>("position", "Where the playhead is: bar . beat . part");
+    timeField = add<TitleField>("time", "Where the playhead is: minutes : seconds : milliseconds");
+    titleLabel = add<ui::Label>();
+    titleLabel->objectName = "title";
+    titleLabel->setAlignment(AlignCenter);
+    titleLabel->setElide(true);
+    titleLabel->setText("Exbit - " + projectName_);
+    cpu = add<TitleCpu>();
+    beatsAction = hiddenButton("Bars and beats");
     beatsAction->setCheckable(true);
-    beatsButton = beatsAction->button;
     beatsAction->setShortcut("B");
     beatsAction->setToolTip("Edit in bars and beats (B): bar ruler and grid, clicks snap to the grid "
                             "(hold Alt to place freely). Off: minutes and seconds");
-    thirdsAction = button(right_, "⅓ Thirds", "⅓ Thirds");
+    thirdsAction = hiddenButton("Triplets (thirds)");
     thirdsAction->setCheckable(true);
-    thirdsButton = thirdsAction->button;
     thirdsAction->setShortcut("3");
-    thirdsAction->setToolTip("Divide the grid in thirds: triplets (3)");
-    // the grid: fixed or following the zoom, and snapping (its menu is filled from the timing shown last)
-    gridButton = right_->add<ui::Button>("Grid auto ▾");
-    gridButton->setStyle(ui::Button::Style::Tool);
-    gridButton->setProperty("autoRaise", "true");
-    gridButton->setFocusPolicy(ui::FocusPolicy::None);
-    gridButton->setToolTip("The grid clicks and drags snap to: fixed (1/16, 1/8…) whatever the zoom, or following the "
-                           "zoom; and snapping on or off.\nCtrl+1 / Ctrl+2: finer / coarser, Ctrl+5: fixed or following "
-                           "the zoom, Ctrl+4: snapping on / off (Alt does the opposite for one drag)");
-    gridMenu = widgets::ownedMenu(gridButton);
-    openMenuOnClick(gridButton, gridMenu);
-    gridMenu->aboutToShow = [this](ui::Menu* m) {
-        m->clear();
-        if (timing_) transport_bar::fillGridMenu(*m, *timing_, [this](const GridChange& c) { if (onGridChange) onGridChange(c); });
-    };
-    right->addWidget(gridButton);
     for (auto [name, keys] : {std::pair<const char*, const char*>{"finer", "Ctrl+1"}, {"coarser", "Ctrl+2"},
                               {"snap", "Ctrl+4"}, {"fixed", "Ctrl+5"}})  // (from the MIDI editor too)
         gridActions[name] = std::make_unique<KeyAction>(this, keys, ui::ShortcutScope::ApplicationWide);
 }
 
-// --- fitting the bar to its width ----------------------------------------------------------
-
-namespace {
-// the narrowest a layout makes `w` (as Qt's qSmartMinSize does)
-int minWidth(const ui::Widget* w) {
-    if (w->minimumSize().x > 0) return std::min(w->minimumSize().x, w->maximumSize().x);
-    int hint = w->minimumSizeHint().x;
-    if (w->hPolicy == ui::SizePolicy::Fixed) hint = std::max(hint, w->sizeHint().x);
-    return std::max(0, std::min(hint, w->maximumSize().x));
-}
-}  // namespace
-
-void TransportBar::buildFitting() {
-    // The steps fit takes, in order, while the bar is short of room. The first LOSSLESS keep every
-    // control on the bar; each later one hides a control (the least needed first) into the » menu.
-    auto hide = [](std::vector<ui::Widget*> widgets) {
-        return [widgets](bool on) {
-            for (auto* w : widgets) w->setVisible(!on);
-        };
-    };
-    auto compact = [this](bool on) {
-        compactTime = on;
-        sizeTimeLabel();
-    };
-    auto shortLabel = [this](bool on) {
-        beatsAction->setIconText(on ? "♩" : "♩ Beats");
-        thirdsAction->setIconText(on ? "⅓" : "⅓ Thirds");
-        metronomeAction->setIconText(on ? "Metro" : "Metronome");
-        shortLabels = on;
-        showGridName();
-    };
-    // middle buttons: play, record, start, loop, follow, keys, capture
-    auto icon = [this](int i) { return static_cast<ui::Widget*>(middleButtons[i]); };
-    steps_ = {compact, shortLabel,
-              hide({icon(6)}), hide({syncButton}), hide({swingButton}), hide({keyButton}), hide({icon(5)}), hide({icon(4)}),
-              hide({thirdsButton}), hide({gridButton}), hide({beatsButton}),
-              hide({signatureBox, unitBox}), hide({tapButton}), hide({metronomeButton}),
-              hide({timeLabel, timeSeparator}), hide({icon(3)}),
-              hide({icon(2)}), hide({addFileAction->button}), hide({bpmBox}),
-              hide({icon(1)}), hide({icon(0)})};
-}
-
-void TransportBar::apply(int lvl) {
-    for (int i = 0; i < (int)steps_.size(); ++i) steps_[i](i < lvl);
-    moreButton->setVisible(lvl > LOSSLESS);
-}
-
-int TransportBar::needed() const {
-    int total = 0;
-    for (ui::Widget* part : {left_, middle_, right_}) {
-        int count = 0, sum = 0;
-        for (auto& child : part->children()) {
-            ui::Widget* w = child.get();
-            if (!w->isVisible()) continue;
-            sum += minWidth(w);
-            ++count;
-        }
-        int spacing = part->layout() ? part->layout()->spacing : 0;
-        total += sum + spacing * std::max(0, count - 1);
-    }
-    return total;
-}
-
-std::vector<int> TransportBar::measure(int width) {
-    apply(0);
-    std::vector<int> needs{needed()};
-    for (int lvl = 1; lvl <= (int)steps_.size(); ++lvl) {
-        if (lvl > LOSSLESS && needs.back() <= width) break;
-        steps_[lvl - 1](true);
-        moreButton->setVisible(lvl > LOSSLESS);
-        needs.push_back(needed());
-    }
-    return needs;
-}
-
-void TransportBar::fit() {
-    if (fitting_ || steps_.empty()) return;
-    fitting_ = true;
-    int width = std::max(0, this->width() - frame().w());  // (inside the toolbar's border and padding)
-    std::vector<int> needs = measure(width);
-    int found = (int)needs.size() - 1;
-    for (int i = 0; i < (int)needs.size(); ++i)
-        if (needs[i] <= width) {
-            found = i;
-            break;
-        }
-    level = found;
-    apply(level);
-    fitting_ = false;
-    if ((int)needs.size() > LOSSLESS && needs[LOSSLESS] != narrowest_) {
-        narrowest_ = needs[LOSSLESS];
-        updateGeometry();  // the window's narrowest changes with it
-    }
-}
-
-int TransportBar::narrowestWidth() {
-    if (narrowest_ < 0 && !fitting_ && !steps_.empty()) {
-        fitting_ = true;
-        narrowest_ = measure()[LOSSLESS];
-        apply(level);
-        fitting_ = false;
-    }
-    return std::max(0, narrowest_);
-}
-
-Point TransportBar::minimumSizeHint() const {
-    int w = const_cast<TransportBar*>(this)->narrowestWidth();
-    return Point(w + frame().w(), sizeHint().y);
-}
-
-void TransportBar::sizeTimeLabel() {
-    // TIME_W, or (short of room) enough for a few minutes or bars
-    int width = transport_bar::timeW();
-    if (compactTime) {
-        std::string sample = beatsShown ? "88.8.8   8:88.888" : "88:88.888";
-        width = (int)std::ceil(timeLabel->font().width(sample)) + 12;
-    }
-    timeLabel->setMinimumWidth(std::min(width, transport_bar::timeW()));
-}
-
-void TransportBar::showGridName() {
-    // "Grid 1/16 ▾" (just "1/16 ▾" with the short labels), or "No snap ▾"
-    if (gridName.empty()) gridButton->setText("No snap ▾");
-    else gridButton->setText(shortLabels ? gridName + " ▾" : "Grid " + gridName + " ▾");
-}
-
-void TransportBar::fillMoreMenu(ui::Menu& menu) {
+void TransportBar::fillPlaybackMenu(ui::Menu& menu) {
     menu.clear();
     auto addAction = [&menu](TransportAction* a) {
         ui::Action* item = menu.addAction(a->text, [a] { a->trigger(); }, a->shortcut().text());
-        if (a->isCheckable()) {
-            item->checkable = true;
-            item->checked = a->isChecked();
-        }
+        item->checkable = a->isCheckable();
+        item->checked = a->isChecked();
         item->setEnabled(a->isEnabled());
     };
     auto rightClick = [](ui::Button* b) {
@@ -546,50 +460,26 @@ void TransportBar::fillMoreMenu(ui::Menu& menu) {
             b->rightClicked.emit(e);  // (its right-click: the main window opens the settings)
         };
     };
-    if (!addFileAction->button->isVisible()) {
-        addAction(addFileAction.get());
-        menu.addSeparator();
-    }
-    TransportAction* middle[] = {playAction.get(), recordAction.get(), startAction.get(), loopAction.get(),
-                                 followAction.get(), keysAction.get(), captureAction.get()};
-    for (auto* a : middle) {
-        if (a->button->isVisible()) continue;
-        addAction(a);
-        if (a == recordAction.get()) menu.addAction("Recording settings…", rightClick(recordButton));
-    }
-    if (!bpmBox->isVisible()) {
-        menu.addSeparator();
-        char buf[48];
-        std::snprintf(buf, sizeof buf, "%.2f BPM", bpmBox->value());
-        menu.addAction(std::string("Tempo: ") + buf + "…", [this] { askTempo(); });
-    }
-    if (!tapButton->isVisible()) menu.addAction("Tap tempo", [this] { tapButton->pressed.emit(); }, "T");
-    if (!metronomeButton->isVisible()) {
-        addAction(metronomeAction.get());
-        menu.addAction("Metronome sounds…", rightClick(metronomeButton));
-    }
-    if (!signatureBox->isVisible())
-        menu.addAction("Time signature: " + std::to_string(signatureBox->intValue()) + " / " + unitBox->currentText() + "…",
-                       [this] { askSignature(); });
-    if (!beatsButton->isVisible()) {
-        menu.addSeparator();
-        addAction(beatsAction.get());
-    }
-    if (!thirdsButton->isVisible()) addAction(thirdsAction.get());
-    for (auto [b, title, fill] : {std::make_tuple(keyButton, "Key", &fillKeyMenu),
-                                  std::make_tuple(swingButton, "Swing", &fillSwingMenu),
-                                  std::make_tuple(syncButton, "Sync", &fillSyncMenu)})
-        if (!b->isVisible() && *fill) {
-            if (title == std::string("Key")) menu.addSeparator();
-            std::string text = b->text();  // ("Key: C major ▾": its name, without the ▾)
-            if (text.size() > 4 && text.compare(text.size() - 4, 4, " \xe2\x96\xbe") == 0) text.resize(text.size() - 4);
-            (*fill)(*menu.addMenu(text));
-        }
-    if (!gridButton->isVisible() && timing_) {
-        ui::Menu* grid = menu.addMenu(gridName.empty() ? "Grid: no snap" : "Grid: " + gridName);
+    for (TransportAction* a : {startAction.get(), loopAction.get(), followAction.get()}) addAction(a);
+    menu.addAction("Recording settings…", rightClick(recordButton));
+    menu.addSeparator();
+    addAction(metronomeAction.get());
+    menu.addAction("Metronome sounds…", rightClick(metronomeButton));
+    menu.addAction("Tempo…", [this] { askTempo(); });
+    menu.addAction("Time signature…", [this] { askSignature(); });
+    menu.addSeparator();
+    addAction(beatsAction.get());
+    addAction(thirdsAction.get());
+    if (timing_) {
+        ui::Menu* grid = menu.addMenu("Grid");
         transport_bar::fillGridMenu(*grid, *timing_, [this](const GridChange& c) { if (onGridChange) onGridChange(c); });
-        if (!menu.actions().empty()) menu.actions().back()->setEnabled(gridButton->isEnabled());
+        menu.actions().back()->setEnabled(timing_->beats);
     }
+    menu.addSeparator();
+    std::pair<const std::string*, std::function<void(ui::Menu&)>*> songMenus[] = {
+        {&keyText, &fillKeyMenu}, {&swingText, &fillSwingMenu}, {&syncText, &fillSyncMenu}};
+    for (auto& [title, fill] : songMenus)
+        if (*fill) (*fill)(*menu.addMenu(*title));
 }
 
 void TransportBar::askTempo() {
@@ -652,13 +542,13 @@ void TransportBar::registerCommands(commands::Registry& r) {
         {addFileAction.get(), "Add file…"},        {addAudioTrackAction.get(), "Add an audio track"},
         {addMidiTrackAction.get(), "Add a MIDI track"}, {addReturnTrackAction.get(), "Add a return track"},
         {playAction.get(), "Play"},                {recordAction.get(), "Record"},
+        {stopAction.get(), "Stop"},                {drawAction.get(), "Draw tool"},
         {startAction.get(), "Back to the start"},  {loopAction.get(), "Loop"},
         {followAction.get(), "Follow the playhead"}, {keysAction.get(), "Computer keyboard"},
         {captureAction.get(), "Capture"},          {metronomeAction.get(), "Metronome"},
         {beatsAction.get(), "Bars and beats"},     {thirdsAction.get(), "Triplets (thirds)"},
     };
     for (auto& [a, name] : actions) {
-        if (!a) continue;
         commands::KeyCommand c;
         c.id = std::string("Transport/") + name;
         c.name = name;
@@ -709,28 +599,16 @@ void TransportBar::showTiming(const Timing& timing) {
     thirdsAction->setCheckedSilently(timing.thirds);
     loopAction->setCheckedSilently(timing.looping);
     thirdsAction->setEnabled(timing.beats);
-    gridButton->setEnabled(timing.beats);
-    std::string name = "auto";
-    if (timing.fixedStep()) {
-        name = timing.gridName();
-        size_t at = name.find(" triplets");
-        if (at != std::string::npos) name.replace(at, 9, "T");
-    }
-    gridName = timing.snapOn ? name : "";
-    showGridName();
-    std::string scale = timing.scale.empty() ? std::string()
-                        : std::string(midi_effects::KEYS[((timing.key % 12) + 12) % 12]) + " " +
-                              (timing.scale == "Major" ? "major" : timing.scale == "Minor" ? "minor" : timing.scale);
-    keyButton->setText(scale.empty() ? "Key \xe2\x96\xbe" : "Key: " + scale + " \xe2\x96\xbe");
+    signatureField->setParts({std::to_string(timing.beatsPerBar), std::to_string(timing.beatUnit)});
+    char bpm[32];
+    std::snprintf(bpm, sizeof bpm, "%s BPM", g(std::round(timing.bpm * 100) / 100).c_str());
+    bpmField->setParts({bpm});
+    keyText = timing.scale.empty() ? "Key"
+                                   : std::string("Key: ") + midi_effects::KEYS[((timing.key % 12) + 12) % 12] + " " +
+                                         (timing.scale == "Major" ? "major" : timing.scale == "Minor" ? "minor" : timing.scale);
     char swing[48];
-    std::snprintf(swing, sizeof swing, "Swing %g %%%s \xe2\x96\xbe", std::round(timing.swing * 10) / 10,
-                  timing.swingGrid ? "" : " 8ths");
-    swingButton->setText(timing.swing > 0 ? swing : "Swing \xe2\x96\xbe");
-    if (timing.beats != beatsShown) {
-        beatsShown = timing.beats;
-        sizeTimeLabel();
-    }
-    fit();  // (the grid's name and the time display may need more or less room now)
+    std::snprintf(swing, sizeof swing, "Swing %g %%%s", std::round(timing.swing * 10) / 10, timing.swingGrid ? "" : " 8ths");
+    swingText = timing.swing > 0 ? swing : "Swing";
 }
 
 void TransportBar::setRecording(bool on) {
@@ -740,6 +618,8 @@ void TransportBar::setRecording(bool on) {
 }
 
 void TransportBar::setPlaying(bool playing) {
+    playing_ = playing;
+    if (!playing) metronome->stopped();
     playAction->setText(playing ? "Pause" : "Play");
     playAction->setToolTip(playing ? "Pause (Space)" : "Play (Space), from the selection cursor");
     if (playing) playButton->setIcon("pause", "⏸");
@@ -747,68 +627,105 @@ void TransportBar::setPlaying(bool playing) {
 }
 
 void TransportBar::setTime(double seconds, const Timing& timing) {
-    std::string text = fmt::time(seconds);
-    timeLabel->setText(timing.beats ? fmt::bars(seconds, timing) + "   " + text : text);
+    positionField->setParts({transport_bar::positionText(seconds, timing)});
+    timeField->setParts({transport_bar::clockText(seconds)});
+    metronome->setOn(metronomeAction->isChecked());
+    if (playing_) metronome->follow(seconds, timing, ui::App::get().now());
 }
 
-// --- the toolbar ---------------------------------------------------------------------------
-
-// its border and padding together (default.css: padding 2px, the line under it a 1 px border)
-ui::style::Insets TransportBar::frame() const {
-    const css::Style& st = computedStyle();
-    ui::style::Insets b = ui::style::insets(st, "border-width"), p = ui::style::insets(st, "padding");
-    return {b.left + p.left, b.top + p.top, b.right + p.right, b.bottom + p.bottom};
+void TransportBar::setTitleText(const std::string& projectName) {
+    projectName_ = projectName;
+    message_ = "?";  // (shown afresh)
+    showMessage("", kept_);
 }
 
-Point TransportBar::sizeHint() const {
-    int h = 0, w = 0;
-    for (ui::Widget* part : {left_, middle_, right_}) {
-        Point s = part->layout() ? part->layout()->sizeHint() : part->sizeHint();
-        h = std::max(h, s.y);
-        w += s.x;
-    }
-    ui::style::Insets f = frame();
-    return Point(w + f.w(), h + f.h());
-}
-
-void TransportBar::resized() {
-    fit();
+void TransportBar::showMessage(const std::string& message, const std::string& kept) {
+    if (message == message_ && kept == kept_) return;
+    message_ = message;
+    kept_ = kept;
+    std::string title = "Exbit - " + projectName_;
+    titleLabel->setText(message.empty() ? title : message);
+    titleLabel->setToolTip(message.empty() ? (kept.empty() ? title : title + "\n" + kept) : message);
     arrange();
 }
 
-void TransportBar::arrange() {
-    // the left and right parts are equally wide, so the middle is centred; when they don't fit
-    // beside it that way, each keeps its own width and the middle goes between them
-    ui::style::Insets f = frame();
-    const int PAD = f.left, TOP = f.top;
-    int W = width() - f.w(), H = height() - f.h();
-    auto hint = [](ui::Widget* part) { return part->layout() ? part->layout()->sizeHint().x : 0; };
-    int lw = hint(left_), mw = hint(middle_), rw = hint(right_);
-    int side = (W - mw) / 2;
-    int lx, mx, rx, lwid, rwid;
-    if (lw <= side && rw <= side) {
-        lwid = side;
-        rwid = W - mw - side;
-        lx = PAD;
-        mx = PAD + side;
-        rx = mx + mw;
-    } else {
-        int spare = std::max(0, W - lw - mw - rw);
-        lwid = lw + spare / 2;
-        rwid = rw + spare - spare / 2;
-        // keep the middle as close to the centre as the sides allow
-        int want = PAD + side;
-        mx = std::max(PAD + lw, std::min(want, PAD + W - rw - mw));
-        lwid = mx - PAD;
-        rwid = std::max(0, PAD + W - (mx + mw));
-        lx = PAD;
-        rx = mx + mw;
-    }
-    left_->setGeometry(lx, TOP, std::max(0, lwid), H);
-    middle_->setGeometry(mx, TOP, mw, H);
-    right_->setGeometry(rx, TOP, std::max(0, rwid), H);
+void TransportBar::showWindowButtons() {
+    ui::Window* w = window();
+    bool framed = w && w->isFramed() && w->titleBarInside();
+    for (auto* a : {minimiseAction.get(), maximiseAction.get(), closeAction.get()}) a->button->setVisible(framed);
 }
 
-void TransportBar::paint(Painter& p) {
-    ui::style::box(p, rect(), computedStyle());  // (its background, and the line under it: its border)
+// --- the bar ---------------------------------------------------------------------------------
+
+void TransportBar::paint(Painter& p) { ui::style::box(p, rect(), computedStyle()); }
+
+Point TransportBar::sizeHint() const { return minimumSizeHint(); }
+
+Point TransportBar::minimumSizeHint() const {
+    // the left group (to the time's end) and the window's three buttons
+    const auto& places = transport_bar::PLACES;
+    auto find = [&](const char* name) {
+        for (auto& p : places)
+            if (std::string(p.name) == name) return p;
+        return places[0];
+    };
+    int left = transport_bar::placeAt(find("time"), 0).right() + 8;
+    int right = (int)std::lround(transport_bar::DESIGN_WIDTH - find("minimise").x);
+    return Point(left + right, theme::metric("title-row-height", (int)std::lround(transport_bar::DESIGN_HEIGHT)));
 }
+
+void TransportBar::arrange() {
+    showWindowButtons();
+    int W = width();
+    std::map<std::string, ui::Widget*> widgets = {
+        {"menu", menuAction->button},   {"options", optionsAction->button}, {"view", viewAction->button},
+        {"draw", drawAction->button},   {"play", playButton},               {"record", recordButton},
+        {"stop", stopAction->button},   {"metronome", metronome},           {"signature", signatureField},
+        {"bpm", bpmField},              {"tap", tapButton},                 {"position", positionField},
+        {"time", timeField},            {"spectrum", spectrum},             {"waveform", waveform},
+        {"cpu", cpu},                   {"minimise", minimiseAction->button}, {"maximise", maximiseAction->button},
+        {"close", closeAction->button},
+    };
+    int leftEnd = 0, rightStart = W;  // (where the left group ends, where the shown part of the right one starts)
+    for (const auto& place : transport_bar::PLACES) {
+        ui::Widget* w = widgets[place.name];
+        if (!w) continue;
+        Rect r = transport_bar::placeAt(place, W);
+        w->setFixedSize(r.w, r.h);
+        w->setGeometry(r);
+        if (!place.fromRight) leftEnd = std::max(leftEnd, r.right());
+    }
+    // too narrow: the spectrum, the waveform and the CPU bar give way (in that order), never over the left group
+    const int GAP = 8;
+    for (const char* name : {"minimise", "cpu", "waveform", "spectrum"}) {
+        ui::Widget* w = widgets[name];
+        if (!w) continue;
+        bool fits = w->geometry().x >= leftEnd + GAP;
+        if (std::string(name) != "minimise") w->setVisible(fits);
+        if (fits && w->isVisible()) rightStart = std::min(rightStart, w->geometry().x);
+    }
+    // the title (or a message) in the window's middle, else in the middle of the room between the groups; a long
+    // message cut short (…) to that room
+    int titleW = std::min((int)std::ceil(titleLabel->font().width(titleLabel->text())) + 4, rightStart - leftEnd - 2 * GAP);
+    Rect title(W / 2 - titleW / 2, 0, titleW, height());
+    if (title.x < leftEnd + GAP || title.right() > rightStart - GAP) title.x = (leftEnd + rightStart - titleW) / 2;
+    titleLabel->setGeometry(title);
+    titleLabel->setVisible(title.x >= leftEnd + GAP && title.right() <= rightStart - GAP);
+}
+
+// a press on the bar itself (not on a control) goes to the window's frame title bar (hidden: this row is the title
+// bar), placed where it has no button: it moves the window, a double click maximises, a right-click its menu
+bool TransportBar::toFrame(ui::MouseEvent& e, bool (ui::Widget::*handler)(ui::MouseEvent&)) {
+    ui::Window* w = window();
+    ui::Widget* frameBar = w && w->isFramed() && w->titleBarInside() ? (ui::Widget*)w->titleBar() : nullptr;
+    if (!frameBar) return false;
+    ui::MouseEvent moved = e;
+    moved.pos = Point(-1, -1);  // (none of its parts: the bar's empty room)
+    return (frameBar->*handler)(moved);
+}
+
+bool TransportBar::mousePress(ui::MouseEvent& e) { return toFrame(e, &ui::Widget::mousePress); }
+bool TransportBar::mouseMove(ui::MouseEvent& e) { return toFrame(e, &ui::Widget::mouseMove); }
+bool TransportBar::mouseRelease(ui::MouseEvent& e) { return toFrame(e, &ui::Widget::mouseRelease); }
+bool TransportBar::mouseDoubleClick(ui::MouseEvent& e) { return toFrame(e, &ui::Widget::mouseDoubleClick); }
+bool TransportBar::contextMenu(ui::MouseEvent& e) { return toFrame(e, &ui::Widget::contextMenu); }

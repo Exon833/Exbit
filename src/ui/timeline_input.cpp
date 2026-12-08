@@ -264,6 +264,11 @@ bool Timeline::mousePress(ui::MouseEvent& e) {
     }
     auto lane = laneAt(pos.y);
     currentAutomation = lane && lane->automation ? lane->automation : nullptr;
+    // the draw tool: a click on an empty spot does what a double-click there does (a MIDI track's: a new clip; an
+    // automation lane's: a new point)
+    if (drawTool && !clip && lane && !lane->take && !lane->group &&
+        (lane->automation ? pointAt(*lane, pos) < 0 : lane->track && lane->track->kind == Kind::Midi))
+        return mouseDoubleClick(e);
     // an automation lane: a point grabbed, Ctrl on a segment bends it; anywhere else (or with Shift) a click only
     // selects: a time range of its curve. Points are added by a double-click (mouseDoubleClick).
     bool grabs = lane && lane->automation && !(e.mods & plat::ModShift) &&

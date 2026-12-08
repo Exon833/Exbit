@@ -1,34 +1,35 @@
-// The top bar (transport_bar.py): file/track buttons, the playback buttons (centred), time display,
-// tempo, metronome and grid. (The audio driver and device are chosen in Options → Audio properties…)
+// The title bar (transport_bar.py's successor): ONE row across the top of the main window, in place of the menu bar,
+// the toolbar and the window manager's title bar. Left to right, as the design (docs/research/redesign-plan.md) places
+// them at 1920 px:
 //
-// The playback buttons are square, each showing an icon from the program's data folder
-// (plat::dataDir() + "/icons/<name>.svg"), drawn in the skin's text colour for the button's state
-// (accent_text when on, disabled_text when off limits), so they follow skin changes at once; their
-// names are in their tooltips. A button whose icon file is missing shows a symbol instead (Loop has
-// no icon yet: ⟲).
+//   ≡ the main menu (File, Edit, Playback, Help as submenus) · ⚙ Options · 👁 View · ✎ the timeline's draw tool ·
+//   ▶ Play · ● Record · ■ Stop · the metronome toggle (its bar turns on every beat: ui/metronome_turn.h) ·
+//   the time signature "4 │ 4" · "120 BPM" and TAP · the position "1 . 1 . 1" · the time "00:00:000" ·
+//   "Exbit - <project>" centred · the master's spectrum and waveform (ScopeViews) · "CPU %" and its bar ·
+//   minimise, maximise, close.
 //
-// When the window is too narrow for all of it (a tiling desktop can make it narrower than its
-// minimum, e.g. half a screen), the bar fits itself instead of letting controls overlap (fit): first
-// the time display takes less room and some labels get short (♩, ⅓, Metro); the window can't be made narrower than that by hand
-// (minimumSizeHint). Narrower still (only a tiling desktop does that), the least needed controls go,
-// one by one, into a "»" menu at the right end, which has them all. Their keyboard shortcuts keep
-// working whether they're shown or not.
+// The left group keeps its place from the left edge, the right group from the right edge, the title the window's
+// middle; when the window is too narrow for all of it, the spectrum, the waveform, the CPU bar and then the title
+// give way (in that order), never overlapping the controls.
 //
-// It only creates the controls; the main window connects them to the timeline and engine.
+// IT IS THE WINDOW'S TITLE BAR when the window has Exbit's own frame (Options → Window frames: Exbit's own; the main
+// window's frame keeps its border only, Window::setTitleBarInside): a press on its empty room moves the window (the
+// window manager does, so it snaps and tiles: _NET_WM_MOVERESIZE, or Windows' own caption drag), a double click
+// maximises or restores it, a right-click shows the window's menu; its own minimise, maximise and close buttons.
+// With the system's frame those three are hidden (the window manager's title bar has them).
 //
-// THE MAIN WINDOW (the successor's additions): addReturnTrackAction (Ctrl+Alt+T) → addTrack(Return);
-// keysAction (⌨, Ctrl+K, checkable) toggled → the computer keyboard; captureAction (Ctrl+Alt+R) →
-// capture; metronomeAction is the metronome button's action (its toggled = metronomeButton->toggled);
-// gridActions["finer" / "coarser" / "snap" / "fixed"] (Ctrl+1 / 2 / 4 / 5, application-wide) →
-// change_grid; onGridChange: the Grid ▾ menu's choices (the bar fills that menu from the timing it was
-// last shown, transport_bar::fillGridMenu); showTiming() after any change of the grid. The » menu's
-// "Recording settings…" / "Metronome sounds…" emit recordButton / metronomeButton->rightClicked.
+// The old toolbar's controls the design leaves out (Back to the start, Loop, Follow, the computer keyboard, Capture,
+// Add file, Bars and beats, Triplets, the grid, Key, Swing, Sync, the recording and metronome settings) keep their
+// actions and keyboard shortcuts here (their buttons hidden), and are in the menus: ≡ → Playback (fillPlaybackMenu),
+// File → Add audio or MIDI file, Edit → Capture, Options → Computer keyboard; and the command palette.
 //
-// Styled as Transport (default.css; its #id is #Transport): its box (background-color; the line under it is
-// its border), padding (around its three parts) and column-gap (between its controls). IconButton (a
-// ToolButton): ::icon's color is the icon's in the button's states (:checked, :disabled…). :root's
-// --transport-button-size and --transport-icon-size (the playback buttons and their icons),
-// --transport-time-width (the time display's room) and --transport-separator-width (around the upright lines).
+// THE MAIN WINDOW connects the actions (as before) and sets menus[] (the ≡, ⚙ and 👁 menus), the scopes, the title
+// (setTitleText), the load (showCpu). setTime() every frame follows the beat while playing (the metronome's turn).
+//
+// Styled as Transport (its box: the bar's background), IconButton (::icon: color, width = the icon's size; #menu,
+// #options, #view, #draw, #play, #record, #stop, #minimise, #maximise, #close), MetronomeToggle, TitleField (#signature
+// ::divider, #bpm, #position, #time), Button#tap, Label#title, Scope#spectrum / #waveform, TitleCpu (::track, ::bar):
+// default.css gives every skin its look from its variables; data/skins/exbit-titlebar.css the design's greys.
 #pragma once
 #include <functional>
 #include <map>
@@ -44,6 +45,8 @@
 namespace commands {
 class Registry;
 }
+class MetronomeToggle;
+class ScopeView;
 
 // The part of a QAction the bar needs: a button in the bar plus its keyboard shortcut.
 // triggered: clicked or its shortcut pressed (a checkable one is toggled first: toggled(on)).
@@ -51,7 +54,7 @@ class TransportAction {
 public:
     TransportAction(ui::Button* button, const std::string& text);
     ~TransportAction();
-    ui::Button* button;                       // the button showing it
+    ui::Button* button;                       // the button showing it (hidden for the controls the design leaves out)
     std::string text;                         // (the action's name; an IconButton shows it only in its tooltip)
     void setText(const std::string& t);
     void setToolTip(const std::string& t) { button->setToolTip(t); }
@@ -87,19 +90,33 @@ private:
 };
 
 namespace transport_bar {
-constexpr int TIME_W = 200;  // the time display's width, with room to spare (less when the bar is short of room)
 extern std::string iconFolder;  // "" = the program's own: plat::dataDir() + "/icons" (tests set another)
 std::string iconDir();
-int timeW();  // TIME_W as the stylesheets set it (--transport-time-width)
 // icons/<name>.svg drawn px pixels square in `color`; an empty image without the file (cached)
 const Image& tinted(const std::string& name, Color color, int px);
 // a stand-in glyph (no icon file) drawn so its ink's larger side is px and its ink is in the box's middle: the
 // symbols' fonts draw ▶ ⌨ ⟲ at unlike sizes and offsets
 void drawFittedGlyph(Painter& p, const Rect& box, const std::string& glyph, Font font, Color color, int px);
+// "00:00:000": minutes, seconds, milliseconds (the title bar's time)
+std::string clockText(double seconds);
+// "1 . 1 . 1": bar, beat, part (the title bar's position)
+std::string positionText(double seconds, const Timing& timing);
+
+// where an element of the title bar is at 1920 px wide, from the design (Exbit-Style.svg, in its own pixels)
+struct Place {
+    const char* name;
+    double x, y, w, h;
+    bool fromRight;  // kept as far from the right edge as at 1920 (else from the left)
+};
+extern const std::vector<Place> PLACES;  // menu, options, view, draw, play, record, stop, metronome, signature, bpm,
+                                         // tap, position, time, spectrum, waveform, cpu, minimise, maximise, close
+constexpr double DESIGN_WIDTH = 1920, DESIGN_HEIGHT = 24.598;
+Rect placeAt(const Place& place, int width);  // its rect in a bar `width` wide
 }  // namespace transport_bar
 
-// A square playback button showing icons/<icon>.svg (or `glyph` without the file) in the skin's text
-// colour for its state; its action's text and shortcut are only in its tooltip.
+// A square button showing icons/<icon>.svg (or `glyph` without the file) in the skin's colour for its state
+// (IconButton::icon: color; width: the icon's size, else --transport-icon-size); its action's text and shortcut are
+// only in its tooltip.
 class IconButton : public ui::Button {
 public:
     IconButton(const std::string& icon, const std::string& glyph);
@@ -128,7 +145,7 @@ private:
     std::unique_ptr<ui::Shortcut> shortcut_;
 };
 
-// What the Grid ▾ menu chose (main_window.py's change_grid arguments)
+// What the Grid menu chose (main_window.py's change_grid arguments)
 struct GridChange {
     enum What { Grid, Snap, Finer, Coarser, Follow } what = Grid;
     double grid = 0;    // Grid: the fixed step in beats (0: it follows the zoom)
@@ -136,99 +153,112 @@ struct GridChange {
 };
 
 namespace transport_bar {
-// The Grid ▾ button's menu (main_window.py's fill_grid_menu): following the zoom, the fixed steps,
-// snapping, finer / coarser; choose(change) for the one chosen.
+// The Grid menu (main_window.py's fill_grid_menu): following the zoom, the fixed steps, snapping, finer / coarser;
+// choose(change) for the one chosen.
 void fillGridMenu(ui::Menu& menu, const Timing& timing, const std::function<void(const GridChange&)>& choose);
 }  // namespace transport_bar
 
-// Three parts: Add file and the song's Key, Swing and Sync on the left (tracks are added from the track panel's
-// right-click menu, LanePanel::fillAddMenu: the add-track actions below keep their shortcuts Ctrl+T, Ctrl+Shift+T,
-// Ctrl+Alt+T and their commands, but have no button on the bar), the playback buttons in the middle of the
-// window (kept there whatever the window's width, as long as everything fits), and the time,
-// tempo, metronome and grid on the right.
+// A box showing a value (the tempo, the time signature's two numbers, the position, the time): the wheel steps it
+// (stepped(part, +1 / -1): part 0, or 1 for the signature's right number), a click types it (edit(part)). Its text
+// shrinks to fit the box if the font is wider than the design's. Styled as TitleField (box, color, font,
+// padding-left: where a left-aligned text starts; text-align: left or center) and ::divider (between two parts).
+class TitleField : public ui::Widget {
+public:
+    TitleField(const std::string& name, const std::string& tip);
+    std::vector<std::string> parts;                // one text, or two side by side (the signature: "4", "4")
+    std::function<void(int part, int step)> stepped;
+    std::function<void(int part)> edit;
+    void setParts(const std::vector<std::string>& texts);
+    void paint(Painter& p) override;
+    bool mousePress(ui::MouseEvent& e) override;
+    bool wheel(ui::WheelEvent& e) override;
+
+private:
+    int partAt(Point p) const;
+};
+
+// The load of the audio thread: "CPU %" and a bar as full as the average load (its tooltip: the numbers, the late
+// buffers). Styled as TitleCpu (color, font), ::track (the bar's room: background-color) and ::bar (the load).
+class TitleCpu : public ui::Widget {
+public:
+    TitleCpu();
+    double load = 0;  // the average load, 0..1 (none: 0)
+    void show(double current, double average, int late, bool running);
+    void paint(Painter& p) override;
+};
+
 class TransportBar : public ui::Widget {
 public:
     TransportBar();
     ~TransportBar() override;
-    std::unique_ptr<TransportAction> addFileAction, addAudioTrackAction, addMidiTrackAction, addReturnTrackAction;
-    std::unique_ptr<TransportAction> playAction, recordAction, startAction, loopAction, followAction;
-    std::unique_ptr<TransportAction> keysAction, captureAction;  // ⌨ the computer keyboard (Ctrl+K), Capture (Ctrl+Alt+R)
-    std::unique_ptr<TransportAction> metronomeAction;            // the metronome button's (Ctrl+M)
-    ui::Widget* timeSeparator = nullptr;
-    ui::Button* beatsButton = nullptr;
-    ui::Button* thirdsButton = nullptr;
-    ui::Button* gridButton = nullptr;     // "Grid 1/16 ▾": its menu (gridMenu) is filled as it opens
-    ui::Menu* gridMenu = nullptr;
-    std::map<std::string, std::unique_ptr<KeyAction>> gridActions;  // "finer", "coarser", "snap", "fixed"
-    std::function<void(const GridChange&)> onGridChange;            // the Grid ▾ menu's choices (main window)
-    // the song's key and scale (Key ▾) and swing (Swing ▾): their menus are filled as they open (main window,
-    // ui/song_scale.h)
-    ui::Button* keyButton = nullptr;
-    ui::Menu* keyMenu = nullptr;
-    ui::Button* swingButton = nullptr;
-    ui::Menu* swingMenu = nullptr;
-    std::function<void(ui::Menu&)> fillKeyMenu, fillSwingMenu;
-    // what the transport follows (Sync ▾: Internal, MIDI clock, JACK; midi_sync.h): its menu filled as it opens (main
-    // window, ui/midi_ports_dialog.h); its text "Sync: MIDI clock ▾" set by the main window
-    ui::Button* syncButton = nullptr;
-    ui::Menu* syncMenu = nullptr;
-    std::function<void(ui::Menu&)> fillSyncMenu;
-    ui::Button* moreButton = nullptr;     // "»"
-    ui::Menu* moreMenu = nullptr;
-    // fitting the bar to its width
-    int level = 0;                        // how many of the fitting steps are taken
-    bool compactTime = false, shortLabels = false, beatsShown = true;
-    std::string gridName = "auto";        // as the grid button shows it ("" = no snap)
-    static constexpr int LOSSLESS = 2;    // the first steps keep every control on the bar
-    int stepCount() const { return (int)steps_.size(); }
-    void apply(int level);                // the first `level` steps taken
-    int needed() const;                   // how wide the parts' controls are at their narrowest, as they are now
-    std::vector<int> measure(int width = 0);  // the width needed at each level, up to the first that fits
-    void fit();                           // show as much as fits the bar's width, without overlaps
-    int narrowestWidth();                 // the bar's narrowest with every control still on it
-    void sizeTimeLabel();
-    void showGridName();
-    void fillMoreMenu(ui::Menu& menu);    // the » menu: the controls there's no room for, in the bar's order
-    void askTempo();                      // » → Tempo… (the BPM box hidden)
-    void askSignature();                  // » → Time signature…
-    Point minimumSizeHint() const override;
-    IconButton* recordButton;   // right-click (rightClicked): the main window opens its settings
+    // shown: the title bar's
+    std::unique_ptr<TransportAction> menuAction, optionsAction, viewAction, drawAction;  // ≡ ⚙ 👁 ✎
+    std::unique_ptr<TransportAction> playAction, recordAction, stopAction;
+    std::unique_ptr<TransportAction> minimiseAction, maximiseAction, closeAction;
+    ui::Menu* menus[3] = {nullptr, nullptr, nullptr};  // what ≡, ⚙ and 👁 open (the main window's)
+    MetronomeToggle* metronome;   // the turning bar: click = metronomeAction
+    TitleField* signatureField;   // "4 │ 4"
+    TitleField* bpmField;         // "120 BPM"
+    ui::Button* tapButton;        // TAP: `pressed` is the tap (T presses it too)
+    TitleField* positionField;    // "1 . 1 . 1"
+    TitleField* timeField;        // "00:00:000"
+    ui::Label* titleLabel;        // "Exbit - Untitled"
+    ScopeView* spectrum = nullptr;  // the master's (made by the main window: they need the engine)
+    ScopeView* waveform = nullptr;
+    TitleCpu* cpu;
     IconButton* playButton;
-    std::vector<IconButton*> middleButtons;
-    ui::Label* timeLabel;
-    ui::SpinBox* bpmBox;
-    ui::Button* tapButton;      // `pressed` is the tap (T presses it too)
-    ui::Button* metronomeButton;  // checkable (Ctrl+M); right-click (rightClicked): its sounds
-    ui::SpinBox* signatureBox;  // the time signature: beats per bar / unitBox
-    ui::ComboBox* unitBox;      // (its denominator: 1, 2, 4, 8, 16, 32, the item data)
-    std::unique_ptr<TransportAction> beatsAction, thirdsAction;
+    IconButton* recordButton;     // right-click (rightClicked): the main window opens its settings
+    // kept for their actions and shortcuts, their buttons hidden (the menus have them: fillPlaybackMenu)
+    std::unique_ptr<TransportAction> addFileAction, addAudioTrackAction, addMidiTrackAction, addReturnTrackAction;
+    std::unique_ptr<TransportAction> startAction, loopAction, followAction;
+    std::unique_ptr<TransportAction> keysAction, captureAction;  // ⌨ the computer keyboard (Ctrl+K), Capture (Ctrl+Alt+R)
+    std::unique_ptr<TransportAction> metronomeAction;            // the metronome on or off (Ctrl+M)
+    std::unique_ptr<TransportAction> beatsAction, thirdsAction;  // Bars and beats (B), Triplets (3)
+    ui::Button* metronomeButton;  // (hidden) checkable; rightClicked: its sounds
+    ui::SpinBox* bpmBox;          // (hidden) the tempo: the fields set it, the main window listens to it
+    ui::SpinBox* signatureBox;    // (hidden) the time signature: beats per bar / unitBox
+    ui::ComboBox* unitBox;        // (hidden; its denominator: 1, 2, 4, 8, 16, 32, the item data)
+    std::map<std::string, std::unique_ptr<KeyAction>> gridActions;  // "finer", "coarser", "snap", "fixed"
+    std::function<void(const GridChange&)> onGridChange;            // the Grid menu's choices (main window)
+    // the song's key and scale, swing and what the transport follows: their menus' fillers (main window)
+    std::function<void(ui::Menu&)> fillKeyMenu, fillSwingMenu, fillSyncMenu;
+    std::string keyText = "Key", swingText = "Swing", syncText = "Sync";  // their menus' titles ("Key: C major")
 
+    // ≡ → Playback: every control the bar doesn't show, with its keys (built each time it opens)
+    void fillPlaybackMenu(ui::Menu& menu);
+    void askTempo();                      // a click on the tempo: type it
+    void askSignature();                  // a click on the time signature: type it ("7/8")
     void showTiming(const Timing& timing);   // the project's tempo and grid settings, without change signals
     // its keys as commands that can be rebound ("Transport/Play"…: ui/commands.h); they then work through it
     void registerCommands(commands::Registry& r);
-    void setRecording(bool on);              // ● Rec lit (red) while recording
+    void setRecording(bool on);              // ● Rec lit while recording
     void setPlaying(bool playing);
-    void setTime(double seconds, const Timing& timing);
+    void setTime(double seconds, const Timing& timing);  // every frame: the position, the time, the metronome's turn
+    void setTitleText(const std::string& projectName);  // "Exbit - <name>"
+    // the status bar's message (or hint) in the title's place while there is one ("" the title again); `kept`: the
+    // status bar's permanent text (the computer keyboard's), in the title's tooltip
+    void showMessage(const std::string& message, const std::string& kept = "");
+    void showWindowButtons();                // minimise, maximise, close: only while the window has Exbit's frame
 
-    void paint(Painter& p) override;         // the toolbar's background and the line under it
+    void paint(Painter& p) override;         // the bar's background
     Point sizeHint() const override;
-    void resized() override;                 // fits it, and keeps the middle part centred
+    Point minimumSizeHint() const override;  // the left group and the window buttons
+    void resized() override { arrange(); }
+    void arrange();                          // every element at its place (PLACES) for the bar's width
+    // the window's title bar: its empty room moves the window, a double click maximises, a right-click its menu
+    bool mousePress(ui::MouseEvent& e) override;
+    bool mouseMove(ui::MouseEvent& e) override;
+    bool mouseRelease(ui::MouseEvent& e) override;
+    bool mouseDoubleClick(ui::MouseEvent& e) override;
+    bool contextMenu(ui::MouseEvent& e) override;
 
 private:
-    ui::Widget* left_;
-    ui::Widget* middle_;
-    ui::Widget* right_;
     std::unique_ptr<ui::Shortcut> tapShortcut_;
-    std::vector<std::function<void(bool)>> steps_;
-    int narrowest_ = -1;
-    bool fitting_ = false;
     const Timing* timing_ = nullptr;      // as last shown (the grid menu is filled from it)
-    void buildFitting();
-    ui::Button* menuButton(ui::Widget* part, const std::string& text, ui::Menu** menu, const std::string& tip);
-    std::unique_ptr<TransportAction> button(ui::Widget* part, const std::string& text, const std::string& shortText = "");
-    std::unique_ptr<TransportAction> iconButton(const std::string& text, const std::string& icon,
-                                                const std::string& glyph);
+    bool playing_ = false;
+    std::string projectName_ = "Untitled", message_, kept_;
+    std::unique_ptr<TransportAction> hiddenButton(const std::string& text);
+    std::unique_ptr<TransportAction> iconButton(const std::string& text, const std::string& icon, const std::string& glyph);
     void buildTimingControls();
-    void arrange();
-    ui::style::Insets frame() const;      // its border and padding together
+    bool toFrame(ui::MouseEvent& e, bool (ui::Widget::*handler)(ui::MouseEvent&));  // (the window's TitleBar's)
 };

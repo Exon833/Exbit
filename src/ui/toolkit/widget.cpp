@@ -1601,6 +1601,13 @@ void Window::applyFrameInsets(bool keepOuter) {
     frameChanged();
 }
 
+// the window's own widgets are its title bar (the main window's title row): the frame keeps only its border
+void Window::setTitleBarInside(bool on) {
+    titleBarInside_ = on;
+    if (titleBar_) titleBar_->setVisible(!on);
+    if (framed_) applyFrameInsets(isWindowMaximized());
+}
+
 void Window::updateFrame() {
     bool want = wantsFrame();
     bool toggled = want != framed_;
@@ -1613,6 +1620,7 @@ void Window::updateFrame() {
             titleBar_ = std::make_unique<TitleBar>(this);
             titleBar_->setParentInternal(this);
             titleBar_->inFrame_ = true;
+            titleBar_->setVisible(!titleBarInside_);
         } else {
             if (hover_ && titleBar_ && titleBar_->isAncestorOf(hover_)) setHover(nullptr);
             if (grab_ && titleBar_ && titleBar_->isAncestorOf(grab_)) releaseGrab();
@@ -2330,6 +2338,11 @@ void Window::onEvent(plat::Window*, const plat::Event& physical) {
         break;
     case plat::Event::StateChanged:
         frameStateChanged();
+        break;
+    case plat::Event::FrameRefused:  // (the fallback: the window manager's frames for every window, as it insists)
+        util::debugf("frames: the window manager keeps its own title bars: using the system's frames\n");
+        App::get().setOwnFrames(false);
+        App::get().ownFramesRefused.emit();
         break;
     case plat::Event::Move:
         hgeom_.x = e.x;
