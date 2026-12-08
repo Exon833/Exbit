@@ -22,6 +22,7 @@
 #include "ui/theme.h"
 #include "ui/timeline.h"
 #include "ui/toolkit/menu.h"
+#include "ui/metronome_turn.h"
 #include "ui/transport_bar.h"
 #include "ui/update_notice.h"
 #include "ui/widgets.h"
@@ -412,6 +413,7 @@ static void testUpdateCheck() {
 }
 
 static void testTransportBar() {
+    // the title bar's transport (tests/test_title_bar.cpp has its places, menus and frame)
     ui::Window win(plat::WindowOptions{});
     win.resizeWindow(1280, 40);
     auto* bar = win.add<TransportBar>();
@@ -419,25 +421,14 @@ static void testTransportBar() {
     bar->setGeometry(0, 0, 1280, hint.y);
     win.showWindow();
     ui::App::get().doLayouts();
-    CHECK(hint.y >= config::TRANSPORT_BUTTON_PX + 4);
-    CHECK(bar->middleButtons.size() == 7);
-    CHECK(bar->middleButtons[5]->iconName() == "keyboard" && bar->middleButtons[6]->iconName() == "capture");
-    CHECK(bar->addReturnTrackAction->button->text() == "+ Return" && bar->addReturnTrackAction->text == "Return track");
-    CHECK(bar->playButton == bar->middleButtons[0]);
-    CHECK(bar->recordButton->iconName() == "record");
+    CHECK(hint.y == 25);
+    CHECK(bar->playButton->iconName() == "play" && bar->recordButton->iconName() == "record");
+    CHECK(static_cast<IconButton*>(bar->stopAction->button)->iconName() == "stop");
+    CHECK(!bar->addReturnTrackAction->button->isVisible() && bar->addReturnTrackAction->text == "Return track");
     CHECK(bar->followAction->isChecked());
-    // the playback buttons sit in the middle of the bar (when the sides fit beside them)
-    bar->setGeometry(0, 0, 1800, hint.y);
-    ui::App::get().doLayouts();
-    int mid = bar->middleButtons.front()->mapTo(bar, Point(0, 0)).x;
-    int end = bar->middleButtons.back()->mapTo(bar, Point(0, 0)).x + config::TRANSPORT_BUTTON_PX;
-    CHECK(std::abs((mid + end) / 2 - 900) <= 2);
-    bar->setGeometry(0, 0, 1280, hint.y);
-    ui::App::get().doLayouts();
-    // icons from the data folder: Loop has none
-    CHECK(!transport_bar::tinted("play", Color(255, 255, 255), 14).empty());
-    CHECK(!transport_bar::tinted("keyboard", Color(255, 255, 255), 14).empty());
-    CHECK(!transport_bar::tinted("capture", Color(255, 255, 255), 14).empty());
+    // icons from the data folder
+    for (const char* icon : {"play", "record", "stop", "menu", "options", "view", "draw", "minimise", "maximise", "close"})
+        CHECK(!transport_bar::tinted(icon, Color(255, 255, 255), 14).empty());
     CHECK(transport_bar::tinted("no-such-icon", Color(255, 255, 255), 14).empty());
 
     bar->setPlaying(true);
@@ -464,7 +455,7 @@ static void testTransportBar() {
     CHECK(taps == 3);
     CHECK_NEAR(bpm, 120, 1e-6);
 
-    // timing shown without signals
+    // timing shown without signals; the fields' texts
     int bpmChanges = 0, beatsToggles = 0;
     bar->bpmBox->valueChanged.connect([&](double) { ++bpmChanges; });
     bar->beatsAction->toggled.connect([&](bool) { ++beatsToggles; });
@@ -476,13 +467,22 @@ static void testTransportBar() {
     CHECK(bpmChanges == 0 && beatsToggles == 0);
     CHECK_NEAR(bar->bpmBox->value(), 96.5, 1e-9);
     CHECK(bar->signatureBox->intValue() == 3);
+    CHECK(bar->bpmField->parts == std::vector<std::string>{"96.5 BPM"});
+    CHECK(bar->signatureField->parts == (std::vector<std::string>{"3", "4"}));
     CHECK(!bar->beatsAction->isChecked() && !bar->thirdsAction->isEnabled());
     bar->setTime(75.5, t);
-    CHECK(bar->timeLabel->text() == "1:15.500");
-    t.beats = true;
+    CHECK(bar->timeField->parts == std::vector<std::string>{"01:15:500"});
     bar->setTime(0, t);
-    CHECK(bar->timeLabel->text() == "1.1.1   0:00.000");
-    // B toggles bars and beats, Ctrl+M the metronome
+    CHECK(bar->positionField->parts == std::vector<std::string>{"1 . 1 . 1"});
+    // the wheel on the tempo: a beat per minute more; on the signature's right number: the next note value
+    ui::WheelEvent up;
+    up.dy = 1;
+    bar->bpmField->wheel(up);
+    CHECK(bpmChanges == 1 && std::abs(bar->bpmBox->value() - 98) < 1e-9);  // (from 96.5: whole numbers, 97 + 1)
+    up.pos = Point(bar->signatureField->width() - 2, 4);
+    bar->signatureField->wheel(up);
+    CHECK(bar->unitBox->currentDataInt(0) == 8);
+    // B toggles bars and beats, Ctrl+M the metronome (its toggle lit), Ctrl+K the hidden keyboard button
     ui::KeyEvent b;
     b.key = 'B';
     ui::App::get().triggerShortcut(&win, b);
@@ -493,7 +493,11 @@ static void testTransportBar() {
     bool metronome = false;
     bar->metronomeButton->toggled.connect([&](bool on) { metronome = on; });
     ui::App::get().triggerShortcut(&win, m);
-    CHECK(metronome && bar->metronomeButton->isChecked());
+    CHECK(metronome && bar->metronomeButton->isChecked() && bar->metronome->on);
+    ui::KeyEvent kb;
+    kb.key = 'K';
+    kb.mods = plat::ModCtrl;
+    CHECK(ui::App::get().triggerShortcut(&win, kb) && bar->keysAction->isChecked());
     bar->setRecording(true);
     CHECK(bar->recordButton->isChecked());
     t.bpm = 120;
@@ -504,112 +508,18 @@ static void testTransportBar() {
     save(bar, "transport");
     bar->setRecording(false);
     CHECK(!bar->recordButton->isChecked() && !bar->recordButton->isCheckable());
-    bar->setGeometry(0, 0, 900, hint.y);  // narrower than everything: nothing overlaps
-    ui::App::get().doLayouts();
-    save(bar, "transport-narrow");
-    win.hideWindow();
-}
 
-static TrackPtr addTrack(Project& p, Kind kind, const std::string& name);
-
-static void testTransportFitting() {
-    ui::Window win(plat::WindowOptions{});
-    win.resizeWindow(1800, 40);
-    auto* bar = win.add<TransportBar>();
-    Point hint = bar->sizeHint();
-    win.showWindow();
-    Timing timing;
-    timing.grid = 0.25;
-    bar->showTiming(timing);
-    int lastLevel = -1;
-    for (int w : {1800, 1400, 1200, 1000, 900, 760, 600, 480, 360, 240, 120}) {
-        bar->setGeometry(0, 0, w, hint.y);
-        ui::App::get().doLayouts();
-        CHECK(bar->level >= lastLevel);  // narrower: as many steps taken, or more
-        lastLevel = bar->level;
-        if (bar->level < bar->stepCount()) CHECK(bar->needed() <= w - 4);
-        // nothing overlaps: the shown controls of each part, and the parts
-        std::vector<std::pair<int, int>> spans;
-        for (ui::Widget* part : bar->children().size() >= 3 ? std::vector<ui::Widget*>{bar->children()[0].get(),
-                                                                                        bar->children()[1].get(),
-                                                                                        bar->children()[2].get()}
-                                                            : std::vector<ui::Widget*>{})
-            for (auto& c : part->children())
-                if (c->isVisible()) {
-                    int x = c->mapTo(bar, Point(0, 0)).x;
-                    spans.push_back({x, x + c->width()});
-                }
-        std::sort(spans.begin(), spans.end());
-        bool overlap = false;
-        for (size_t i = 1; i < spans.size(); ++i)
-            if (spans[i].first < spans[i - 1].second) overlap = true;
-        CHECK(!overlap);
-        CHECK(bar->moreButton->isVisible() == (bar->level > TransportBar::LOSSLESS));
-        savePng(outDir2() + "/transport-" + std::to_string(w) + ".png", paintWidget(bar));
-    }
-    // wide: everything as it is; the narrowest with every control: short labels, one Add button
-    bar->setGeometry(0, 0, 1800, hint.y);
-    ui::App::get().doLayouts();
-    CHECK(bar->level == 0 && bar->addFileAction->button->isVisible() && !bar->addAudioTrackAction->button->isVisible());
-    CHECK(bar->beatsButton->text() == "♩ Beats" && bar->gridButton->text() == "Grid 1/16 ▾");
-    int narrowest = bar->narrowestWidth();
-    CHECK(bar->minimumSizeHint().x == narrowest + 4);
-    bar->setGeometry(0, 0, narrowest + 4, hint.y);
-    ui::App::get().doLayouts();
-    CHECK(bar->level == TransportBar::LOSSLESS);
-    CHECK(bar->addFileAction->button->isVisible() && !bar->addMidiTrackAction->button->isVisible() && !bar->moreButton->isVisible());
-    CHECK(bar->beatsButton->text() == "♩" && bar->thirdsButton->text() == "⅓" && bar->metronomeButton->text() == "Metro");
-    CHECK(bar->gridButton->text() == "1/16 ▾");
-    savePng(outDir2() + "/transport-narrowest.png", paintWidget(bar));
-    // narrower: into the » menu, which has what is hidden
-    bar->setGeometry(0, 0, narrowest - 120, hint.y);
-    ui::App::get().doLayouts();
-    CHECK(bar->level > TransportBar::LOSSLESS && bar->moreButton->isVisible());
-    CHECK(!bar->middleButtons[6]->isVisible());  // (Capture goes first)
-    ui::Menu more;
-    bar->fillMoreMenu(more);
-    CHECK(actionStarting(more, "Capture") != nullptr);
-    // the shortcuts of hidden controls still work
-    bar->setGeometry(0, 0, 120, hint.y);  // (Play and Rec stay longest)
-    ui::App::get().doLayouts();
-    CHECK(bar->middleButtons[0]->isVisible() && bar->middleButtons[1]->isVisible() && !bar->middleButtons[2]->isVisible());
-    bar->setGeometry(0, 0, 40, hint.y);
-    ui::App::get().doLayouts();
-    CHECK(bar->level == bar->stepCount());
-    CHECK(!bar->middleButtons[5]->isVisible() && !bar->middleButtons[0]->isVisible());
-    ui::KeyEvent k;
-    k.key = 'K';
-    k.mods = plat::ModCtrl;
-    CHECK(ui::App::get().triggerShortcut(&win, k) && bar->keysAction->isChecked());
+    // ≡ → Playback: the controls the bar doesn't show
     ui::Menu all;
-    bar->fillMoreMenu(all);
+    bar->fillPlaybackMenu(all);
     auto texts = menuTexts(all);
-    CHECK(hasText(texts, "Add file…") && !hasText(texts, "Return track") && hasText(texts, "Play") &&
-          hasText(texts, "Recording settings…") && hasText(texts, "Tap tempo") && hasText(texts, "Metronome sounds…") &&
-          hasText(texts, "♩ Beats") && hasText(texts, "Grid: 1/16"));
-    CHECK(actionStarting(all, "Tempo: 120.00 BPM") && actionStarting(all, "Time signature: 4 / 4"));
+    CHECK(hasText(texts, "Back to the start") && hasText(texts, "Loop") && hasText(texts, "Follow the playhead") &&
+          hasText(texts, "Recording settings…") && hasText(texts, "Metronome sounds…") && hasText(texts, "Bars and beats") &&
+          hasText(texts, "Grid") && !hasText(texts, "Return track"));
     bool settings = false;
     bar->recordButton->rightClicked.connect([&](ui::MouseEvent&) { settings = true; });
     ui::Menu::activate(actionStarting(all, "Recording settings…"));
     CHECK(settings);
-    // the grid: its name, snapping off, triplets
-    timing.snapOn = false;
-    bar->showTiming(timing);
-    CHECK(bar->gridName.empty());
-    bar->setGeometry(0, 0, 1800, hint.y);
-    ui::App::get().doLayouts();
-    CHECK(bar->gridButton->text() == "No snap ▾");
-    timing.snapOn = true;
-    timing.grid = 0;
-    bar->showTiming(timing);
-    CHECK(bar->gridButton->text() == "Grid auto ▾");
-    timing.thirds = true;
-    timing.grid = Frac(1, 6).value();
-    bar->showTiming(timing);
-    CHECK(bar->gridButton->text().find("T ▾") != std::string::npos);
-    timing.beats = false;
-    bar->showTiming(timing);
-    CHECK(!bar->gridButton->isEnabled());
     // the grid's keys and menu
     int finer = 0;
     bar->gridActions["finer"]->triggered.connect([&] { ++finer; });
@@ -632,8 +542,13 @@ static void testTransportFitting() {
     ui::Menu::activate(actionStarting(gm, "Follows the zoom"));
     CHECK(chosen.size() == 2 && chosen[0].what == GridChange::Snap && !chosen[0].snap && chosen[1].what == GridChange::Grid &&
           chosen[1].grid == 0);
+    bar->setGeometry(0, 0, 900, hint.y);  // narrower: nothing overlaps
+    ui::App::get().doLayouts();
+    save(bar, "transport-narrow");
     win.hideWindow();
 }
+
+static TrackPtr addTrack(Project& p, Kind kind, const std::string& name);
 
 static void testPanel2() {
     // the successor's rows: pan, sends, returns, takes, a track's delay, automation shown on the fader
@@ -1205,7 +1120,6 @@ int main() {
     testSmallPieces();
     testUpdateCheck();
     testTransportBar();
-    testTransportFitting();
     testPanel();
     testPanel2();
     testPinToBottom();

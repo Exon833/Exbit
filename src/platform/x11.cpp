@@ -1281,7 +1281,8 @@ void XWindow::readFrameExtents() {
         for (int i = 0; i < 4; i++) frame_[i] = e[i];
     // (left, right, top, bottom) a top taller than a border while asked for none: the window manager put its title
     // bar on all the same
-    if (e.size() >= 4 && !opts_.decorated && !opts_.popup && !opts_.offscreen && e[2] > e[0] + 4) {
+    // (only once mapped: before that a window manager reports its default frame whatever the hints, xfwm4 #12472)
+    if (e.size() >= 4 && mapped_ && !opts_.decorated && !opts_.popup && !opts_.offscreen && e[2] > e[0] + 4) {
         util::debugf("x11: the window manager framed an undecorated window (_NET_FRAME_EXTENTS %ld %ld %ld %ld)\n", e[0],
                      e[1], e[2], e[3]);
         Event ev;

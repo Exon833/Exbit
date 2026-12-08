@@ -117,17 +117,15 @@ bool trackButtonShown(TransportBar* bar) {
 
 void testToolbar(MainWindow& w) {
     TransportBar* bar = w.transport;
-    for (int width : {1800, 1200, 900, 700, 500, 300}) {
+    for (int width : {1800, 1200, 900, 700}) {
         bar->setGeometry(0, 0, width, bar->sizeHint().y);
         ui::App::get().doLayouts();
         CHECK(!trackButtonShown(bar));
         CHECK(!bar->addAudioTrackAction->button->isVisible() && !bar->addMidiTrackAction->button->isVisible() &&
               !bar->addReturnTrackAction->button->isVisible());
-        ui::Menu more;
-        bar->fillMoreMenu(more);
+        ui::Menu more;  // (≡ → Playback: no track entries either; Add file is in File)
+        bar->fillPlaybackMenu(more);
         CHECK(!find(more, "Audio track") && !find(more, "MIDI track") && !find(more, "Return track"));
-        if (width >= 900) CHECK(bar->addFileAction->button->isVisible());  // (Add file stays)
-        if (!bar->addFileAction->button->isVisible()) CHECK(find(more, "Add file…") != nullptr);
     }
     bar->setGeometry(0, 0, 1280, bar->sizeHint().y);
     ui::App::get().doLayouts();

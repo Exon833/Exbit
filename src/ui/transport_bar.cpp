@@ -172,10 +172,8 @@ const std::vector<Place> PLACES = {
 
 // (rounded to whole pixels; the right group keeps its distance from the right edge)
 Rect placeAt(const Place& place, int width) {
-    int x = (int)std::lround(place.x), w = (int)std::lround(place.x + place.w) - x;
-    if (place.fromRight) x = width - (int)std::lround(DESIGN_WIDTH - place.x);
-    int y = (int)std::lround(place.y);
-    return Rect(x, y, w, (int)std::lround(place.y + place.h) - y);
+    int x = place.fromRight ? width - (int)std::lround(DESIGN_WIDTH - place.x) : (int)std::lround(place.x);
+    return Rect(x, (int)std::lround(place.y), (int)std::lround(place.w), (int)std::lround(place.h));
 }
 
 // mm:ss:mmm

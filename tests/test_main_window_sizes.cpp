@@ -291,13 +291,12 @@ void testSkins() {
     for (const skin::Skin& sk : skin::library()) {
         r.w->chooseSkin(sk);
         settle();
-        // the transport's number fields: their text whole inside the field (its editor's padding, not under the ▴▾)
-        for (SpinBox* b : {r.w->transport->bpmBox, r.w->transport->signatureBox}) {
-            LineEdit* e = b->editor();
-            int need = ui::style::textWidth(e->font(), e->text());
-            int room = e->width() - ui::style::insets(e->computedStyle(), "padding").w();
-            if (need > room) printf("%s: \"%s\" needs %d px in its field, has %d\n", sk.name.c_str(), e->text().c_str(), need, room);
-            CHECK(need <= room);
+        // the title bar's TAP: its text whole inside the button (the tempo and time fields shrink theirs to fit)
+        {
+            Button* tap = r.w->transport->tapButton;
+            int need = ui::style::textWidth(ui::style::font(tap->computedStyle(), theme::uiFont()), "TAP");
+            if (need > tap->width()) printf("%s: TAP needs %d px, has %d\n", sk.name.c_str(), need, tap->width());
+            CHECK(need <= tap->width());
         }
         setAllHeights(r, -1);
         checkAt(r, 1280, 800, "rows smallest in " + sk.name, true);

@@ -409,7 +409,7 @@ static void testTerminalStorm() {
         CHECK(drawn == 3000);
         screen = tui::Screen{100, 30};
         f.draw(screen);
-        CHECK(screen.line(0).find("File") != std::string::npos);  // (the menu bar is still there)
+        CHECK(screen.line(0).find("≡") != std::string::npos);  // (the title row, its menus, is still there)
         w->stop();
         closeOtherWindows(w);
         frames(0.1);
