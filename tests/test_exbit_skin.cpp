@@ -1,0 +1,152 @@
+// The Exbit skin (data/skins/exbit.css, the user's design Exbit-Style.svg): the default for a new user, read without
+// problems, its greys, its texts 4.5:1 and its focus edges 3:1; the Explorer as drawn at 1920 x 1080 (the waveform's
+// box, the ▶, the list's box, within 2 px of the design), its header rows' controls in the list's box.
+// Pictures: build/ui-samples/redesign/ (the main window, the Explorer and its top enlarged 3 x).
+#include <filesystem>
+#include <string>
+
+#include "check.h"
+#include "core/css.h"
+#include "core/util.h"
+#include "gfx/image.h"
+#include "paths.h"
+#include "platform/platform.h"
+#include "ui/colors.h"
+#include "ui/explorer.h"
+#include "ui/main_window.h"
+#include "ui/preferences.h"
+#include "ui/skin.h"
+#include "ui/theme.h"
+
+using namespace ui;
+
+namespace {
+
+const std::string OUT = "build/ui-samples/redesign";
+
+// a colour variable of the skin applied (--focus…)
+Color rootColor(const std::string& name) {
+    std::optional<std::string> value = theme::styles().root().variable(name);
+    css::Rgba rgba;
+    if (!value || !css::parseColor(*value, rgba)) return Color(255, 0, 255);
+    return Color(rgba.r, rgba.g, rgba.b, rgba.a);
+}
+
+// checks a pair's contrast and says which pair failed
+void checkContrast(const char* what, Color front, Color back, double needed) {
+    double ratio = colors::contrast(front, back);
+    CHECK(ratio >= needed);
+    if (ratio < needed) printf("  %s: %.2f:1 (needs %.1f)\n", what, ratio, needed);
+}
+
+// the skin: the default, read without problems, the design's greys, contrast
+void testSkin() {
+    CHECK(std::string(skin::DEFAULT) == "Exbit" && Preferences().skin == "Exbit");
+    skin::Skin exbit = skin::find(skin::DEFAULT);
+    CHECK(exbit.name == "Exbit" && exbit.builtin && util::baseName(exbit.path) == "exbit.css");
+    std::vector<std::string> problems = skin::apply(exbit);
+    CHECK(problems.empty());
+    for (auto& problem : problems) printf("  problem: %s\n", problem.c_str());
+    CHECK(theme::c("window").hex() == "#1a1a1a" && theme::c("base").hex() == "#333333");
+    CHECK(theme::c("button").hex() == "#4d4d4d" && theme::c("window_text").hex() == "#e6e6e6");
+    CHECK(theme::c("button_text").hex() == "#ffffff" && theme::shades().line.hex() == "#949494");
+    CHECK(theme::metric("explorer-width", 0) == 288 && theme::metric("dock-title-height", 22) == 0);
+    // texts 4.5:1 (WCAG 1.4.3)
+    checkContrast("window text", theme::c("window_text"), theme::c("window"), 4.5);
+    checkContrast("field text", theme::c("text"), theme::c("base"), 4.5);
+    checkContrast("button text", theme::c("button_text"), theme::c("button"), 4.5);
+    checkContrast("selected text", theme::c("highlighted_text"), theme::c("highlight"), 4.5);
+    checkContrast("lit button text", theme::c("accent_text"), theme::c("accent"), 4.5);
+    checkContrast("tooltip text", theme::c("tooltip_text"), theme::c("tooltip_base"), 4.5);
+    checkContrast("hint on window", theme::c("hint_text"), theme::c("window"), 4.5);
+    checkContrast("hint on field", theme::c("hint_text"), theme::c("base"), 4.5);
+    checkContrast("ruler text", theme::c("ruler_text"), theme::c("ruler_bg"), 4.5);
+    // focus edges 3:1 (1.4.11): around a button, a field, on the window
+    Color focus = rootColor("--focus");
+    checkContrast("focus on button", focus, theme::c("button"), 3);
+    checkContrast("focus on field", focus, theme::c("base"), 3);
+    checkContrast("focus on window", focus, theme::c("window"), 3);
+    checkContrast("lit focus", theme::c("accent_text"), theme::c("accent"), 3);
+}
+
+// a widget's rectangle in the Explorer dock's coordinates
+Rect inDock(const Widget* widget, const Widget* dock) {
+    Point at = widget->mapTo(dock, Point(0, 0));
+    return Rect(at.x, at.y, widget->width(), widget->height());
+}
+
+// a rectangle is the design's, its top measured from the Explorer's (y 24.598 in the design), within 2 px
+void checkPlace(const char* what, Rect got, double x, double y, double w, double h) {
+    double top = y - 24.598;
+    bool near = std::abs(got.x - x) <= 2 && std::abs(got.y - top) <= 2 && std::abs(got.w - w) <= 2 && std::abs(got.h - h) <= 2;
+    CHECK(near);
+    if (!near) printf("  %s: %d,%d %dx%d (the design: %.1f,%.1f %.1fx%.1f)\n", what, got.x, got.y, got.w, got.h, x, top, w, h);
+}
+
+// the Explorer at 1920 x 1080, as drawn
+void testExplorer() {
+    MainWindow* window = new MainWindow();
+    window->askBeforeClosing = false;
+    window->resizeWindow(1920, 1080);
+    window->showWindow();
+    for (int frame = 0; frame < 3; frame++) {
+        App::get().advanceTimers(0.02);
+        App::get().tick();
+    }
+    App::get().doLayouts();
+    CHECK(window->skin.name == "Exbit");  // (a new user: no skin chosen)
+    Widget* dock = window->explorerDock;
+    Explorer* explorer = window->explorer;
+    CHECK(std::abs(dock->width() - 288) <= 2 && dock->mapToWindow(Point(0, 0)).x == 0);
+    CHECK(!static_cast<ExplorerDock*>(dock)->titleBar()->isVisible());
+    checkPlace("waveform", inDock(explorer->waveform, dock), 6.35, 31.392, 275.256, 150.843);
+    checkPlace("play", inDock(explorer->playButton, dock).adjusted(1, 1, -1, -1), 6.35, 192.461, 11, 11);  // (its icon)
+    Widget* list = explorer->folderBox->parent();
+    Rect listRect = inDock(list, dock);
+    double listHeight = dock->height() - (213.478 - 24.598) - (1080 - 1073.315);  // (to 6.7 px above the Explorer's foot)
+    checkPlace("list", listRect, 6.35, 213.478, 275.256, listHeight);
+    // the header rows' controls inside the list's box
+    for (Widget* control : {(Widget*)explorer->folderBox, (Widget*)explorer->addButton, (Widget*)explorer->removeButton,
+                            (Widget*)explorer->rescanButton, (Widget*)explorer->searchBox, (Widget*)explorer->filterButton,
+                            (Widget*)explorer->previewButton, (Widget*)explorer->loopButton, (Widget*)explorer->syncButton,
+                            (Widget*)explorer->stopButton}) {
+        Rect r = inDock(control, dock);
+        bool inside = control->parent() == list && control->isVisible() && listRect.intersected(r) == r && r.w > 0;
+        CHECK(inside);
+        if (!inside) printf("  %s: not in the list's box\n", control->toolTip().c_str());
+    }
+    // the pixels: #1a1a1a around, #333 boxes, a white ▶
+    const Image& frame = window->framebuffer();
+    Point origin = dock->mapToWindow(Point(0, 0));
+    float scale = (float)frame.width() / window->width();
+    auto pixel = [&](int x, int y) { return frame.colorAt((int)((origin.x + x) * scale), (int)((origin.y + y) * scale)).hex(); };
+    CHECK(pixel(2, 100) == "#1a1a1a" && pixel(140, 20) == "#333333");
+    if (pixel(2, 100) != "#1a1a1a" || pixel(140, 20) != "#333333") printf("  pixels: %s %s\n", pixel(2, 100).c_str(), pixel(140, 20).c_str());
+    CHECK(pixel(140, listRect.bottom() - 4) == "#333333" && pixel(140, listRect.bottom() + 3) == "#1a1a1a");
+    Rect play = inDock(explorer->playButton, dock);
+    CHECK(pixel(play.x + 3, play.y + play.h / 2) == "#ffffff");
+    // pictures
+    util::makeDirs(OUT);
+    savePng(OUT + "/main-window-1920x1080.png", frame);
+    Rect dockRect((int)(origin.x * scale), (int)(origin.y * scale), (int)(dock->width() * scale), (int)(dock->height() * scale));
+    savePng(OUT + "/explorer.png", frame.copy(dockRect));
+    Image top = frame.copy(Rect(dockRect.x, dockRect.y, dockRect.w, (int)(260 * scale)));
+    savePng(OUT + "/explorer-top-3x.png", top.scaled(top.width() * 3, top.height() * 3));
+    window->requestClose();
+}
+
+}  // namespace
+
+int main() {
+    plat::initWithoutDisplay();
+    std::filesystem::remove_all(OUT + "/tmp");  // (a new user: no skin or settings from the last run)
+    skin::setBuiltinDir("data/skins");
+    paths::setDataDir(util::absolutePath(OUT + "/tmp/data"));
+    App::get().initHeadless();
+    util::makeDirs(OUT + "/tmp");
+    settings::setPath(OUT + "/tmp/settings.json");
+    testSkin();
+    testExplorer();
+    App::get().collectGarbage();
+    TEST_MAIN_END();
+}

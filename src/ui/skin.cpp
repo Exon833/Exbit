@@ -20,7 +20,7 @@
 
 namespace skin {
 
-const char* const DEFAULT = "Dark";
+const char* const DEFAULT = "Exbit";
 const char* const AUTOMATIC = "Automatic";
 
 namespace {
@@ -395,6 +395,7 @@ std::vector<Skin> library(const std::string& user) {
         for (auto& e : util::listDir(f.first)) {
             if (e.isDir || util::extension(e.name) != ".css") continue;
             if (f.second && util::lower(e.name) == "default.css") continue;  // (what every skin is put on)
+            if (f.second && e.name.find('-') != std::string::npos) continue;  // (a part a skin @imports: exbit-lanes.css)
             Skin s;
             std::vector<std::string> problems;
             std::string err;

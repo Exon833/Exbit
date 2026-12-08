@@ -179,9 +179,10 @@ private:
     Look look_;
 };
 
-// Styled as Explorer (default.css): padding and row-gap (around and between its rows), ::folder-row and
-// ::preview-row (column-gap: between their controls); :root's --explorer-button-size (the +, −, ⟳ and ■ buttons).
-// Read when it is made.
+// Styled as Explorer (default.css): padding and row-gap (around and between the waveform, the ▶ and the list's box),
+// ::waveform (height, else --sample-waveform-height), ::play (the ▶'s height), ::list (the box of the list and its two
+// header rows: a box, padding, row-gap), ::folder-row (column-gap: between the controls of both header rows);
+// :root's --explorer-button-size (the header rows' buttons). Read when it is made.
 class Explorer : public ui::Widget {
 public:
     // addFile(path): add a sample at the selection cursor (double-click). engine plays the previews.
@@ -201,7 +202,8 @@ public:
     ui::Button* rescanButton;
     ui::LineEdit* searchBox;
     ui::Button* filterButton;                // ▾: adds a filter to the search (fillFilterMenu)
-    ui::Button* previewButton;
+    ui::Button* playButton;                  // ▶ under the waveform: hears the sample shown
+    ui::Button* previewButton;               // 🔊: previews a sample when it is clicked (a switch)
     ui::Button* loopButton;
     ui::Button* syncButton;                  // ♩ Sync: previews at the song's tempo and key
     ui::Button* stopButton;

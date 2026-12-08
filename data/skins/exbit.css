@@ -1,0 +1,98 @@
+/* Exbit: the default skin of Exbit (it changes the variables of default.css; any rule of it can be changed too).
+   The look of the user's design (docs/research: Exbit-Style.svg): greys only, no accent colour (a light grey with
+   dark text where one is needed), small rounded corners, 12 px text in the system font.
+   Panels #1a1a1a, fields and surfaces #333, buttons #4d4d4d, text #e6e6e6 and #fff, dividers #949494. */
+
+/* (an @import must come before every rule: the title bar's rules and the lanes' come first, this file's after them) */
+@import "exbit-titlebar.css";
+@import "exbit-lanes.css";
+
+:root {
+    --skin-name: "Exbit";
+    font-family: system-ui;
+    font-size: 12px;
+
+    /* Window */
+    --window: #1a1a1a;
+    --window-text: #e6e6e6;
+    --base: #333333;
+    --alternate-base: #393939;
+    --text: #e6e6e6;
+    --button: #4d4d4d;
+    --button-text: #ffffff;
+    --highlight: #cccccc;
+    --highlighted-text: #1a1a1a;
+    --tooltip-base: #333333;
+    --tooltip-text: #ffffff;
+    --disabled-text: #8c8c8c;
+    --hint-text: #b3b3b3;
+    --dimmed-text: #a6a6a6;
+    --accent: #cccccc;
+    --accent-text: #1a1a1a;
+    --frame-edge: #0d0d0d;
+
+    /* Timeline */
+    --lane: #333333;
+    --lane-alt: #333333;
+    --below-lanes: #333333;
+    --master-lane: #333333;
+    --master-divider: #949494;
+    --group-lane: #4d4d4d;
+    --group-accent: #cccccc;
+    --ruler-bg: #1a1a1a;
+    --ruler-text: #b3b3b3;
+    --grid-fine: #3d3d3d;
+    --grid: #4a4a4a;
+    --grid-bar: #636363;
+    --playhead: #ffffff;
+    --cursor: #cccccc;
+    --selection-fill: #ffffff1f;
+    --selection-edge: #ffffffb0;
+    --automation-lane: #2b2b2b;
+    --automation-line: #e6e6e6;
+    --loop: #ccccccb4;
+    --loop-off: #cccccc46;
+    --frozen-tint: #ffffff3c;
+    --overview-bg: #1a1a1a;
+    --overview-view: #e6e6e6c8;
+    --overview-view-fill: #e6e6e61c;
+    --overview-edge: #4d4d4d;
+
+    /* Tracks and clips (clips keep their colours) */
+    --row: #1a1a1a;
+    --row-alt: #1a1a1a;
+    --mute: #cccccc;
+    --solo: #cccccc;
+    --solo-text: #1a1a1a;
+    --record: #e6e6e6;
+
+    /* Meters */
+    --meter-bg: #333333;
+    --meter-hot: #ff5a4f;          /* (3:1 on the #333 meters; its dark number 4.5:1 on it) */
+
+    /* Explorer */
+    --sample-wave: #e6e6e6;
+
+    /* shades */
+    --line: #949494;
+    --pressed: #666666;            /* (white text 4.5:1 on it: an open menu, a pressed button) */
+    --focus: #ffffff;
+
+    /* sizes */
+    --explorer-width: 288px;
+    --dock-title-height: 0px;      /* no title bar over the Explorer (👁 View → Explorer shows and hides it) */
+    --explorer-button-size: 20px;
+}
+
+/* small rounded corners, as the design's buttons and fields */
+Button, CheckBox::indicator, GroupBox, ProgressBar, LineEdit, SpinBox, ComboBox, ListWidget::indicator { border-radius: 2px; }
+PushButton, ToolButton { box-shadow: none; }
+
+/* The Explorer as drawn: the waveform's box (151 px), ▶ under it, the list's box below; the header rows in it */
+Explorer { padding: 6px; row-gap: 10px; }
+Explorer::waveform { height: 151px; }
+Explorer::play { height: 11px; }
+Explorer::list { background-color: var(--base); padding: 4px; row-gap: 4px; }
+FileView::header { background-color: var(--base); }
+SampleWaveform { background-color: var(--base); }
+ToolButton.explorer-play { color: #ffffff; }

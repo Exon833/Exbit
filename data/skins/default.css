@@ -981,14 +981,17 @@ SampleWaveform::wave { color: var(--sample-wave); }
 SampleWaveform::midline { background-color: var(--grid); height: 1px; }
 SampleWaveform::position { background-color: var(--playhead); width: 1px; }
 
-/* The Explorer: its rows (padding, row-gap), the folder row and the preview row (column-gap); FileView is its list
-   (the folder's tree, the search results with their ::header). */
+/* The Explorer: its rows (padding, row-gap): the waveform (::waveform's height, else --sample-waveform-height), the ▶
+   (::play's height) and ::list, the box of the list with its two header rows (padding, row-gap; ::folder-row's
+   column-gap between their controls); FileView is its list (the folder's tree, the search results with their ::header). */
 Explorer { padding: 6px; row-gap: 5px; }
+Explorer::list { row-gap: 5px; }
+Explorer::play { height: 11px; }
+ToolButton.explorer-play, ToolButton.explorer-play:icon { padding: 0; }
 /* The Explorer's dock: ::title-bar is the room around its title and ✕ (padding; column-gap between them). */
 ExplorerDock::title-bar { padding: 0 2px 0 6px; column-gap: 0; }
 Explorer::folder-row { column-gap: 3px; }
 Explorer::folder { min-width: 60px; }  /* the folder list's least width (long names give way to the buttons) */
-Explorer::preview-row { column-gap: 6px; }
 FileView { background-color: var(--base); color: var(--text); }
 FileView::row:hover { background-color: var(--item-hover); }
 FileView::row:selected { background-color: var(--highlight); color: var(--highlighted-text); }

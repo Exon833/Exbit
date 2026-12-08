@@ -32,7 +32,7 @@ namespace ui { class Window; }
 
 namespace skin {
 
-extern const char* const DEFAULT;  // "Dark"
+extern const char* const DEFAULT;  // "Exbit" (data/skins/exbit.css)
 
 std::string builtinDir();          // plat::dataDir() + "/skins"
 std::string userDir();             // paths::dataDir("skins") (or what setUserDir set)

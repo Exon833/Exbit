@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Show or hide automation (points and a chevron): cut from the user's design (Exbit-Style.svg), its paths unchanged, moved to 0,0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 13.801 13.801">
+  <polyline points="1.572,7.17 6.9,1.841 12.229,7.17" fill="none" stroke="#ffffff" stroke-miterlimit="10"/>
+  <circle cx="1.572" cy="7.17" r="1.072" fill="#4d4d4d" stroke="#ffffff" stroke-miterlimit="10"/>
+  <circle cx="12.229" cy="7.17" r="1.072" fill="#4d4d4d" stroke="#ffffff" stroke-miterlimit="10"/>
+  <circle cx="6.9" cy="1.841" r="1.072" fill="#4d4d4d" stroke="#ffffff" stroke-miterlimit="10"/>
+  <polyline points="4.352,10.483 6.9,13.031 9.449,10.483" fill="none" stroke="#ffffff" stroke-miterlimit="10"/>
+</svg>
