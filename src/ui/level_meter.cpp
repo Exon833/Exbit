@@ -296,9 +296,43 @@ const LevelMeter::Look& LevelMeter::look() const {
     return look_;
 }
 
+// A meter taller than wide (the track headers'): a column per output, as wide as ::track's width, spread across
+// it; lit from the bottom up, green, yellow and red as the bars, the held peak a line across
+void LevelMeter::paintUpright(Painter& p) {
+    const Look& look = this->look();
+    Rect all = inner();
+    int n = (int)levels_.size();
+    int columnWidth = std::min(all.w, std::max(1, ui::style::px(*look.track, "width", 6)));
+    for (int k = 0; k < n; ++k) {
+        int x = all.x + (n > 1 ? k * (all.w - columnWidth) / (n - 1) : 0);
+        Rect column(x, all.y, columnWidth, all.h);
+        ui::style::box(p, column, *look.track);
+        Rect in = ui::style::inside(column, look.trackInset);
+        if (in.w <= 0 || in.h <= 0) continue;
+        auto heightOf = [&](double db) { return (int)(in.h * level_meter::dbFraction(db)); };
+        int lit = heightOf(dsp::gainToDb(levels_[(size_t)k])), warn = heightOf(level_meter::WARN_DB),
+            hot = heightOf(level_meter::HOT_DB);
+        struct Part { int top, bottom, range; };  // (heights from the column's bottom)
+        Part parts[] = {{std::min(lit, warn), 0, 0}, {std::min(lit, hot), warn, 1}, {lit, hot, 2}};
+        for (auto& part : parts)
+            if (part.top > part.bottom)
+                panel_style::fillPart(p, RectF(Rect(in.x, in.bottom() - part.top, in.w, part.top - part.bottom)),
+                                      look.barStyle[part.range], look.bar[part.range]);
+        double held = (size_t)k < held_.size() ? held_[(size_t)k] : 0.0;
+        if (held > 0) {
+            double heldDb = dsp::gainToDb(held);
+            int range = heldDb >= level_meter::HOT_DB ? 2 : heldDb >= level_meter::WARN_DB ? 1 : 0;
+            int y = std::max(in.y, in.bottom() - heightOf(heldDb) - look.peakW / 2);
+            panel_style::fillPart(p, RectF(Rect(in.x, y, in.w, std::max(1, look.peakW / 2))), look.peakStyle[range],
+                                  look.peak[range]);
+        }
+    }
+}
+
 void LevelMeter::paint(Painter& p) {
     const Look& look = this->look();
     if (look.selfShows) ui::style::box(p, rect(), *look.self);  // (its own box, around it all: none by default)
+    if (height() > width()) return paintUpright(p);
     Rect all = inner();
     int left = all.x, w = barsW();
     auto rects = barRects();

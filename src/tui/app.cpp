@@ -1730,9 +1730,10 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
             s.text(x + a, ty, (c >= 0 ? "|" : "") + sigs[i].sig().text(), st, b - a);
         }
     }
-    // the lanes: a row each (a track's, its automation lanes and takes, a group's header), the master's at the bottom
+    // the lanes: a row each (a track's, its automation lanes and takes, a group's header); the ruler is the master's row
+    // (THE MASTER SECTION: the panel's Master row beside it)
     std::vector<Lane> ls = lanes();
-    int lanesTop = y + 2 + extra, rows = h - 3 - extra;
+    int lanesTop = y + 2 + extra, rows = h - 2 - extra;
     bodyRows_ = rows;
     laneRow = std::clamp(laneRow, -1, (int)ls.size());  // (-1: the ruler)
     int curRow = std::clamp(laneRow, 0, std::max(0, (int)ls.size() - 1));
@@ -1809,10 +1810,6 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
         int c = colOf(m.seconds);
         if (c >= 0 && c < w) s.text(x + c, ry, "▼" + markers::flagText(m), style(Black, Yellow), std::min(w - c, 18));
     }
-    // the master lane
-    int my = y + h - 1;
-    s.fill(x, my, w, 1, U'─', style(Default));
-    s.text(x, my, " Master ", kTitle, w);
     // the cursor (where Play starts) and the playhead
     int cc = colOf((double)tl.cursor / sr);
     for (int yy = ry + 1; yy < lanesTop && cc >= 0 && cc < w; yy++)  // (the tempo and time-signature rows too)
@@ -1832,7 +1829,7 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
     if (e.playing) {
         int pc = colOf(heard);
         if (pc >= 0 && pc < w)
-            for (int yy = ry; yy < lanesTop + rows + 1; yy++) s.set(x + pc, yy, U'┃', style(Yellow, Default, Bold));
+            for (int yy = ry; yy < lanesTop + rows; yy++) s.set(x + pc, yy, U'┃', style(Yellow, Default, Bold));
     }
 }
 
@@ -1846,19 +1843,18 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
     cap += w_.engine.isOpen() ? std::to_string(w_.engine.sr / 1000) + " kHz " + w_.engine.driverType : "no device";
     s.text(x + 1, y, fit(cap, w - 1), style(Cyan), w - 1);
     s.fill(x, y + 1, w, 1, U' ', focused ? kFocusTitle : kTitle);
-    // (KEYBOARD FOCUS locked: said in the title; the tracks the keyboards play have ♪ before their names)
-    s.text(x, y + 1, w_.project.keyFocusLocked ? (utf8 ? " Tracks  ♪ locked" : " Tracks  keys locked") : " Tracks",
-           focused ? kFocusTitle : kTitle, w);
+    // (THE MASTER SECTION: the Master row is the title line, beside the ruler, then its BPM row; KEYBOARD FOCUS
+    // locked: said in it; the tracks the keyboards play have ♪ before their names)
     std::vector<TrackPtr> plays = midi_input::keyboardTracks(w_.project, w_.timeline->currentTrack);
-    int extra = timingRows(), rows = h - 3 - extra;
-    int nameW = std::max(4, w - 15 - METER_COLS);
+    int extra = timingRows(), rows = h - 2 - extra;
+    int nameW = std::max(4, w - 18 - METER_COLS);
     {  // the tempo and time-signature lanes' rows (beside their lanes): the range, the signature at the cursor
         int ty = y + 1;
         if (lanes::tempoLaneShown()) {
             double lo, hi;
             w_.timeline->tempoRange(lo, hi);
             char text[96];
-            snprintf(text, sizeof text, " Tempo  %g-%g BPM%s", lo, hi, w_.project.timing.tempoLaneFixed() ? "" : " (Auto)");
+            snprintf(text, sizeof text, " Master - BPM  %g-%g%s", lo, hi, w_.project.timing.tempoLaneFixed() ? "" : " (Auto)");
             s.text(x, ++ty, text, style(Magenta, Default, Bold), w);
         }
         if (lanes::signatureLaneShown()) {
@@ -1867,25 +1863,29 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
             s.text(x, ++ty, " Signature  " + t.sigAtBar(bar).text() + " at bar " + std::to_string(bar), style(Cyan, Default, Bold), w);
         }
     }
-    auto row = [&](int ry, const std::string& name, bool muted, bool soloed, double db, double pan, const LevelMeter* m,
-                   bool sel, uint8_t color, bool isMaster, bool safe = false) {
-        Style st = sel ? (focused ? kSelFocus : kSelIdle) : kPane;
+    // a row: its name, then M S ● FX as on the GUI's headers (lane_panel_header.h), its pan, dB and meter
+    auto row = [&](int ry, const std::string& name, bool muted, bool soloed, bool armed, bool effects, double db,
+                   double pan, const LevelMeter* m, bool sel, uint8_t color, bool isMaster, bool safe = false) {
+        Style st = sel ? (focused ? kSelFocus : kSelIdle) : isMaster ? (focused ? kFocusTitle : kTitle) : kPane;
         if (sel) s.fill(x, ry, w, 1, U' ', st);
-        s.set(x, ry, isMaster ? U' ' : U'▌', style(color, sel ? groundOf(st) : (uint8_t)Default));
+        s.set(x, ry, isMaster ? U' ' : U'▌', style(color, sel || isMaster ? groundOf(st) : (uint8_t)Default));
         s.text(x + 1, ry, fit(name, nameW), st, nameW);
-        // (name M S pan dB meter: 1 + name + 1 + 2 + 1 + 3 + 1 + 5 + 1 + meter)
+        // (name M S ● FX pan dB meter: 1 + name + 1 + 3 + 1 + 2 + 1 + 3 + 1 + 5 + 1 + meter)
         int cx = x + 1 + nameW + 1;
         s.text(cx, ry, muted ? "M" : "-", muted ? style(Black, Yellow, Bold) : st);
         // (solo safe: a blue s, or S when soloed too)
         if (!isMaster)
             s.text(cx + 1, ry, soloed ? "S" : safe ? "s" : "-",
                    soloed || safe ? style(Black, safe ? Cyan : Green, Bold) : st);
+        if (!isMaster)
+            s.text(cx + 2, ry, armed ? (utf8 ? "●" : "R") : "-", armed ? style(Red, groundOf(st), Bold) : st);
+        s.text(cx + 4, ry, "FX", effects ? style(Black, Cyan, Bold) : st);
         char panText[8] = "  C";
         if (!isMaster && std::fabs(pan) > 0.04) snprintf(panText, sizeof panText, "%c%2d", pan < 0 ? 'L' : 'R', (int)std::lround(std::fabs(pan) * 100));
-        if (!isMaster) s.text(cx + 3, ry, panText, st);
+        if (!isMaster) s.text(cx + 7, ry, panText, st);
         std::string v = dbText(db);
-        s.text(cx + 7, ry, std::string(std::max(0, 5 - columns(v)), ' ') + v, st);
-        s.text(cx + 13, ry, meterBar(m, METER_COLS, utf8), style(Green, sel ? groundOf(st) : (uint8_t)Default));
+        s.text(cx + 11, ry, std::string(std::max(0, 5 - columns(v)), ' ') + v, st);
+        s.text(cx + 17, ry, meterBar(m, METER_COLS, utf8), style(Green, sel || isMaster ? groundOf(st) : (uint8_t)Default));
     };
     std::vector<Lane> ls = lanes();
     laneRow = std::clamp(laneRow, -1, (int)ls.size());
@@ -1905,20 +1905,20 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
             bool many = w_.panel->selected.size() > 1;  // (the selected tracks marked when there are several)
             bool in = std::find(w_.panel->selected.begin(), w_.panel->selected.end(), t) != w_.panel->selected.end();
             // (before its name: ● armed; an audio track's monitoring when not Auto: » In, × Off)
-            std::string marks = t->armed ? std::string(utf8 ? "●" : "R") : "";
+            std::string marks;  // (● armed: its own column)
             if (t->kind == Kind::Audio && t->monitor != Track::Monitor::Auto)
                 marks += t->monitor == Track::Monitor::In ? (utf8 ? "»" : ">") : (utf8 ? "×" : "x");
             if (std::find(plays.begin(), plays.end(), t) != plays.end()) marks += utf8 ? "♪" : "k";  // (the keyboards play it)
             row(ry, (marks.empty() ? "" : marks + " ") + (many && in ? "* " : "") + t->name, t->muted, t->soloed,
-                t->volumeDb, t->pan, it != w_.panel->meters.end() ? it->second : nullptr, sel,
+                t->armed, !t->effects->empty(), t->volumeDb, t->pan, it != w_.panel->meters.end() ? it->second : nullptr, sel,
                 nearestColor(t->color, t->kind == Kind::Midi ? Green : Blue), false, t->soloSafe);
-            if (t->armed) s.set(x + 1, ry, utf8 ? U'●' : U'R', style(Red, sel ? groundOf(st) : (uint8_t)Default, Bold));
             continue;
         }
         if (lane.group && routing::busOn(*lane.group)) {  // a group bus: its row as a track's (its group's M and S)
             const Group& g = *lane.group;
             auto it = w_.panel->meters.find(g.bus);
-            row(ry, std::string(g.folded ? "▸ " : "▾ ") + g.name, g.muted, g.soloed, g.bus->volumeDb, g.bus->pan,
+            row(ry, std::string(g.folded ? "▸ " : "▾ ") + g.name, g.muted, g.soloed, false,
+                !g.bus->effects->empty(), g.bus->volumeDb, g.bus->pan,
                 it != w_.panel->meters.end() ? it->second : nullptr, sel, Magenta, false);
             continue;
         }
@@ -1941,7 +1941,7 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
     char tpText[32] = "- dBTP";
     if (tp > -200) snprintf(tpText, sizeof tpText, "%.1f dBTP", tp);
     // …and its integrated loudness against the target (Options → Loudness target), when there's room: "I -12.8/-14 ▲"
-    std::string masterText = nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string(tpText);
+    std::string masterText = nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string("Master");  // (its name first: the row is the master's)
     double momentary = 0, shortTerm = 0, integrated = -INFINITY;
     if (w_.engine.metering && w_.prefs.loudnessMeters) w_.engine.metering->read(audio::MASTER, momentary, shortTerm, integrated);
     if (std::isfinite(integrated)) {
@@ -1950,9 +1950,10 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
                            (verdict > 0 ? " ▲" : verdict == 0 ? " ✓" : " ▼");
         if (columns(masterText + lufs) <= nameW) masterText += lufs;
     }
-    row(y + h - 1, masterText, w_.engine.masterMute, false, w_.master->volume->value(), 0, w_.master->meter,
-        focused && laneRow == (int)ls.size(), White, true);
-    if (focused && laneRow == (int)ls.size()) s.park(x + 1, y + h - 1);
+    if (w_.project.keyFocusLocked) masterText += utf8 ? "  ♪ locked" : "  keys locked";
+    row(y + 1, masterText, w_.engine.masterMute, false, false, !w_.project.masterEffects->empty(),
+        w_.master->volume->value(), 0, w_.master->meter, focused && laneRow == (int)ls.size(), White, true);
+    if (focused && laneRow == (int)ls.size()) s.park(x + 1, y + 1);
 }
 
 // what the part with the keyboard does and its keys (the status line, when no message is shown; Shift+F1, ?)

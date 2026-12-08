@@ -207,12 +207,6 @@ std::string signedMs(double ms) {  // Python's f"{ms:+g}"
     return buf;
 }
 
-// a widget holding a row of widgets (a grid cell with more than one)
-ui::HBox* cellRow(ui::Widget* parent, ui::Widget*& cell, int spacing) {
-    cell = parent->add<ui::Widget>();
-    return ui::hbox(cell, 0, spacing);
-}
-
 }  // namespace
 
 // ============================================================================================
@@ -261,7 +255,7 @@ ui::Window* LanePanel::dialogParent() const {
 }
 
 Point LanePanel::sizeHint() const {
-    return Point(lane_panel::panelWidth(), lanes::layout(project).back().bottom() + theme::scrollbarWidth());
+    return Point(lane_panel::panelWidth(), lanes::dividerHeight() + lanes::layout(project).back().bottom() + theme::scrollbarWidth());
 }
 
 void LanePanel::setChannels(int channels_) {
@@ -329,6 +323,7 @@ void LanePanel::rebuild() {
     bool restyled = styled_ != theme::styles().generation();
     styled_ = theme::styles().generation();
     if (restyled) setFixedWidth(lane_panel::panelWidth());
+    layout()->setContentsMargins(0, lanes::dividerHeight(), 0, 0);  // (THE MASTER SECTION's divider above the rows: paint)
     if (pruned || restyled) timeline.relayout();
     auto* rows = add<RowStack>();
     rowsBox_ = rows;
@@ -396,8 +391,10 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
     }
     frame->setRowStyle(style.row);  // (its box: TrackRow's, in its colour)
     ui::HBox* outer = ui::hbox(frame, 0, 0);
+    ui::Widget* groupBar = nullptr;  // (down a grouped track's left: placeHeader keeps it there)
     if (track->group && !asGroup) {
         auto* bar = frame->add<ui::Canvas>();
+        groupBar = bar;
         GroupPtr group = track->group;
         // (TrackRow::group-bar: a box in the group's colour, else its own)
         Color fill;
@@ -416,16 +413,19 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
     row->setSpacing(style.columnGap(4));
     Timeline* tl = &timeline;
     std::string delay = track->delayMs ? "  (" + signedMs(track->delayMs) + " ms)" : "";
+    ui::Label* nameLabel = nullptr;  // (the header's name: placeHeader puts it at the top right)
     if (asGroup) {
         row->addWidget(widgets::iconButton(frame, asGroup->folded ? "▸" : "▾", [tl, asGroup] { tl->toggleFold(asGroup); },
                                            asGroup->folded ? "Show its tracks" : "Fold its tracks away"));
         auto* name = frame->add<NameLabel>(asGroup->name + delay, true);
+        nameLabel = name;
         name->doubleClicked.connect([this, asGroup] { rename(asGroup); });
         name->setToolTip("A group bus: its tracks play through its effects, fader and pan. Double-click to rename; "
                          "right-click for its colour, output, or Fold only (no bus)");
         row->addWidget(name, 1);
     } else {
         auto* name = frame->add<NameLabel>((track->frozen ? "❄ " + track->name : track->name) + delay);
+        nameLabel = name;
         if (track->kind == Kind::Return) name->addStyleClass("return");  // (larger: NameLabel.return)
         name->doubleClicked.connect([this, track] { rename(track); });
         std::string input = pad_tracks::inputName(project, *track);  // (a Pad Kit's pad on its own track)
@@ -448,7 +448,6 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
         return frame;
     }
     if (track->kind == Kind::Midi && track->needsInstrument) {  // nothing else until it has an instrument
-        row->addWidget(remove);
         auto* choose = frame->add<ui::Button>("Choose instrument");
         choose->setSizePolicy(ui::SizePolicy::Expanding, ui::SizePolicy::Expanding);
         choose->setFocusPolicy(ui::FocusPolicy::None);
@@ -460,7 +459,15 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
             if (fill) fill(*m, track);
         };
         choose->setMenu(menu);  // (clicking shows it)
-        col->addWidget(choose, 1);
+        frame->setLayout(nullptr);  // (THE HEADER: its icon, name and ✕; the button across the controls' place)
+        header::Parts parts;
+        parts.icon = header::typeIcon(frame, "sine", "A MIDI track");
+        parts.name = nameLabel;
+        parts.remove = remove;
+        parts.wide = choose;
+        parts.groupBar = groupBar;
+        header::setIcon(remove, "cross", "✕");
+        header::place(frame, parts);
         addGrip(frame, timeline, track, nullptr);
         return frame;
     }
@@ -476,18 +483,22 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
             say(what, ts.size());
         }
     };
-    if (track->kind == Kind::Midi) {
-        auto fill = instruments.fill;
-        auto edit = instruments.edit;
-        row->addWidget(widgets::instrumentButton(
-            frame, track->instrument, [edit, track] { if (edit) edit(track); },
-            [fill, track](ui::Menu& m) { if (fill) fill(m, track); }, track->usesRack ? (int)track->rack.size() : -1,
-            !track->instrument && !track->usesRack ? track->sampler : nullptr,
-            !track->instrument && !track->usesRack ? track->padKit : nullptr,
-            !track->instrument && !track->usesRack && track->synth && track->synth->drawn));
-    }
+    // THE HEADER (Exbit-Style.svg): its type, M S / ● FX, the meters with the fader across their foot, the name, and
+    // automation and ✕. What the design leaves out is on the row's menu (fillTrackMenu: pan, outputs, input,
+    // monitoring, sends, instrument, loudness) or in a tooltip (the fader's dB); the pan knob and dB reading stay as
+    // hidden widgets, so presets and automation still show their values on them (mixers).
+    frame->setLayout(nullptr);  // (placed by hand: placeHeader)
+    header::Parts parts;
+    parts.groupBar = groupBar;
+    parts.name = nameLabel;
+    parts.remove = remove;
+    remove->objectName = "remove";
+    header::setIcon(remove, "cross", "✕");
+    if (!asGroup)
+        parts.icon = header::typeIcon(frame, track->kind == Kind::Midi ? "sine" : "waveform",
+                                      track->kind == Kind::Midi ? "A MIDI track" : "An audio track");
     auto open = openPlugins;
-    row->addWidget(widgets::fxButton(frame, *track->effects, [open, track] { if (open) open(track); }));
+    ui::Button* fx = widgets::fxButton(frame, *track->effects, [open, track] { if (open) open(track); });
     auto* pan = frame->add<PanKnob>(track->pan, [this, alive, track](double v) {
         if (!alive.expired())  // (the other selected tracks' by as much)
             for (auto& t : targets(track))
@@ -498,37 +509,27 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
         track->pan = v;  // the mixer reads it every buffer
         automation::recorder().move(automation::armedControlLane(*track, automation::PAN), (v + 1) / 2);
     });
-    if (asGroup) pan->addStyleClass("group");  // (PanKnob.group: on a group's row, whose colour is the knob's)
-    // (its Pan lane armed for writing, while playing: the knob held writes it: automation_write.h)
-    pan->grabbed = [this, alive, track, pan](bool on) {
-        if (on && !alive.expired()) say("Pan", targets(track).size());
-        AutomationPtr lane = automation::armedControlLane(*track, automation::PAN);
-        if (on) automation::recorder().grab(lane, (pan->pan + 1) / 2);
-        else automation::recorder().release(lane);
-    };
-    row->addWidget(pan);
+    pan->hide();  // (Pan… on the row's menu sets it)
     if (asGroup) {  // (the group's mute and solo: everything in it)
         auto groupFlag = [tl](bool& flag, bool on) {
             flag = on;
             tl->update();  // silent clips are drawn grey
         };
-        row->addWidget(widgets::toggleButton(frame, "M", "mute", asGroup->muted,
-                                             [groupFlag, asGroup](bool on) { groupFlag(asGroup->muted, on); },
-                                             "Mute the group"));
-        row->addWidget(widgets::toggleButton(frame, "S", "solo", asGroup->soloed,
-                                             [groupFlag, asGroup](bool on) { groupFlag(asGroup->soloed, on); },
-                                             "Solo the group"));
+        parts.buttons[0] = widgets::toggleButton(frame, "M", "mute", asGroup->muted,
+                                                 [groupFlag, asGroup](bool on) { groupFlag(asGroup->muted, on); },
+                                                 "Mute the group");
+        parts.buttons[1] = widgets::toggleButton(frame, "S", "solo", asGroup->soloed,
+                                                 [groupFlag, asGroup](bool on) { groupFlag(asGroup->soloed, on); },
+                                                 "Solo the group");
     } else {
-        row->addWidget(widgets::toggleButton(frame, "M", "mute", track->muted,
-                                             [setFlag, track](bool on) {
-                                                 setFlag(&Track::muted, on, on ? "Mute" : "Unmute");
-                                                 // (its Mute lane armed, while playing: written; automation_write.h)
-                                                 automation::recorder().move(automation::armedControlLane(*track, automation::MUTE), on);
-                                             },
-                                             "Mute"));
-    }
-    if (track->kind != Kind::Return && !asGroup)  // (soloing other tracks leaves the returns playing)
-        row->addWidget(frame->add<SoloButton>(track, [this, tl, track, setFlag](SoloButton::Change c) {
+        parts.buttons[0] = widgets::toggleButton(frame, "M", "mute", track->muted,
+                                                 [setFlag, track](bool on) {
+                                                     setFlag(&Track::muted, on, on ? "Mute" : "Unmute");
+                                                     // (its Mute lane armed, while playing: written; automation_write.h)
+                                                     automation::recorder().move(automation::armedControlLane(*track, automation::MUTE), on);
+                                                 },
+                                                 "Mute");
+        parts.buttons[1] = frame->add<SoloButton>(track, [this, tl, track, setFlag](SoloButton::Change c) {
             if (c == SoloButton::Change::Exclusive) {
                 project.soloOnly(track);
                 rebuild();  // (the other rows' S buttons let go)
@@ -538,16 +539,18 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
                 setFlag(&Track::soloSafe, track->soloSafe, track->soloSafe ? "Solo safe" : "Not solo safe");
             }
             tl->update();  // silent clips are drawn grey
-        }));
-    if (track->kind != Kind::Return && !asGroup)  // ● (recording several tracks: ui/recording.h)
-        row->addWidget(frame->add<ArmButton>(track, [this, alive, track](bool on, bool more) {
+        });
+        parts.buttons[2] = frame->add<ArmButton>(track, [this, alive, track](bool on, bool more) {  // (ui/recording.h)
             if (!alive.expired()) armTrack(track, on, more);
-        }));
-    row->addWidget(remove);
-
+        });
+    }
+    parts.buttons[3] = fx;
     auto* meter = frame->add<LevelMeter>(channels);
     meter->showChannels(lane_panel::trackOutputs(*track));
+    meter->setNumberShown(false);  // (its loudest peak: in its tooltip)
+    parts.meter = meter;
     auto* display = frame->add<LoudnessDisplay>();
+    display->hide();  // (fed as before; read on the row's menu: Loudness)
     auto toVolume = [](double db) { return (db - config::MIN_DB) / (double)(config::MAX_DB - config::MIN_DB); };
     auto* slider = frame->add<VolumeSlider>(track->volumeDb, [this, alive, track, toVolume](double db) {
         if (!alive.expired())  // (the other selected tracks' by as much)
@@ -567,111 +570,28 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
     });
     slider->sliderReleased.connect(
         [track] { automation::recorder().release(automation::armedControlLane(*track, automation::VOLUME)); });
-    slider->hPolicy = ui::SizePolicy::Expanding;
-    // outputs | the meter, the volume slider and its dB under it | LUFS (its two lines over both rows:
-    // one row is too low for them at the default track height)
-    auto glayout = std::make_unique<ui::GridLayout>();
-    ui::GridLayout* bottom = glayout.get();
-    bottom->hSpacing = std::max(0, ui::style::px(style.controls, "column-gap", 6));
-    bottom->vSpacing = std::max(0, ui::style::px(style.controls, "row-gap", 2));
-    col->addLayout(std::move(glayout));
-    col->addStretch(1);  // (a tall row: its controls stay together at the top)
-    std::vector<ui::Widget*> selectors;  // (hidden first in a row too low for all: lane_panel::fitControls)
-    ui::ComboBox* outputs = widgets::outputSelector(frame, channels, track->output, [this, alive, track, meter](int first) {
-        track->output = first;
-        meter->showChannels(lane_panel::trackOutputs(*track));
-        if (!alive.expired()) showUsedOutputs();  // the master's and its group's meters show the outputs in use
-    });
-    // (as tall as Qt's flat combo box comes out in a default-height row: the row's controls fit in 72 px)
-    outputs->setFixedHeight(theme::metric("output-selector-height", 18));
-    bottom->addWidget(outputs, 0, 0, 1, 1, AlignTop);
-    selectors.push_back(outputs);
-    bool recordsAudio = track->kind == Kind::Audio && !asGroup;  // (its input and monitoring: ui/recording.h)
-    ui::Widget* beforeMeter = nullptr;  // (an audio track's input; a MIDI track's keyboard focus)
-    if (recordsAudio) {  // its input, then the meter
-        auto* input = record_arm::inputSelector(frame, *track, inputs, [this, alive, track](const std::string& setting) {
-            if (alive.expired()) return;
-            auto ts = targets(track);
-            for (auto& t : ts)
-                if (t->kind == Kind::Audio) recording::setInput(*t, setting);
-            util::debugf("recording: input %s for %zu track(s)\n", setting.c_str(), ts.size());
-            if (ts.size() > 1) rebuild();
-            say("Input " + recording::inputName(*track), ts.size());
-        });
-        input->setFixedHeight(theme::metric("output-selector-height", 18));
-        selectors.push_back(input);
-        beforeMeter = input;
-    } else if (track->kind == Kind::Midi && !asGroup) {  // its keyboard focus (KEYBOARD FOCUS: lit as showKeyFocus says)
-        auto* focus = frame->add<KeyFocusButton>(
-            track, false, project.keyFocusLocked,
-            [this, alive, track](bool on) { if (!alive.expired()) toggleFocus(track, on); },
-            [this, alive](ui::Menu& m) { if (!alive.expired()) fillFocusMenu(m); });
-        focus->setFixedHeight(theme::metric("output-selector-height", 18));  // (as an audio track's input there)
-        focusButtons[track] = focus;
-        selectors.push_back(focus);  // (a row too low for it: hidden as an audio track's input; its menu still has it)
-        beforeMeter = focus;
-    }
-    if (beforeMeter) {
-        ui::Widget* meterCell;
-        ui::HBox* meterRow = cellRow(frame, meterCell, std::max(0, ui::style::px(style.volume, "column-gap", 4)));
-        meterCell->adopt(frame->release(beforeMeter));
-        meterCell->adopt(frame->release(meter));
-        meterRow->addWidget(beforeMeter, 0, AlignTop);
-        meterRow->addWidget(meter, 1);
-        bottom->addWidget(meterCell, 0, 1);
-    } else {
-        bottom->addWidget(meter, 0, 1);
-    }
-    bottom->addWidget(display, 0, 2, 2, 1, AlignVCenter | AlignRight);
-    ui::Widget* volumeCell;
-    ui::HBox* volume = cellRow(frame, volumeCell, std::max(0, ui::style::px(style.volume, "column-gap", 4)));
+    parts.slider = slider;
     auto* reading = frame->add<DbReading>(slider);
-    volumeCell->adopt(frame->release(slider));
-    volumeCell->adopt(frame->release(reading));
-    volume->addWidget(slider, 1);
-    volume->addWidget(reading);
-    bottom->addWidget(volumeCell, 1, 1);
-    std::vector<TrackPtr> returns = project.returns();
-    auto* autoButton = frame->add<ui::Button>("Auto");
+    reading->hide();  // (the dB: the fader's tooltip, VolumeSlider::showTip)
+    // automation: show or hide its lanes (none yet: choose a parameter)
+    auto* autoButton = frame->add<ui::Button>("");  // (not lit while shown: the design draws them grey)
+    autoButton->objectName = "automation";
     autoButton->setStyle(ui::Button::Style::Tool);
-    autoButton->setCheckable(true);
-    autoButton->setCheckedSilently(track->showAutomation);
-    bool alone = (track->kind == Kind::Return || returns.empty()) && !recordsAudio;  // (narrower beside others)
-    autoButton->setFixedSize(alone ? theme::metric("auto-button-width", 58) : theme::metric("auto-button-short-width", 36),
-                             theme::metric("auto-button-height", 16));
     autoButton->setFocusPolicy(ui::FocusPolicy::None);
-    autoButton->setProperty("accent", "true");  // lit while its lanes show
+    header::setIcon(autoButton, "automation", "Auto");
     size_t count = track->automation.size();
     autoButton->setToolTip(count ? "Show or hide this track's automation (" + std::to_string(count) + " lane" +
                                        (count != 1 ? "s" : "") + ")"
                                  : "Automate this track's volume or pan, or a parameter of its instrument or effects");
-    autoButton->toggled.connect([this, alive, track](bool on) {
+    autoButton->clicked.connect([this, alive, track] {
+        bool on = !track->showAutomation;
         if (!alive.expired()) toggleAutomation(track, on);
     });
-    ui::Widget* autoCell;  // Auto, and → (sends) when there are return tracks to send to
-    ui::HBox* cell = cellRow(frame, autoCell, std::max(0, ui::style::px(style.autoCell, "column-gap", 2)));
-    autoCell->adopt(frame->release(autoButton));
-    cell->addWidget(autoButton);
-    if (!returns.empty() && track->kind != Kind::Return) {
-        Timeline* tl = &timeline;
-        cell->addWidget(autoCell->add<SendsButton>(track, returns, [tl] { tl->update(); }));
-    }
-    if (recordsAudio)  // its monitoring (the speaker): every selected audio track's
-        cell->addWidget(autoCell->add<MonitorButton>(track, [this, alive, track](Track::Monitor m) {
-            if (alive.expired()) return;
-            auto ts = targets(track);
-            for (auto& t : ts)
-                if (t->kind == Kind::Audio) t->monitor = m;
-            if (ts.size() > 1) rebuild();
-            say(std::string("Monitoring ") + record_arm::monitorName(m), ts.size());
-        }));
-    cell->addStretch(1);
-    bottom->addWidget(autoCell, 1, 0);
-    bottom->setColumnStretch(1, 1);
-    // a row too low for all of it (MIN_TRACK_H, a skin's bigger controls): the LUFS readout goes first, then the
-    // output and input selectors; the name, buttons, meter, volume and Auto stay
-    frame->addOptional(selectors);
-    frame->addOptional({display});
+    parts.automation = autoButton;
+    std::vector<TrackPtr> returns = project.returns();
+    if (!returns.empty() && track->kind != Kind::Return)  // (hidden: Sends… on the row's menu opens its sliders)
+        frame->add<SendsButton>(track, returns, [tl] { tl->update(); })->hide();
+    header::place(frame, parts);
     addGrip(frame, timeline, track, nullptr);
     meters[track] = meter;
     loudness[track] = display;
@@ -680,6 +600,7 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
 }
 
 LaneFrame* LanePanel::automationHeader(ui::Widget* parent, const Lane& lane) {
+    // THE AUTOMATION ROW (Exbit-Style.svg): its icon, "<Track> - <Parameter>" and ✕; Write and + are on its menu
     AutomationPtr a = lane.automation;
     TrackPtr track = lane.owner;
     RowStyle style(this, {"automation", kindClass(track->kind)});
@@ -689,55 +610,42 @@ LaneFrame* LanePanel::automationHeader(ui::Widget* parent, const Lane& lane) {
     // (a line above it, as in the timeline: stacked lanes stay apart)
     if (style.row.has("border-top-color")) frame->setTopLine(ui::style::color(style.row, "border-top-color"));
     frame->onPress = [this, track] { timeline.setCurrentTrack(track); };
-    frame->fillMenu = [this, track](ui::Menu& menu) { fillAddMenu(menu, track); };
-    ui::VBox* col = ui::vbox(frame, 0, style.rowGap(2));
-    style.margins(col, 14, 4, 8, 4);
-    auto* row = nest<ui::HBox>(col);
-    row->setSpacing(style.columnGap(2));
-    std::string slotName = a->slot ? a->slot->name : "";
-    auto* name = frame->add<ui::Label>(a->param);
-    name->setToolTip(slotName + ": " + a->param);
-    name->setMinimumWidth(10);
-    name->setElide(true);
-    name->hPolicy = ui::SizePolicy::Expanding;
-    row->addWidget(name, 1);
-    // --- Write: moving the control while playing writes this lane (automation_write.h) ---
+    Timeline* tl = &timeline;
+    std::weak_ptr<bool> alive = alive_;
+    Kind kind = track->kind;
     // (a frozen track's plugins and synth are locked)
-    if (!track->frozen || (a->slot && a->slot->isControls() && subsynth::laneOf(a->param) < 0)) {
-        Timeline* tl = &timeline;
-        std::weak_ptr<bool> alive = alive_;
-        Kind kind = track->kind;
-        ui::Button* write = widgets::toggleButton(
-            frame, "Write", "record", a->armed,
-            [this, alive, tl, a, frame, accent, kind](bool on) {
-                a->armed = on;
-                if (!on) automation::recorder().release(a);
-                const ui::Widget* panel = alive.expired() ? nullptr : this;
-                frame->setColors(lane_panel::automationRowColor(*a, panel, kind), accent);
-                frame->setRowStyle(automationRowStyle(*a, panel, kind));
-                tl->update();  // (armed lanes are tinted red there too)
-            },
-            "Write: while the song plays, moving this parameter (" + a->param +
-                ") writes its curve, from when you grab the control until you let go");
-        write->setFixedWidth(theme::metric("write-button-width", 40));
-        row->addWidget(write);
-    }
-    if (!track->frozen) {
-        std::weak_ptr<bool> alive = alive_;
-        row->addWidget(widgets::iconButton(frame, "+", [this, alive, track] {
-            if (!alive.expired()) addAutomation(track);
-        }, "Automate another parameter of this track"));
-        Timeline* tl = &timeline;
-        row->addWidget(widgets::iconButton(frame, "✕", [tl, track, a] { tl->removeAutomation(track, a); },
-                                           "Remove this automation lane"));
-    }
+    bool writable = !track->frozen || (a->slot && a->slot->isControls() && subsynth::laneOf(a->param) < 0);
+    frame->fillMenu = [this, alive, tl, a, frame, accent, kind, track, writable](ui::Menu& menu) {
+        if (writable)  // --- Write: moving the control while playing writes this lane (automation_write.h) ---
+            menu.addCheckable("Write", a->armed, [this, alive, tl, a, frame, accent, kind](bool on) {
+                    a->armed = on;
+                    if (!on) automation::recorder().release(a);
+                    const ui::Widget* panel = alive.expired() ? nullptr : this;
+                    frame->setColors(lane_panel::automationRowColor(*a, panel, kind), accent);
+                    frame->setRowStyle(automationRowStyle(*a, panel, kind));
+                    tl->update();  // (armed lanes are tinted red there too)
+                })->tooltip = "While the song plays, moving this parameter (" + a->param +
+                              ") writes its curve, from when you grab the control until you let go";
+        if (!track->frozen)
+            menu.addAction("Automate another parameter…", [this, alive, track] {
+                if (!alive.expired()) addAutomation(track);
+            });
+        fillAddMenu(menu, track);
+    };
+    std::string slotName = a->slot ? a->slot->name : "";
     bool missing = std::atomic_load(&a->targetPlugin) && !a->hasTarget;  // its plugin has no such parameter
-    auto* detail = frame->add<ui::Label>(slotName + (missing ? "  (no such parameter now)" : ""));
-    detail->setProperty("hint", "true");
-    detail->setElide(true);
-    col->addWidget(detail);
-    col->addStretch(1);
-    frame->addOptional({detail});  // (hidden in a lane too low for it)
+    auto* name = frame->add<ui::Label>(track->name + " - " + a->param);
+    name->setToolTip(slotName + ": " + a->param + (missing ? "  (no such parameter now)" : "") +
+                     (a->armed ? "\nWrite is on (right-click)" : "\nRight-click: Write, another parameter"));
+    name->setElide(true);
+    header::Parts parts;
+    parts.icon = header::typeIcon(frame, "automation", "An automation lane");
+    parts.name = name;
+    if (!track->frozen)
+        parts.remove = widgets::iconButton(frame, "✕", [tl, track, a] { tl->removeAutomation(track, a); },
+                                           "Remove this automation lane");
+    if (parts.remove) header::setIcon(static_cast<ui::Button*>(parts.remove), "cross", "✕");
+    header::place(frame, parts);
     addGrip(frame, timeline, nullptr, a);
     return frame;
 }
@@ -998,6 +906,8 @@ bool LanePanel::contextMenu(ui::MouseEvent& e) {
 
 void LanePanel::paint(Painter& p) {
     ui::Widget::paint(p);
+    if (int divider = lanes::dividerHeight())  // (the master section's line, as across the timeline)
+        p.fillRect(Rect(0, 0, width(), divider), theme::c("master_divider"));
     if (!project.tracks.empty()) return;
     // (no tracks yet: how to add one, in the hints' colour: 4.5:1 on the window in every skin; ADDING TRACKS)
     Color c = ui::style::color(computedStyle(), "color", theme::c("hint_text"));
@@ -1029,6 +939,7 @@ void LanePanel::fillTrackMenu(ui::Menu& menu, const TrackPtr& track) {
     };
     menu.addAction("Rename track…", guard([this, track] { rename(track); }));
     menu.addAction("Track colour…", guard([this, track] { chooseColor(track); }));
+    if (!(track->kind == Kind::Midi && track->needsInstrument)) fillMixerMenu(menu, track);
     {  // (every selected track: TRACK SELECTION)
         size_t n = targets(track).size();
         std::string many = n > 1 ? " (" + std::to_string(n) + " tracks)" : "";
@@ -1208,6 +1119,7 @@ void LanePanel::fillGroupMenu(ui::Menu& menu, const GroupPtr& group) {
         TrackPtr bus = group->bus;
         auto open = openPlugins;
         menu.addAction("Effects…", [open, bus] { if (open) open(bus); });
+        fillMixerMenu(menu, bus);
         menu.addAction("Automate a parameter…", [this, alive, bus] { if (!alive.expired()) addAutomation(bus); });
         if (!bus->automation.empty())
             menu.addAction(bus->showAutomation ? "Hide automation" : "Show automation",
@@ -1307,9 +1219,7 @@ void LanePanel::setMetersVisible(bool levels, bool loud) {
     for (auto& [t, m] : meters) m->setVisible(levels);
     for (auto& [g, m] : groupMeters) m->setVisible(levels);
     masterStrip.meter->setVisible(levels);
-    for (auto& [t, d] : loudness) d->setVisible(loud);
-    masterStrip.loudness->setVisible(loud);
-    masterStrip.loudnessBar->setVisible(loud);
+    for (auto& [t, d] : loudness) d->setVisible(loud && t->kind == Kind::Return);  // (THE HEADER: on the row's menu)
     for (LaneFrame* f : rows) f->fitControls();
 }
 
@@ -1329,7 +1239,7 @@ void LanePanel::fitHeight() {
     // (and the timeline frame's bottom: ScrollArea#timeline's border and padding, nothing in the default look)
     auto* view = dynamic_cast<const TimelineView*>(timeline.scroll);
     int frame = view ? std::max(0, view->insetBottom()) : 0;
-    int h = lanes::layout(project).back().bottom() + theme::scrollbarWidth() + frame;
+    int h = lanes::dividerHeight() + lanes::layout(project).back().bottom() + theme::scrollbarWidth() + frame;
     setFixedHeight(h);
     if (height() != h) resize(width() > 0 ? width() : lane_panel::panelWidth(), h);
 }

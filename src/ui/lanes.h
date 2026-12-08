@@ -5,7 +5,10 @@
 //   a lane for each track, as tall as the track; none for the tracks of a folded group
 //   under a track showing its automation, a lane for each of its automation lanes
 //   under a track showing its takes, a lane for each recorded take (takeHeight(): --take-height), latest last
-//   the master lane at the bottom (masterHeight(): --master-height, and SCOPE_H more while the scope is shown)
+//   the end of the lanes: a Lane with none of these, 0 px tall (isMaster: once the master lane at the bottom)
+// THE MASTER SECTION (the redesign) is above them all: the ruler is the master's row (its bars in a thin strip at its
+// top; MasterStrip beside it), then the tempo lane ("Master - BPM") and the time-signature lane, then a divider
+// (dividerHeight(): --master-divider-height) across the timeline and the rows, then the tracks.
 // The heights that aren't the project's own (a track's, an automation lane's) are the skin's: :root variables of
 // its stylesheets (theme::metric; the config constants when a stylesheet doesn't set them).
 #pragma once
@@ -30,7 +33,8 @@ namespace lanes {
 // [Lane], starting at y = top; the last one is the master lane
 std::vector<Lane> layout(const Project& project, int top = 0);
 // the master lane's and row's height: --master-height (MASTER_H), and the master scope's (ui/scope_view.h) while shown
-int masterHeight();
+int masterHeight();  // (now the ruler's height: the master row, and the scope under it while shown)
+int dividerHeight(); // --master-divider-height: the line between the master section and the tracks (0: none)
 int groupHeight();   // --group-height (GROUP_H): a group's header lane and row
 int headerHeight(const Group& g);  // a group's header: groupHeight(), or as tall as its bus (Track::height) when it has one
 int takeHeight();    // --take-height (TAKE_H): a take lane and its row

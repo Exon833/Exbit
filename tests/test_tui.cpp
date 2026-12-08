@@ -266,9 +266,9 @@ void testFront() {
           transport.find("1.1.1") != std::string::npos);
     CHECK(transport.find("⇤ [ ]Loop") != std::string::npos);  // (to the start: as text, one cell)
     std::string third = d.screen.line(2) + d.screen.line(3);
-    CHECK(third.find("Explorer") != std::string::npos && third.find("Tracks") != std::string::npos);
-    CHECK(third.find("Explorer") < third.find("Tracks"));
-    CHECK(d.screen.line(28).find("Master") != std::string::npos);
+    CHECK(third.find("Explorer") != std::string::npos && third.find("Master") != std::string::npos);
+    CHECK(third.find("Explorer") < third.find("Master"));
+    CHECK(third.find("FX") != std::string::npos);  // (THE MASTER SECTION: its row at the top, beside the ruler: M … FX)
     CHECK(d.shows("beep.wav"));  // (the Explorer's folder)
 
     // the track panel: a new audio track (A), renamed through the program's own dialog (Enter)

@@ -55,7 +55,7 @@ bool TrackRow::mouseRelease(ui::MouseEvent& e) {
     bool drop = dragging_;
     pressed_ = dragging_ = false;
     setCursor(ui::Cursor::Arrow);
-    if (drop) panel_.dropAt(track_, panel_.mapFromGlobal(e.globalPos).y);  // (the rows are made again)
+    if (drop) panel_.dropAt(track_, panel_.mapFromGlobal(e.globalPos).y - lanes::dividerHeight());  // (the rows are made again)
     return true;
 }
 

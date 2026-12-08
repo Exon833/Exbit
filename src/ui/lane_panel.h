@@ -1,5 +1,7 @@
 // The right-hand panel (lane_panel.py): one header per track (name, effects, mute, solo, remove,
 // output pair, level meters) and the master strip.
+// (The redesign: a track's row is now THE HEADER, lane_panel_header.h; the pan, outputs, input, monitoring, sends,
+// instrument, dB and LUFS described below are on the row's menu, fillMixerMenu, or in a tooltip. Returns keep their own.)
 //
 // A track's Auto button (under its outputs) shows or hides its automation lanes; each lane has a row
 // here: its plugin and parameter, Write (armed: while playing, moving the parameter writes the lane;
@@ -72,6 +74,7 @@
 #include <vector>
 
 #include "model/model.h"
+#include "ui/lane_panel_header.h"
 #include "ui/lanes.h"
 #include "ui/level_meter.h"
 #include "ui/loudness_display.h"
@@ -170,6 +173,9 @@ public:
     void showUsedOutputs();         // group meters: their tracks' outputs; the master meter: every output in use
     // right-click menus
     void fillTrackMenu(ui::Menu& menu, const TrackPtr& track);
+    // THE HEADER's left-out controls: Pan…, Device outputs, Input and Monitoring (audio), Sends…, Instrument (MIDI),
+    // its loudness (lane_panel_header.cpp)
+    void fillMixerMenu(ui::Menu& menu, const TrackPtr& track);
     // ADDING TRACKS (the top): Audio, MIDI and Return track, placed below `after` (in `group`: its own when none), else
     // at the end; asSubmenu: under "Add track ▸", else a section of the menu
     void fillAddMenu(ui::Menu& menu, const TrackPtr& after = nullptr, const GroupPtr& group = nullptr,

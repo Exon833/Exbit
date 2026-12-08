@@ -78,6 +78,8 @@ void Timeline::paintArea(Painter& p, const Rect& r) {
     paintRuler(p, r);  // (the grid: over the lanes, under what is in them)
     paintTempoLane(p, r, true);
     paintSignatureLane(p, r, true);
+    if (int divider = lanes::dividerHeight())  // (lanes.h THE MASTER SECTION: its line, over the grid)
+        p.fillRect(Rect(r.left(), lanes::lanesTop() - divider, r.w, divider), theme::c("master_divider"));
     for (auto& lane : ls) {
         if (lane.bottom() < r.top() || lane.top > r.bottom() - 1) continue;
         if (lane.group) paintGroupContents(p, r, lane);

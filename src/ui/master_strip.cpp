@@ -3,8 +3,12 @@
 
 #include "audio/dsp.h"
 #include "audio/engine.h"
+#include <algorithm>
 #include <cmath>
 
+#include "core/util.h"
+#include "platform/platform.h"
+#include "ui/widgets.h"
 #include "ui/lanes.h"
 #include "ui/scope_view.h"
 #include "ui/theme.h"
@@ -12,61 +16,74 @@
 
 MasterStrip::MasterStrip(audio::Engine& engine_, std::function<void()> openPlugins_)
     : engine(engine_), openPlugins(std::move(openPlugins_)) {
+    // THE MASTER ROW (lane_panel.h THE HEADER): M and FX, the meters with the fader across their foot, "Master" at the
+    // top right, show / hide its automation lanes and ✕ (hides them). Its loudness, true peak, dB and the update
+    // notice are on its right-click menu; the scope (View → Master scope) under the row while shown.
     owned_ = std::make_unique<LaneFrame>(Color(), std::nullopt, lanes::masterHeight());
     frame = owned_.get();
     frame->addStyleClass("master");  // (default.css: LaneFrame.master)
-    const css::Style& st = frame->computedStyle();
-    frame->setColors(ui::style::background(st));
-    ui::style::Insets pad = ui::style::insets(st, "padding");
-    ui::VBox* col = ui::vbox(frame, 0, ui::style::px(st, "row-gap", 2));
-    col->setContentsMargins(pad.left, pad.top, pad.right, pad.bottom);
-
-    auto top = std::make_unique<ui::HBox>();
-    top_ = top.get();
-    top_->setSpacing(ui::style::px(st, "column-gap", 2));
-    col->addLayout(std::move(top));
+    frame->setColors(ui::style::background(frame->computedStyle()));
     auto* title = frame->add<ui::Label>("Master");
     title->setFont(ui::style::font(frame->computedStyle("title"), theme::uiFont()));
-    top_->addWidget(title, 1);
+    parts_.name = title;
     loudness = frame->add<LoudnessDisplay>();
-    top_->addWidget(loudness);
     truePeak = frame->add<LoudnessDisplay>();
-    truePeak->setFixedWidth(theme::metric("true-peak-width", 40));
-    top_->addWidget(truePeak);
     showTruePeak(-INFINITY);
-    refreshFx({});
+    loudnessBar = frame->add<LoudnessBar>();
     muteButton = widgets::toggleButton(frame, "M", "mute", false, [this](bool on) { setMute(on); },
                                        "Mute the master output");
-    top_->addWidget(muteButton);
-
+    parts_.buttons[0] = muteButton;
     meter = frame->add<LevelMeter>(engine.channels, level_meter::MASTER_CLIP_DB);  // (warns just under full scale)
-    meter->setScaleLabels(true);  // (the ticks' dB under its bars, when the row is tall enough)
-    col->addWidget(meter, 1);
-    loudnessBar = frame->add<LoudnessBar>();
-    col->addWidget(loudnessBar);
-
-    auto bottom = std::make_unique<ui::HBox>();
-    ui::HBox* bottomRow = bottom.get();
-    col->addLayout(std::move(bottom));
-    volume = frame->add<ui::Slider>(ui::Orientation::Horizontal);
-    volume->setRange(config::MIN_DB, config::MAX_DB);
-    volume->setValueSilently(0);
-    volume->setFocusPolicy(ui::FocusPolicy::None);
-    volume->setToolTip("Master volume (double-click the dB value to reset)");
-    volume->valueChanged.connect([this](int db) { setVolume(db); });
-    volume->hPolicy = ui::SizePolicy::Expanding;
+    meter->setNumberShown(false);  // (its loudest peak: in its tooltip)
+    parts_.meter = meter;
+    volume = frame->add<VolumeSlider>(0.0, [this](double db) { setVolume((int)db); });  // (its dB: its tooltip)
+    parts_.slider = volume;
     dbLabel = frame->add<DbReading>(volume);
-    bottomRow->addWidget(volume, 1);
-    bottomRow->addWidget(dbLabel);
-
+    lanesButton = frame->add<ui::Button>("");
+    lanesButton->setStyle(ui::Button::Style::Tool);
+    lanesButton->setFocusPolicy(ui::FocusPolicy::None);
+    lanesButton->objectName = "automation";
+    lanesButton->setToolTip("Show or hide the master's automation lanes (Master - BPM: the tempo)");
+    header::setIcon(lanesButton, "automation-toggle", "Auto");
+    lanesButton->clicked.connect([this] { setLanesShown(!lanes::tempoLaneShown()); });
+    parts_.automation = lanesButton;
+    auto* hide = widgets::iconButton(frame, "✕", [this] { setLanesShown(false); }, "Hide the master's automation lanes");
+    header::setIcon(hide, "cross", "✕");
+    parts_.remove = hide;
+    hide->objectName = "remove";
     versionLabel = nullptr;  // (a rolling release: no version number to show)
     notice = frame->add<UpdateNotice>();
     notice->setToolTip(update_notice::noticeTip(nullptr));
     scope = frame->add<ScopeView>(engine);
-    col->addWidget(scope);
-    col->addSpacing(ui::style::px(frame->computedStyle("notice"), "margin-top", 2));
-    col->addWidget(notice);
+    parts_.below = scope;  // (under the row while shown: setScopeShown)
+    for (ui::Widget* w : std::initializer_list<ui::Widget*>{loudness, truePeak, loudnessBar, dbLabel, notice, scope})
+        w->hide();
+    frame->fillMenu = [this](ui::Menu& menu) { fillMenu(menu); };
+    refreshFx({});
     setVolume(0);
+}
+
+void MasterStrip::fillMenu(ui::Menu& menu) {
+    menu.addAction("Volume: " + dbLabel->text())->setEnabled(false);
+    std::string lufs = loudness->text(), peak = truePeak->text();
+    std::replace(lufs.begin(), lufs.end(), '\n', ' ');
+    std::replace(peak.begin(), peak.end(), '\n', ' ');
+    if (!lufs.empty()) menu.addAction("Loudness: " + lufs + " LUFS")->setEnabled(false);
+    menu.addAction("True peak: " + peak)->tooltip = truePeak->toolTip();
+    menu.addCheckable("Automation lanes", lanes::tempoLaneShown(), [this](bool on) { setLanesShown(on); });
+    const update_notice::Text& news = notice->notice();
+    if (!news.plain().empty()) {
+        std::string url = news.url;
+        ui::Action* update = menu.addAction(news.plain(), [url] { if (!url.empty()) plat::openUrl(url); });
+        update->tooltip = notice->toolTip();
+        update->setEnabled(!url.empty());
+    }
+}
+
+void MasterStrip::setLanesShown(bool on) {
+    util::debugf("master: automation lanes %s\n", on ? "shown" : "hidden");
+    if (showLanes) showLanes(on);
+    else lanes::setTempoLaneShown(on);  // (nothing wired: the lanes alone)
 }
 
 MasterStrip::~MasterStrip() = default;
@@ -99,18 +116,18 @@ void MasterStrip::refreshFx(const std::vector<SlotPtr>& effects) {
         if (openPlugins) openPlugins();
     });
     button->setToolTip(button->toolTip() + "\nMaster effects work on outputs 1/2.");
-    if (!fx) {
-        top_->insertWidget(2 > top_->count() ? top_->count() : 2, button);
-    } else {
-        int index = 2;
-        for (int i = 0; i < top_->count(); ++i)
-            if (top_->items[i].widget == fx) index = i;
-        top_->removeWidget(fx);
-        top_->insertWidget(index, button);
+    if (fx) {
         fx->hide();
         fx->deleteLater();
     }
     fx = button;
+    parts_.buttons[2] = button;  // (under M)
+    if (placed_) {
+        *placed_ = parts_;
+        header::apply(frame, parts_);
+    } else {
+        placed_ = header::place(frame, parts_);  // (the first: once every part is made)
+    }
 }
 
 project_io::MasterSettings MasterStrip::settings() const {
@@ -129,6 +146,7 @@ void MasterStrip::setScopeShown(bool on) {
     scope->settings.shown = on;
     scope->setVisible(on);
     frame->setFixedHeight(lanes::masterHeight());
+    if (placed_) header::apply(frame, *placed_);  // (the scope under the row)
 }
 
 void MasterStrip::showTruePeak(double dbtp) {

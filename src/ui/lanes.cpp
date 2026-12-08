@@ -71,7 +71,7 @@ std::vector<Lane> layout(const Project& project, int top) {
     }
     Lane master;
     master.top = y;
-    master.height = masterHeight();
+    master.height = 0;  // (the master is at the top now: under the ruler, lanes.h; this is where the lanes end)
     out.push_back(master);
     return out;
 }
@@ -91,9 +91,10 @@ int signatureLaneHeight() {
     return signatureShown ? theme::metric("--signature-lane-height", config::SIGNATURE_LANE_H) : 0;
 }
 int signatureLaneTop() { return rulerHeight() + tempoLaneHeight(); }
-int lanesTop() { return signatureLaneTop() + signatureLaneHeight(); }
+int lanesTop() { return signatureLaneTop() + signatureLaneHeight() + dividerHeight(); }
+int dividerHeight() { return theme::metric("--master-divider-height", 0); }
 
-int masterHeight() { return theme::metric("--master-height", config::MASTER_H) + scopeHeight; }
+int masterHeight() { return rulerHeight() + scopeHeight; }
 int groupHeight() { return theme::metric("--group-height", config::GROUP_H); }
 int headerHeight(const Group& g) { return routing::busOn(g) ? std::max(groupHeight(), g.bus->height) : groupHeight(); }
 int takeHeight() { return theme::metric("--take-height", config::TAKE_H); }

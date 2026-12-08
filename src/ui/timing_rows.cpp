@@ -1,47 +1,51 @@
 #include "ui/timing_rows.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 #include "config.h"
 #include "core/util.h"
+#include "ui/lane_panel_header.h"
 #include "ui/lanes.h"
 #include "ui/theme.h"
 #include "ui/timeline.h"
 #include "ui/toolkit/layout.h"
+#include "ui/toolkit/dialogs.h"
+#include "ui/toolkit/menu.h"
 #include "ui/toolkit/style.h"
 
 TimingLaneRow::TimingLaneRow(Kind kind_, Timeline& timeline, std::function<void()> hide)
     : kind(kind_), timeline_(timeline) {
+    // THE MASTER SECTION's rows (lanes.h; Exbit-Style.svg): the automation icon, "Master - BPM" (or "Master - Signature"
+    // ) and ✕, as an automation lane's row (lane_panel_header.h); the tempo's range is on its menu
     setStyleType("TimingLaneRow");
     bool tempo = kind == Kind::Tempo;
     addStyleClass(tempo ? "tempo" : "signature");
-    auto* lines = ui::styleRoom(ui::vbox(this, 0, 0), computedStyle());
-    auto top = std::make_unique<ui::HBox>();
-    top->setSpacing(4);
-    name = add<ui::Label>(tempo ? "Tempo" : "Signature");
+    name = add<ui::Label>(tempo ? "Master - BPM" : "Master - Signature");
     name->addStyleClass("name");
-    name->setToolTip(tempo ? "The tempo lane beside it: click it to add a tempo change, drag one, double-click to type it"
+    name->setElide(true);
+    name->setToolTip(tempo ? "The tempo lane beside it: click it to add a tempo change, drag one, double-click to type "
+                             "it. Right-click: its BPM range"
                            : "The time-signature lane beside it: click a bar to add one, drag a block's start along "
                              "the bars, double-click to type it, right-click for its menu");
-    int closeSize = theme::metric("dock-close-size", 18);
     close = ui::toolButton(this, "✕", [hide] { if (hide) hide(); },
                            tempo ? "Hide the tempo lane (View → Tempo lane)" : "Hide the time-signature lane (View → Time "
                                                                                "signature lane)");
     close->addStyleClass("close");
-    close->setProperty("autoRaise", "true");
-    close->setFixedSize(closeSize, closeSize);
-    top->addWidget(name, 1);
-    top->addWidget(close);
-    lines->addLayout(std::move(top));
-    if (tempo) {
-        auto range = std::make_unique<ui::HBox>();
-        range->setSpacing(4);
+    header::setIcon(close, "cross", "✕");
+    header::Parts parts;
+    parts.icon = header::typeIcon(this, "automation", tempo ? "The tempo's automation" : "The time signatures");
+    parts.name = name;
+    parts.remove = close;
+    if (tempo) {  // (kept as hidden boxes: the menu sets them, and their signals do the rest)
         auto spin = [this](const std::string& tip) {
             auto* b = add<ui::SpinBox>();
             b->setRange(config::MIN_BPM, config::MAX_BPM);
             b->setKeyboardTracking(false);  // (the range once typed: Return or leaving the box)
             b->setToolTip(tip);
             b->valueChanged.connect([this](double) { rangeTyped(); });
+            b->hide();
             return b;
         };
         minBox = spin("The tempo at the lane's bottom (BPM). Typing one switches Auto off");
@@ -55,16 +59,32 @@ TimingLaneRow::TimingLaneRow(Kind kind_, Timeline& timeline, std::function<void(
             else timeline_.setTempoLaneRange(lo, hi);
             refresh();
         });
-        range->addWidget(add<ui::Label>("Min"));
-        range->addWidget(minBox, 1);
-        range->addWidget(add<ui::Label>("Max"));
-        range->addWidget(maxBox, 1);
-        range->addWidget(autoBox);
-        lines->addLayout(std::move(range));
+        autoBox->hide();
     }
-    lines->addStretch(1);
+    header::place(this, parts);
     fit();
     refresh();
+}
+
+bool TimingLaneRow::contextMenu(ui::MouseEvent& e) {
+    if (kind != Kind::Tempo) return false;
+    ui::Menu menu;  // the tempo lane's BPM range: Auto, Minimum…, Maximum…
+    menu.addCheckable("Auto range", autoBox->isChecked(), [this](bool on) { autoBox->setChecked(on); })->tooltip =
+        autoBox->toolTip();
+    for (ui::SpinBox* box : {minBox, maxBox}) {
+        bool low = box == minBox;
+        char text[48];
+        std::snprintf(text, sizeof text, "%s… (%g BPM)", low ? "Minimum" : "Maximum", box->value());
+        menu.addAction(text, [this, box, low] {
+            char now[32];
+            std::snprintf(now, sizeof now, "%g", box->value());
+            std::string typed = now;
+            if (ui::getText(window(), "Tempo lane", std::string(low ? "Lowest" : "Highest") + " tempo shown (BPM):", typed))
+                box->setValue(std::atof(typed.c_str()));
+        })->tooltip = box->toolTip();
+    }
+    menu.exec(e.globalPos, this);
+    return true;
 }
 
 void TimingLaneRow::fit() {

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "model/project_io.h"
+#include "ui/lane_panel_header.h"
 #include "ui/level_meter.h"
 #include "ui/loudness_display.h"
 #include "ui/update_notice.h"
@@ -57,8 +58,15 @@ public:
     void setScopeShown(bool on);
     std::optional<update_check::Result> updateResult;
     std::optional<update_check::Result> updateFailure;  // the last check's, while an earlier answer is shown
+    // THE MASTER ROW's automation button and ✕: the master's automation lanes (Master - BPM: the tempo lane) shown or
+    // not, through showLanes (the main window's: its View menu and settings follow); unset: lanes::setTempoLaneShown
+    ui::Button* lanesButton = nullptr;
+    std::function<void(bool)> showLanes;
+    void setLanesShown(bool on);
+    void fillMenu(ui::Menu& menu);  // its right-click menu: volume, loudness, true peak, the lanes, the update notice
 
 private:
     std::unique_ptr<LaneFrame> owned_;
-    ui::HBox* top_;
+    header::Parts parts_;                     // (where they go: lane_panel.h THE HEADER)
+    std::shared_ptr<header::Parts> placed_;
 };
