@@ -2,8 +2,7 @@
 // together. Also the File menu: new, open, save (see model/project_io.h for the file format).
 //
 //     +---------------------------------------------------------------------+
-//     | File menu                                                           |
-//     | TransportBar                                                        |
+//     | TransportBar: the title bar (≡ ⚙ 👁 menus, transport, title, window) |
 //     +----------+------------------------------------------+---------------+
 //     | Explorer | Overview (whole project, compressed)     | caption       |
 //     | (dock,   +------------------------------------------+---------------+
@@ -198,6 +197,10 @@ public:
     void buildFileMenu();
     void buildEditMenu();
     void buildViewMenu();
+    void buildPlaybackMenu();            // ≡ → Playback: the transport's controls the title bar leaves out
+    void buildTitleMenus();              // the title bar's ≡ (File, Edit, Playback, Help), ⚙ Options, 👁 View
+    std::unique_ptr<ui::Menu> mainMenu;  // ≡ (its submenus are the menu bar's)
+    void showTitle(const std::string& name);  // the project's name: the window's title and the title bar's
     void showAllAutomation(bool on);
     void buildOptionsMenu();
     void setExplorerVisible(bool on);    // View → Explorer, the dock's ✕
@@ -208,6 +211,7 @@ public:
     void refreshTimingRows();            // the lanes' rows: shown with their lanes, as tall, the range as it is
     void setExplorerWidth(int w);        // chosen (clamped to the window's room)
     void fitExplorerWidth();             // the chosen width, in the room the window has now
+    void placeExplorerHandle();          // the splitter over the Explorer's right edge
     Point leastSize() const override;   // (the window's least: with the Explorer at its narrowest)
     // the timeline's frame (ScrollArea#timeline's border and padding): the track panel's rows moved down by its
     // top, its bottom kept free under the master row, so they still line up with the lanes

@@ -336,6 +336,7 @@ public:
     TimelineDrag drag;                   // while a mouse button is down
     int playheadX = 0;                   // x of the playback cursor (the engine's position)
     int64_t cursor = 0;                  // the selection cursor, in frames
+    bool drawTool = false;               // the title bar's ✎: a click on an empty spot draws (as a double-click there)
     int cursorX = 0;
     int viewLeft = 0;                    // horizontal scroll position, for onHscroll
     bool randomTrackColors = false;      // new tracks get a random colour (Options → Colours)

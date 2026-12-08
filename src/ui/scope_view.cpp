@@ -88,7 +88,21 @@ ScopeSettings ScopeSettings::fromJson(const Json& j) {
     return s;
 }
 
+// every master scope (the master strip's, the title bar's spectrum and waveform): the master's audio is kept while any shows
+static std::vector<ScopeView*>& masterScopes() {
+    static std::vector<ScopeView*> views;
+    return views;
+}
+
+// is any master scope shown
+static bool anyMasterScopeShown() {
+    for (ScopeView* v : masterScopes())
+        if (v->settings.shown && v->isShown()) return true;
+    return false;
+}
+
 ScopeView::ScopeView(audio::Engine& engine, const Track* key) : key(key), engine_(engine) {
+    if (!key) masterScopes().push_back(this);
     setStyleType("Scope");
     setFixedHeight(theme::metric("scope-height", config::SCOPE_H));
     hPolicy = ui::SizePolicy::Expanding;
@@ -99,8 +113,9 @@ ScopeView::ScopeView(audio::Engine& engine, const Track* key) : key(key), engine
 
 ScopeView::~ScopeView() {
     if (frameId_ >= 0) ui::App::get().removeFrame(frameId_);
+    if (!key) masterScopes().erase(std::find(masterScopes().begin(), masterScopes().end(), this));
     if (key) watch(nullptr, false);
-    else if (auto m = engine_.metering) m->scopeOn = false;
+    else if (auto m = engine_.metering) m->scopeOn = anyMasterScopeShown();
 }
 
 // (a track's scope) its audio kept by this metering while on; let go when off, or when the metering changed
@@ -119,7 +134,7 @@ void ScopeView::frame() {
     auto metering = engine_.metering;  // (a device opened since: a new one)
     if (!metering) return;
     if (key) watch(metering, on);
-    else metering->scopeOn = on;  // (the audio thread copies the master for it only while shown)
+    else metering->scopeOn = anyMasterScopeShown();  // (the audio thread copies the master only while one shows)
     if (!on) {
         wasOn_ = false;
         return;
@@ -275,6 +290,8 @@ void ScopeView::paintPane(Painter& p, const Pane& pane, const RectF& r, const st
             for (size_t i = 0; i < s.size(); i++)
                 pts.push_back({(float)(r.x + r.w * i / (s.size() - 1)), mid - std::clamp(s[i], -1.0f, 1.0f) * half});
             p.drawPolyline(pts, line, look.traceW);
+        } else {  // (nothing heard yet: silence, a flat line)
+            p.drawLine(PointF(r.x, mid), PointF(r.x + r.w, mid), line, look.traceW);
         }
     }
     std::string caption = name.empty() ? "" : name + "  ";

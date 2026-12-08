@@ -782,6 +782,26 @@ Transport {
 IconButton::icon { color: var(--button-text); }
 IconButton:checked::icon { color: var(--accent-text); }
 IconButton:disabled::icon { color: var(--disabled-text); }
+/* The title bar's parts (transport_bar.h; the Exbit skin's greys: exbit-titlebar.css). Each icon's size (::icon
+   width) is the design's: the program places the buttons. TitleField: the time signature (::divider between its
+   numbers), tempo, position and time boxes; MetronomeToggle: the box whose ::bar turns on each beat; TitleCpu: "CPU %"
+   and its bar (::track, ::bar); Scope#spectrum and #waveform: the master's, small, without captions or grid. */
+IconButton#menu::icon, IconButton#options::icon { width: 16px; }
+IconButton#view::icon { width: 17px; }
+IconButton#draw::icon, IconButton#play::icon, IconButton#pause::icon { width: 11px; }
+IconButton#record::icon, IconButton#stop::icon { width: 12px; }
+IconButton#minimise::icon, IconButton#maximise::icon, IconButton#close::icon { width: 14px; }
+TitleField { background-color: var(--base); color: var(--text); border-radius: 2px; padding-left: 5px; }
+TitleField#signature::divider { background-color: var(--button); width: 2px; }
+TitleField#time { padding-left: 3px; }
+Button#tap { padding: 0; font-size: 7pt; }
+MetronomeToggle { background-color: var(--base); border-radius: 2px; }
+MetronomeToggle::bar { color: var(--text); width: 3px; height: 10px; }
+TitleCpu { color: var(--window-text); font-size: 7pt; column-gap: 4px; }
+TitleCpu::track { background-color: var(--base); height: 7px; margin-left: 32px; }
+TitleCpu::bar { background-color: var(--button-text); }
+Scope#spectrum, Scope#waveform { margin-top: 0; padding: 0; border-radius: 2px; }
+Scope#spectrum::caption, Scope#waveform::caption, Scope#spectrum::grid, Scope#waveform::grid { color: transparent; }
 
 /* The audio CPU monitor (top right): its left border is the line between it and the ruler; ::late is the late
    buffers' warning (min-width: the room it keeps beside the average); ::track the bar along its bottom, ::bar the

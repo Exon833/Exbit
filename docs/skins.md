@@ -520,8 +520,10 @@ Each entry gives the type's own properties (what it reads besides its box), its 
   `PushButton` and `ToolButton` have a faint `box-shadow: inset 0 1px 0 #ffffff0d` (a highlight along the top;
   `.autoRaise` none); a box-shadow of inset shadows only costs nothing, an outer one makes every widget look its
   style up when it repaints.
-- **`IconButton`** (a `ToolButton`): `::icon` `color`, with `:checked` and `:disabled`. Without its SVG
-  (`data/icons`), its Unicode stand-in (▶ ● ⏮ ⟲ ⇥ ⌨ ⤓) is scaled so its ink is `--transport-icon-size` and centred.
+- **`IconButton`** (a `ToolButton`): `::icon` `color`, with `:checked` and `:disabled`, and `width` (the icon's size;
+  else `--transport-icon-size`). Its `#id` is its icon's name (`#menu`, `#options`, `#view`, `#draw`, `#play`,
+  `#record`, `#stop`, `#minimise`, `#maximise`, `#close`). Without its SVG (`data/icons`), its Unicode stand-in
+  (▶ ● ⏮ ⟲ ⇥ ⌨ ⤓) is scaled so its ink is that size and centred.
 - **Icons from the user's design** (Exbit-Style.svg, the Exbit skin's look; each file's paths are the design's, moved
   to a 0-based square viewBox, its class styles written as attributes): `menu`, `options`, `view`, `draw`, `play`,
   `record`, `stop`, `minimise`, `maximise`, `close`, `automation`, `automation-toggle`, `waveform`, `sine`, `cross`,
@@ -786,8 +788,16 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 - **`Scope`**: a box, `padding`, `margin-top`. Parts `::divider` (`color`, `width`, `margin-left`,
   `margin-right`), `::trace` (`color`, `stroke-width`, `fill-opacity`), `::grid` (`color`), `::caption` (`color`,
   the font, `padding`, `height`).
-- **`Transport`** (`#Transport`): a box (its bottom border is the line under the top bar), `padding`,
-  `column-gap`. **`LoudnessDisplay`** (a `Label`: `#lufs`). **`LoudnessBar`** (under the master's meter: its short-term LUFS from −36 to 0, with a 2 px marker at Options → Loudness target; in `--meter-ok` / `--meter-warn` on `--meter-bg`; its height: the `lufs-bar-height` metric, 4 px). **`UpdateNotice`**: `color`, the font; `::link`
+- **`Transport`** (`#Transport`): the title bar, one row across the top (≡ ⚙ 👁 ✎, ▶ ● ■, the metronome, the time
+  signature, tempo, TAP, position, time, the title, the master's spectrum and waveform, the CPU load, the window's
+  buttons, each where the design places it): a box; `--title-row-height` (25 px) its height. **`TitleField`**
+  (`#signature`, `#bpm`, `#position`, `#time`): a box, `color`, the font (its text shrinks to fit the box),
+  `padding-left` (a single text's start; none: centred); `::divider` (between the signature's two numbers:
+  `background-color`, `width`). **`MetronomeToggle`** (`#metronome`): a box; `::bar` (`color`, `width`: its
+  thickness, `height`: its length), dimmed while the metronome is off; `:checked` while on. **`TitleCpu`**
+  (`#cpu`): "CPU %" in its `color` and font, `column-gap`; `::track` (`background-color`, `height`, `margin-left`:
+  where the bar starts) and `::bar` (`background-color`): the load. `Button#tap`, `Label#title` and
+  `Scope#spectrum` / `Scope#waveform` are its TAP, title and scopes. **`LoudnessDisplay`** (a `Label`: `#lufs`). **`LoudnessBar`** (under the master's meter: its short-term LUFS from −36 to 0, with a 2 px marker at Options → Loudness target; in `--meter-ok` / `--meter-warn` on `--meter-bg`; its height: the `lufs-bar-height` metric, 4 px). **`UpdateNotice`**: `color`, the font; `::link`
   `color`.
 
 ### The MIDI editor and Steps

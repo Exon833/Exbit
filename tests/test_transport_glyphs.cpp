@@ -54,7 +54,9 @@ int main() {
                 }
             int inkW = maxX - minX + 1, inkH = maxY - minY + 1, larger = std::max(inkW, inkH);
             printf("  %s: ink %dx%d (icon size %d)\n", row ? icons[i].c_str() : glyphs[i].c_str(), inkW, inkH, icon);
-            CHECK(maxX >= 0 && std::abs(larger - icon) <= 2);
+            int want = row ? std::max(1, ui::style::px(buttons[(size_t)row * glyphs.size() + i]->computedStyle("icon"), "width", icon))
+                           : icon;  // (an icon of the title bar's: its own size, IconButton#play::icon's width)
+            CHECK(maxX >= 0 && std::abs(larger - want) <= 2);
             // centred: the ink's middle within 1.5 px of the button's
             CHECK(std::abs((minX + maxX) / 2.0 - (x0 + size / 2.0 - 0.5)) <= 1.5);
             CHECK(std::abs((minY + maxY) / 2.0 - (y0 + size / 2.0 - 0.5)) <= 1.5);

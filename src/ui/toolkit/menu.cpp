@@ -538,6 +538,13 @@ Menu* Menu::addMenu(const std::string& t) {
     return raw;
 }
 
+// an entry opening another's menu as its submenu (not owned: it stays the other's, a menu bar's)
+Action* Menu::addMenu(Menu* shown) {
+    Action* a = addAction(shown->title);
+    a->submenu = shown;
+    return a;
+}
+
 Action* Menu::addSection(const std::string& text) {
     Action* a = addAction(text);
     a->section = true;

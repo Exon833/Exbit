@@ -247,7 +247,7 @@ void everySize(Rig& r, const std::string& name) {
         r.f->draw(s);
         checkPicture(s, name);
         // (a window over the main window leaves its menu bar alone)
-        if (W >= 60 && H >= 14 && topWindow(r)) CHECK(s.line(0).find("File") != std::string::npos);
+        if (W >= 60 && H >= 14 && topWindow(r)) CHECK(s.line(0).find("≡") != std::string::npos);
     }
 }
 
@@ -605,7 +605,7 @@ void focusAndSignature() {
         std::string all = s.lines();
         CHECK(w.project.keyFocusLocked && all.find("Tracks  ♪ locked") != std::string::npos);
         CHECK(all.find("♪ ") != std::string::npos);
-        CHECK(all.find("7/8") != std::string::npos);
+        CHECK(all.find("7│8") != std::string::npos);  // (the title row's time signature)
     }
     closeRig(r);
     Rig e = makeRig(0, 0);

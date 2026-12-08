@@ -5,8 +5,8 @@
 // windows are never shown, its timers moved on by the terminal's loop), drawn as text: everything it
 // does, it does by the same code. Laid out as the window is:
 //
-//     | File  Edit  View  Options                              project name      |  the menu bar
-//     | ▶ 0:01.250  2.1.1   120 BPM  4/4   Loop  Metronome  Grid 1/8  Snap      |  the transport
+//     | ≡ ⚙ ◉  ✎ ▶ ● ■ │ 4│4 120 BPM TAP 2.1.1 00:01:250  Exbit - name   CPU 3% |  the window's title bar
+//     | ⇤ [ ]Loop [x]Follow Grid 1/8 [x]Snap Key - Swing 0 % Sync Internal       |  the transport's other controls
 //     | Explorer   | overview                                 | CPU · device   |
 //     | folders,   | ruler: bars                              | Tracks         |
 //     | samples,   | a lane per track: its clips              | name M S dB ▮▮ |  the track panel
@@ -64,7 +64,7 @@ public:
     std::string folder;           // the Explorer's
     std::vector<util::DirEntry> entries;
     int entry = 0, entryTop = 0;
-    int control = 0;              // the transport's control with the keyboard
+    int control = 1;              // the transport's control with the keyboard (1: Play; 0 is the draw tool)
     int laneRow = 0;              // the lane with the keyboard (timeline and track panel): a track's, an automation
                                   // lane's, a take's, a group's header; the track panel: one past the last, the master
     bool helpShown = false;
@@ -139,8 +139,11 @@ private:
     void moveSelection(int64_t frames, int rows);
     void keepCursorInView();
 
-    void drawMenuBar(Screen& s);
-    void drawTransport(Screen& s);
+    void drawTitleRow(Screen& s);   // the top row: the window's title bar's controls, in its order
+    void drawTransport(Screen& s);  // the second: the transport's other controls (the window's ≡ → Playback)
+    int drawControls(Screen& s, int y, int x, const std::vector<std::pair<int, std::string>>& items, int room);
+    std::vector<ui::Menu*> barMenus() const;  // ≡ ⚙ 👁: the window's title bar's menus
+    std::string barTitle(int i) const;
     void drawExplorer(Screen& s, int x, int y, int w, int h);
     void drawTimeline(Screen& s, int x, int y, int w, int h);
     void drawPanel(Screen& s, int x, int y, int w, int h);

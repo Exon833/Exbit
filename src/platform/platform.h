@@ -48,6 +48,8 @@ struct Event {
         DragEnter, DragMove, DragLeave, Drop,  // files dragged from the desktop: x, y, files (paths)
         StateChanged,                   // the window manager maximized, restored, minimized it or made it full
                                         // screen (isMaximized(), isMinimized(), isFullScreen() say what it is now)
+        FrameRefused,                   // asked for no frame (setDecorated(false)), it got a title bar all the same
+                                        // (a window manager ignoring _MOTIF_WM_HINTS): the program's own frame can't be
     };
     Type type = None;
     int x = 0, y = 0;      // window coordinates (Move: screen coordinates)

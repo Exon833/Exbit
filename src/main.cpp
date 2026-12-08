@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "ai/recreate/patch_encoder.h"
+#include "core/program_environment.h"
 #include "core/util.h"
 #include "platform/platform.h"
 #include "plugins/probe.h"
@@ -63,8 +64,11 @@ int main(int argc, char** argv) {
     // Options → Interface size: everything drawn this much bigger or smaller (plugins' windows aside)
     int size = prefs::interfaceScale();
     app.setScale(size / 100.f);
-    // Options → Window frames: Exbit's own (drawn as the skin says) or the window manager's
-    app.setOwnFrames(prefs::ownWindowFrames());
+    // Options → Window frames: Exbit's own (drawn as the skin says) or the window manager's; EXBIT_SYSTEM_FRAME=1 the
+    // window manager's whatever the option says (the fallback when Exbit's own frame misbehaves on a desktop)
+    bool systemFrameAsked = environment::readProgramVariable("SYSTEM_FRAME") != nullptr;
+    if (systemFrameAsked) util::debugf("frames: EXBIT_SYSTEM_FRAME set: the window manager's frames\n");
+    app.setOwnFrames(prefs::ownWindowFrames() && !systemFrameAsked);
     // Options → Window frames → Transparency: see-through windows while a compositing manager runs
     app.setTransparency(prefs::transparentWindows());
     int rc;

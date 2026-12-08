@@ -36,6 +36,7 @@
 #include "ui/explorer_tags.h"
 #include "ui/recording.h"
 #include "ui/record_arm.h"
+#include "ui/metronome_turn.h"
 #include "ui/transport_bar.h"
 #include "ui/widgets.h"
 #include "ui/lane_panel.h"
@@ -91,14 +92,6 @@ std::string meterBar(const LevelMeter* m, int width, bool utf8) {
     return out;
 }
 
-std::string clock(double seconds) {
-    if (seconds < 0) seconds = 0;
-    int m = (int)(seconds / 60);
-    double s = seconds - m * 60;
-    char buf[32];
-    snprintf(buf, sizeof buf, "%d:%06.3f", m, s);
-    return buf;
-}
 
 std::string dbText(double db) {
     if (db <= config::MIN_DB) return "-inf";
@@ -406,15 +399,22 @@ void Front::key(const Key& k) {
         openBarMenu(0);
         return;
     }
-    if ((k.mods & plat::ModAlt) && k.key < 128 && isalpha(k.key)) {
-        const auto& menus = w_.menuBar->menus();
-        for (int i = 0; i < (int)menus.size(); i++) {
+    if ((k.mods & plat::ModAlt) && k.key < 128 && isalpha(k.key)) {  // (a menu's letter: Alt+F File, in ≡)
+        std::vector<ui::Menu*> bar = barMenus();
+        for (auto& menu : w_.menuBar->menus()) {
             char m = 0;
-            menuText(menus[i]->title, &m);
-            if (m == (char)toupper(k.key)) {
-                openBarMenu(i);
-                return;
-            }
+            menuText(menu->title, &m);
+            if (m != (char)toupper(k.key)) continue;
+            auto at = std::find(bar.begin(), bar.end(), menu.get());
+            if (at != bar.end()) return openBarMenu((int)(at - bar.begin()));
+            openBarMenu(0);  // (≡, and its submenu opened)
+            const auto& acts = open[0].menu->actions();
+            for (int i = 0; i < (int)acts.size(); i++)
+                if (acts[(size_t)i]->submenu == menu.get()) {
+                    open[0].item = i;
+                    menuKey(Key{plat::Key_Right});
+                }
+            return;
         }
     }
     // what the part with the keyboard does, whole (? too: the Linux console sends Shift+F1 as F11)
@@ -481,11 +481,12 @@ void Front::moveFocus(int dir) {
     if (pane == Pane::Timeline) w_.timeline->setFocus();
 }
 
-// the transport's controls: Play, go to the start, Loop, Metronome, tempo, beats per bar, grid, snap
-// (Record, Loop, Follow, Keys: the bar's own actions, as its buttons and shortcuts do)
+// the transport's controls, in the window's title bar's order (the top row): the draw tool, Play, Record, Stop, the
+// metronome, the time signature, the tempo, Tap; then (the second row) what the window has in ≡ → Playback: go to the
+// start, Loop, Follow, Keys, grid, snap, Key, Swing, Sync (the bar's own actions, as its buttons and shortcuts do)
 // (Key and Swing: the song's key and swing, ui/song_scale.h; Sync: what the transport follows, audio/midi_sync.h)
-enum { C_PLAY, C_RECORD, C_START, C_LOOP, C_FOLLOW, C_METRONOME, C_KEYS, C_TEMPO, C_BEATS, C_GRID, C_SNAP, C_KEY, C_SWING,
-       C_SYNC, C_COUNT };
+enum { C_DRAW, C_PLAY, C_RECORD, C_STOP, C_METRONOME, C_BEATS, C_TEMPO, C_TAP, C_START, C_LOOP, C_FOLLOW, C_KEYS, C_GRID,
+       C_SNAP, C_KEY, C_SWING, C_SYNC, C_COUNT };
 
 bool Front::transportKey(const Key& k) {
     Timing& t = w_.project.timing;
@@ -495,8 +496,17 @@ bool Front::transportKey(const Key& k) {
     else if (k.key == plat::Key_Up || k.key == plat::Key_Down || enter) {
         int d = k.key == plat::Key_Up ? 1 : k.key == plat::Key_Down ? -1 : 0;
         switch (control) {
+        case C_DRAW:
+            if (enter) w_.transport->drawAction->trigger();
+            break;
         case C_PLAY:
             if (enter) w_.togglePlay();
+            break;
+        case C_STOP:
+            if (enter) w_.transport->stopAction->trigger();
+            break;
+        case C_TAP:
+            if (enter) w_.transport->tapButton->pressed.emit();
             break;
         case C_RECORD:
             if (enter) w_.transport->recordAction->trigger();
@@ -1251,14 +1261,26 @@ void Front::showOwnMenu(std::unique_ptr<ui::Menu> menu) {
 
 // --- menus ---
 
+std::vector<ui::Menu*> Front::barMenus() const {
+    std::vector<ui::Menu*> menus;
+    for (ui::Menu* m : w_.transport->menus)
+        if (m) menus.push_back(m);
+    return menus;
+}
+
+std::string Front::barTitle(int i) const {
+    static const char* const utf8[] = {"≡", "⚙", "◉"}, *const plain[] = {"=", "*", "o"};  // ≡ ⚙ 👁 (◉: one cell)
+    return i < 0 || i > 2 ? "?" : Terminal::utf8() ? utf8[i] : plain[i];
+}
+
 void Front::openBarMenu(int i) {
-    const auto& menus = w_.menuBar->menus();
+    std::vector<ui::Menu*> menus = barMenus();
     if (menus.empty()) return;
     i = (i % (int)menus.size() + (int)menus.size()) % (int)menus.size();
     closeMenus();
     barMenu = i;
     lastTop_ = topWindow();  // (a window opening after it: it closes)
-    ui::Menu* m = menus[(size_t)i].get();
+    ui::Menu* m = menus[(size_t)i];
     if (m->aboutToShow) m->aboutToShow(m);
     open.push_back({m, -1});
     menuKey(Key{plat::Key_Down});
@@ -1454,7 +1476,7 @@ void Front::draw(Screen& s) {
         if (y < H) s.text(0, y, line, kTitle);
     } else {
         if (secondsPerColumn <= 0) secondsPerColumn = w_.project.timing.barSeconds(1) / 8;
-        drawMenuBar(s);
+        drawTitleRow(s);
         drawTransport(s);
         int top = 2, bodyH = H - 3;
         int ex = w_.explorerDock->isVisible() ? std::clamp(W / 5, EXPLORER_MIN, EXPLORER_MAX) : 0;
@@ -1505,24 +1527,67 @@ void Front::draw(Screen& s) {
     if (helpShown) drawHelp(s);
 }
 
-void Front::drawMenuBar(Screen& s) {
+// the controls from `first` on, from x: the one with the keyboard highlighted (a narrow terminal: the ones before it
+// make room for it, so it is always shown); where they end
+int Front::drawControls(Screen& s, int y, int x, const std::vector<std::pair<int, std::string>>& items, int room) {
+    bool focused = pane == Pane::Transport;
+    size_t first = 0;
+    int end = x;
+    for (auto& [index, text] : items)
+        if (index <= control) end += columns(text) + 1;
+    for (; focused && end > room && first < items.size() && items[first].first < control; first++)
+        end -= columns(items[first].second) + 1;
+    for (size_t i = first; i < items.size(); i++) {
+        auto& [index, text] = items[i];
+        if (x + columns(text) > room) break;
+        Style st = kBar;
+        if (index == C_RECORD && w_.recording->active()) st = style(White, Red, Bold);
+        if (index == C_METRONOME && w_.prefs.metronome) st.attr |= Bold;
+        if (focused && index == control) st = kMenuHi, s.park(x, y);
+        x += s.text(x, y, text, st) + 1;
+    }
+    return x;
+}
+
+// the top row, as the window's title bar: ≡ ⚙ 👁 (the menus), ✎ ▶ ● ■, the metronome's turning bar, the time
+// signature, the tempo, TAP, the position, the time, the title in the middle, the CPU load
+void Front::drawTitleRow(Screen& s) {
     s.fill(0, 0, s.width(), 1, U' ', kBar);
     int x = 1;
-    const auto& menus = w_.menuBar->menus();
-    for (int i = 0; i < (int)menus.size(); i++) {
-        char m = 0;
-        std::string t = " " + menuText(menus[(size_t)i]->title, &m) + " ";
-        Style st = i == barMenu ? kMenuHi : kBar;
-        s.text(x, 0, t, st);
-        // (its letter underlined: Alt + it opens it)
-        std::string plain = menuText(menus[(size_t)i]->title);
-        for (int j = 0; j < (int)plain.size(); j++)
-            if (toupper((unsigned char)plain[(size_t)j]) == m) {
-                if (Cell* c = s.at(x + 1 + j, 0)) c->st.attr |= Underline;
-                break;
-            }
+    for (int i = 0; i < (int)barMenus().size(); i++) {
+        std::string t = " " + barTitle(i) + " ";
+        s.text(x, 0, t, i == barMenu ? kMenuHi : kBar);
         x += columns(t) + 1;
     }
+    const Timing& t = w_.project.timing;
+    audio::Engine& e = w_.engine;
+    bool utf8 = Terminal::utf8();
+    TransportBar& tb = *w_.transport;
+    char bpm[32];
+    snprintf(bpm, sizeof bpm, "%g BPM", t.bpm);
+    std::string turn = metronome_turn::glyph(tb.metronome->turn.angle(ui::App::get().now()));
+    std::vector<std::pair<int, std::string>> items = {
+        {C_DRAW, std::string(tb.drawAction->isChecked() ? "[" : "") + (utf8 ? "✎" : "/") + (tb.drawAction->isChecked() ? "]" : "")},
+        {C_PLAY, e.playing ? (utf8 ? "⏸" : "||") : (utf8 ? "▶" : ">")},
+        {C_RECORD, utf8 ? "●" : "o"},
+        {C_STOP, utf8 ? "■" : "[]"},
+        {C_METRONOME, utf8 ? turn : (w_.prefs.metronome ? "M" : "m")},
+        {C_BEATS, std::to_string(t.beatsPerBar) + (utf8 ? "│" : "|") + std::to_string(t.beatUnit)},
+        {C_TEMPO, bpm},
+        {C_TAP, "TAP"},
+    };
+    // (the position and time after them; the CPU load at the right end, the title between, each only with room)
+    int64_t pos = e.playing ? e.heardPos() : w_.timeline->cursor;
+    double sec = (double)pos / e.sr;
+    int bar = 0, beat = 0, part = 0;
+    t.position(sec, bar, beat, part);
+    std::string where = std::to_string(bar) + "." + std::to_string(beat) + "." + std::to_string(part) + "  " +
+                        transport_bar::clockText(sec);
+    std::string load = "CPU " + std::to_string((int)std::lround(tb.cpu->load * 100)) + "%";
+    int right = s.width() - columns(load) - 1;
+    x = drawControls(s, 0, x + 1, items, right - 1);
+    if (x + columns(where) < right) x += s.text(x + 1, 0, where, style(Black, White, Bold)) + 2;
+    if (x < right) s.text(right, 0, load, kBar);
     std::string name = w_.projectPath.empty() ? "Untitled" : util::stem(w_.projectPath);
     // (MainWindow::hasUnsavedChanges describes the whole project: 40 ms with 10,000 clips; asked every UNSAVED_S,
     // or less often when it is slow: at most a 50th of the time)
@@ -1533,63 +1598,33 @@ void Front::drawMenuBar(Screen& s) {
         unsavedCost_ = plat::now() - now;
         unsavedAt_ = now;
     }
-    if (unsaved_) name += " *";
-    name += "   F1 keys";
-    int nx = std::max(x + 1, s.width() - columns(name) - 1);
-    s.text(nx, 0, name, kBar);
+    std::string title = "Exbit - " + name + (unsaved_ ? " *" : "");
+    int tx = std::max(x + 1, (s.width() - columns(title)) / 2);
+    if (tx + columns(title) < right - 1) s.text(tx, 0, title, kBar);
 }
 
+// the second row: the transport's controls the window keeps in ≡ → Playback (to the start, Loop, Follow, Keys, the
+// grid, Key, Swing, Sync)
 void Front::drawTransport(Screen& s) {
     s.fill(0, 1, s.width(), 1, U' ', kBar);
     const Timing& t = w_.project.timing;
-    audio::Engine& e = w_.engine;
-    int64_t pos = e.playing ? e.heardPos() : w_.timeline->cursor;
-    double sec = (double)pos / e.sr;
-    int bar = 0, beat = 0, part = 0;
-    t.position(sec, bar, beat, part);
-    bool focused = pane == Pane::Transport;
     TransportBar& tb = *w_.transport;
-    bool recording = w_.recording->active();
     auto box = [](bool on) { return std::string(on ? "[x]" : "[ ]"); };
-    std::vector<std::string> items = {
-        e.playing ? "■ Stop" : "▶ Play",
-        recording ? "● REC" : "● Rec",
-        Terminal::utf8() ? "⏮" : "|<",
-        box(t.looping) + "Loop",
-        box(tb.followAction->isChecked()) + "Follow",
-        box(w_.prefs.metronome) + "Click",
-        tb.keysAction ? box(tb.keysAction->isChecked()) + "Keys" : "",
-        [&] {
-            char buf[32];
-            snprintf(buf, sizeof buf, "%g BPM", t.bpm);
-            return std::string(buf);
-        }(),
-        t.sig().text(),
-        "Grid " + t.gridName(),
-        box(t.snapOn) + "Snap",
-        "Key " + (t.scale.empty() ? std::string("-") : song_scale::scaleName(t.key, t.scale)),
-        "Swing " + (t.swing > 0 ? song_scale::swingText(t.swing) + (t.swingGrid ? "" : " 8ths") : std::string("0 %")),
-        std::string("Sync ") + midi_sync::modeName(w_.syncMode),
+    std::vector<std::pair<int, std::string>> items = {
+        {C_START, Terminal::utf8() ? "⇤" : "|<"},
+        {C_LOOP, box(t.looping) + "Loop"},
+        {C_FOLLOW, box(tb.followAction->isChecked()) + "Follow"},
+        {C_GRID, "Grid " + t.gridName()},
+        {C_SNAP, box(t.snapOn) + "Snap"},
+        {C_KEY, "Key " + (t.scale.empty() ? std::string("-") : song_scale::scaleName(t.key, t.scale))},
+        {C_SWING, "Swing " + (t.swing > 0 ? song_scale::swingText(t.swing) + (t.swingGrid ? "" : " 8ths") : std::string("0 %"))},
+        {C_SYNC, std::string("Sync ") + midi_sync::modeName(w_.syncMode)},
     };
-    int x = 1;
-    std::string time = clock(sec) + " " + std::to_string(bar) + "." + std::to_string(beat) + "." + std::to_string(part);
-    s.text(x, 1, time, style(Black, White, Bold));
-    x += columns(time) + 2;
-    // (a narrow terminal: the controls before the one with the keyboard make room for it, so it is always shown)
-    int first = 0, end = x;
-    for (int i = 0; i <= control && i < (int)items.size(); i++)
-        if (!items[(size_t)i].empty()) end += columns(items[(size_t)i]) + 1;
-    for (; focused && end > s.width() && first < control; first++)
-        if (!items[(size_t)first].empty()) end -= columns(items[(size_t)first]) + 1;
-    for (int i = first; i < (int)items.size(); i++) {
-        if (items[(size_t)i].empty()) continue;
-        Style st = kBar;
-        if (i == C_RECORD && recording) st = style(White, Red, Bold);
-        if (focused && i == control) st = kMenuHi;
-        if (focused && i == control) s.park(x, 1);
-        x += s.text(x, 1, items[(size_t)i], st) + 1;
-    }
-    if (!e.isOpen()) s.text(std::max(x, s.width() - 18), 1, "No audio device", style(Red, White, Bold));
+    if (tb.keysAction) items.insert(items.begin() + 3, {C_KEYS, box(tb.keysAction->isChecked()) + "Keys"});
+    int x = drawControls(s, 1, 1, items, s.width());
+    if (!w_.engine.isOpen()) s.text(std::max(x, s.width() - 18), 1, "No audio device", style(Red, White, Bold));
+    std::string keys = "F1 keys";
+    if (x + columns(keys) < s.width() - 19) s.text(s.width() - columns(keys) - 1, 1, keys, kBar);
 }
 
 void Front::drawExplorer(Screen& s, int x, int y, int w, int h) {
@@ -2014,8 +2049,7 @@ void Front::drawStatus(Screen& s) {
 void Front::drawMenus(Screen& s) {
     int x = 1;
     if (barMenu >= 0) {
-        const auto& menus = w_.menuBar->menus();
-        for (int i = 0; i < barMenu && i < (int)menus.size(); i++) x += columns(menuText(menus[(size_t)i]->title)) + 3;
+        for (int i = 0; i < barMenu && i < (int)barMenus().size(); i++) x += columns(barTitle(i)) + 3;
     } else {
         x = std::max(1, s.width() / 3);
     }

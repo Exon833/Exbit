@@ -110,7 +110,7 @@ void testHelpMenu(MainWindow& w) {
     CHECK(w.commands->known("Help/About Exbit…") && w.commands->known("View/Messages…"));
 
     // What does this do?: the next click shows the control's whole tooltip (not its action), Esc leaves the mode
-    ui::Widget* grid = w.transport->gridButton;
+    ui::Widget* grid = w.transport->bpmField;
     CHECK(grid && !grid->toolTip().empty());
     w.explainControl();
     CHECK(w.explaining);

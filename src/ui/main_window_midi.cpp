@@ -74,8 +74,7 @@ void MainWindow::setSync(midi_sync::Mode mode) {
         prefs.sync = name;
         prefs.save();
     }
-    transport->syncButton->setText(mode == midi_sync::Mode::Internal ? "Sync \xe2\x96\xbe" : "Sync: " + name + " \xe2\x96\xbe");
-    transport->fit();
+    transport->syncText = mode == midi_sync::Mode::Internal ? "Sync" : "Sync: " + name;
     util::debugf("sync: %s\n", name.c_str());
     if (mode == midi_sync::Mode::Jack && midiInput && !midiInput->hub.useJack())
         showStatus("Sync: JACK needs a JACK server running (jackd, or PipeWire's JACK): Exbit follows its own "

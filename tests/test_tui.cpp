@@ -5,6 +5,7 @@
 // (added, wired, bypassed, their windows; a plugin's parameters as a list), the Pad Kit, the MIDI editor
 // and its Steps view by the keyboard's cursor, automation points, sends, the ruler's tempo dialog, and that
 // it never loads X11. Pictures of the screen go to build/ui-samples/tui/.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -260,10 +261,14 @@ void testFront() {
     // the layout: the window's, top to bottom and left to right
     d.picture("start");
     std::string top = d.screen.line(0), transport = d.screen.line(1);
-    CHECK(top.find("File") != std::string::npos && top.find("Edit") < top.find("View") &&
-          top.find("View") < top.find("Options") && top.find("Untitled") != std::string::npos);
-    CHECK(transport.find("Play") != std::string::npos && transport.find("120 BPM") != std::string::npos &&
-          transport.find("1.1.1") != std::string::npos);
+    // the top row in the window's title bar's order: ≡ ⚙ ◉ (the menus), ✎ ▶ ● ■, the metronome, 4│4, the tempo, TAP,
+    // the position and time, the title; the second the transport's other controls
+    std::vector<size_t> order;
+    for (const char* part : {"≡", "⚙", "◉", "✎", "●", "■", "4│4", "120 BPM", "TAP", "1.1.1", "00:00:000", "Exbit - Untitled"})
+        order.push_back(top.find(part));
+    CHECK(std::is_sorted(order.begin(), order.end()) && order.back() != std::string::npos);
+    size_t play = std::min(top.find("▶"), top.find("►"));  // (▶ as the terminal's font has it)
+    CHECK(play > order[3] && play < order[4]);
     CHECK(transport.find("⇤ [ ]Loop") != std::string::npos);  // (to the start: as text, one cell)
     std::string third = d.screen.line(2) + d.screen.line(3);
     CHECK(third.find("Explorer") != std::string::npos && third.find("Tracks") != std::string::npos);
@@ -323,18 +328,19 @@ void testFront() {
     CHECK(w->timeline->selection.range && w->timeline->selection.range->end == w->engine.sr);
     CHECK(w->project.timing.looping && w->project.timing.loopEnd == 1.0);
 
-    // the menus: F10 opens File, Right the next one, Esc closes; Alt+E opens Edit
+    // the menus: F10 opens ≡ (File, Edit, Playback, Help; Quit), Right the next one (⚙ Options), Esc closes; Alt+E
+    // opens ≡ and its Edit
     d.keys({key(plat::Key_F10)});
     CHECK(f.barMenu == 0 && f.menuOpen());
     d.picture("file-menu");
-    CHECK(d.shows("Quit") && d.shows("Open project…"));
-    d.keys({key(plat::Key_Right)});
-    CHECK(f.barMenu == 1);
-    d.keys({key(plat::Key_Escape)});
+    CHECK(d.shows("Quit") && d.shows("File") && d.shows("Playback"));
+    d.keys({key(plat::Key_Right)});  // (on File: its submenu)
+    CHECK(f.barMenu == 0 && f.open.size() == 2 && d.shows("Open project…"));
+    d.keys({key(plat::Key_Escape), key(plat::Key_Down), key(plat::Key_Escape)});
     CHECK(!f.menuOpen());
     d.keys({key('E', plat::ModAlt, "e")});
-    CHECK(f.barMenu == 1 && d.shows("Undo"));
-    d.keys({key(plat::Key_Escape)});
+    CHECK(f.barMenu == 0 && d.shows("Undo"));
+    d.keys({key(plat::Key_Escape), key(plat::Key_Escape)});  // (Edit, then ≡)
     // F2: the selection's menu (the timeline's own)
     d.keys({key(plat::Key_F2)});
     CHECK(f.menuOpen() && f.barMenu < 0);
@@ -399,7 +405,7 @@ void testFront() {
     {
         std::string mix = std::filesystem::absolute(TMP + "/mix.wav").string();
         util::removeFile(mix);
-        d.keys(std::vector<Key>{key(plat::Key_F10), key('P', 0, "p"), key(plat::Key_Return), key('A', plat::ModCtrl)} +
+        d.keys(std::vector<Key>{key('F', plat::ModAlt, "f"), key('P', 0, "p"), key(plat::Key_Return), key('A', plat::ModCtrl)} +
                typed(mix) + std::vector<Key>{key(plat::Key_Return)});
         d.settle(1.0);
         CHECK(util::fileExists(mix) && util::fileSize(mix) > 1000);
@@ -512,11 +518,11 @@ void testFront() {
     while (ui::Window* top = topWindowBut(w)) top->close();
 
     // --- the transport's time signature: shown N/D; Enter types one ("7/8") ---
-    CHECK(transport.find("4/4") != std::string::npos);
+    CHECK(top.find("4│4") != std::string::npos);
     Front::Pane paneWas = f.pane;
     int controlWas = f.control;
     f.pane = Front::Pane::Transport;
-    f.control = 8;  // (C_BEATS)
+    f.control = 5;  // (C_BEATS)
     d.queue = {key(plat::Key_Return)};
     d.at = 0;
     app.nestedLoop = [&](const std::function<bool()>& done) {
@@ -530,7 +536,7 @@ void testFront() {
     app.nestedLoop = [&d](const std::function<bool()>& done) { d.step(done); };
     CHECK(w->project.timing.sig() == (TimeSig{7, 8}));
     d.settle();
-    CHECK(d.screen.line(1).find("7/8") != std::string::npos);
+    CHECK(d.screen.line(0).find("7│8") != std::string::npos);
     w->project.timing.setSignature(1, {4, 4});
     w->setTiming({});
     f.pane = paneWas, f.control = controlWas;

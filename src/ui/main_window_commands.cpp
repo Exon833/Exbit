@@ -24,6 +24,12 @@ void MainWindow::setUpCommands() {
     // menu entries showing the toolbar's keys (its buttons run them)
     commands->alias("File/Add audio or MIDI file…", "Transport/Add file…");
     commands->alias("Options/Computer keyboard", "Transport/Computer keyboard");
+    for (const char* name : {"Back to the start", "Loop", "Follow the playhead", "Metronome", "Bars and beats",
+                             "Triplets (thirds)"})
+        commands->alias(std::string("Playback/") + name, std::string("Transport/") + name);
+    for (auto [entry, key] : {std::pair<const char*, const char*>{"Finer", "Finer"}, {"Coarser", "Coarser"},
+                              {"Snap to the grid", "Snap on or off"}, {"Follows the zoom", "Fixed or following the zoom"}})
+        commands->alias(std::string("Playback/Grid/") + entry, std::string("Grid/") + key);
     commands->message = [this](const std::string& t) { showStatus(t, 4000); };
     // the palette's right-click menus: the selected clips', the current track's
     commands->contextMenus = [this](std::vector<std::pair<std::string, std::shared_ptr<ui::Menu>>>& out) {

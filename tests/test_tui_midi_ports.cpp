@@ -154,11 +154,11 @@ void testTuiMidiPorts() {
 
     // the transport's Sync: Up from Internal is MIDI clock; Down again Internal; Enter its menu
     f.pane = Front::Pane::Transport;
-    f.control = 13;  // (C_SYNC)
+    f.control = 16;  // (C_SYNC)
     d.keys({key(plat::Key_Up)});
     CHECK(w->syncMode == midi_sync::Mode::MidiClock);
     CHECK(d.shows("Sync MIDI clock"));
-    CHECK(w->transport->syncButton->text() == "Sync: MIDI clock \xe2\x96\xbe");
+    CHECK(w->transport->syncText == "Sync: MIDI clock");
     CHECK(w->prefs.sync == "MIDI clock");
     d.picture("sync");
     d.keys({key(plat::Key_Down)});
