@@ -94,6 +94,6 @@ TrackPanel Slider::handle:pressed, LaneFrame.master Slider::handle:pressed {
     height: 9px;
     border-radius: 0;
     background-color: transparent;
-    background-image: url(../icons/slider-handle.svg);
+    background-image: url(exbit-images/slider-handle.svg);
     box-shadow: none;
 }

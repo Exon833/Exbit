@@ -532,7 +532,8 @@ static void testTui() {
         ed->keyPitch = 36;
         ed->steps->setFocus();
         watched = "Swing of this row";
-        queue = {K(plat::Key_F2), K(plat::Key_Down), K(plat::Key_Down), K(plat::Key_Right), K(plat::Key_Down),
+        queue = {K(plat::Key_F2), K(plat::Key_Down), K(plat::Key_Right),  // (the row menu's first item: Swing of this row)
+                 K(plat::Key_Down),
                  K(plat::Key_Down), K(plat::Key_Down), K(plat::Key_Down), K(plat::Key_Down), K(plat::Key_Down),
                  K(plat::Key_Return)};
         at = 0;

@@ -16,6 +16,8 @@ IconButton#menu::icon, IconButton#options::icon, IconButton#view::icon, IconButt
 IconButton#menu:hover::icon, IconButton#options:hover::icon, IconButton#view:hover::icon, IconButton#draw:hover::icon,
 IconButton#draw:checked::icon { color: #e6e6e6; }
 IconButton#play::icon, IconButton#pause::icon, IconButton#record::icon, IconButton#stop::icon { color: #ffffff; }
+IconButton#play:disabled::icon, IconButton#pause:disabled::icon, IconButton#record:disabled::icon,
+IconButton#stop:disabled::icon { color: #666666; }  /* (dimmed: not available) */
 IconButton#minimise::icon, IconButton#maximise::icon, IconButton#close::icon { color: #e6e6e6; }
 IconButton#minimise:hover::icon, IconButton#maximise:hover::icon, IconButton#close:hover::icon { color: #ffffff; }
 
