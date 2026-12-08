@@ -135,7 +135,7 @@ static void testSkinFiles() {
         auto q = [](const char* n) { return theme::c(n); };
         const theme::Shades& sh = theme::shades();
         CHECK(same(sh.hover, mixColor(q("button"), q("button_text"), 0.10f)));
-        CHECK(same(sh.pressed, mixColor(q("button"), q("button_text"), 0.18f)));
+        CHECK(same(sh.pressed, mixColor(q("button"), q("button_text"), 0.18f)) || s.name == "Exbit");  // (its own #666666: white text 4.5:1)
         CHECK(same(sh.disabled, mixColor(q("button"), q("window"), 0.5f)));
         CHECK(same(sh.line, mixColor(q("window"), q("window_text"), 0.10f)) || s.name == "Exbit");  // (its dividers: the design's #949494)
         CHECK(same(sh.fieldEdge, mixColor(q("base"), q("text"), 0.22f)));
