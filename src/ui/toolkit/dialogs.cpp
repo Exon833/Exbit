@@ -431,8 +431,7 @@ namespace {
 VBox* inputDialogLayout(Dialog& d) {
     return vbox(&d, theme::metric("input-dialog-margin", 12), theme::metric("input-dialog-spacing", 8));
 }
-// the question over the field: a long one wrapped (not a dialog as wide as its text), and kept just above the field
-// when the dialog is made taller
+// the question over the field: a long one wrapped (not a dialog as wide as its text), kept just above the field
 void addInputQuestion(Dialog& d, VBox* v, const std::string& question) {
     auto* lab = d.add<Label>(question);
     lab->setWordWrap(true);
@@ -444,6 +443,7 @@ void addInputQuestion(Dialog& d, VBox* v, const std::string& question) {
 bool getText(Window* parent, const std::string& title, const std::string& label, std::string& text) {
     Dialog d(parent, title, 320, 120);
     d.addStyleClass("input-dialog");
+    d.setResizable(false);  // (its size is its question's: no resizing, no maximize)
     auto* v = inputDialogLayout(d);
     addInputQuestion(d, v, label);
     auto* edit = d.add<LineEdit>(text);
@@ -466,6 +466,7 @@ bool getItem(Window* parent, const std::string& title, const std::string& label,
              int& index) {
     Dialog d(parent, title, 320, 120);
     d.addStyleClass("input-dialog");
+    d.setResizable(false);  // (its size is its question's: no resizing, no maximize)
     auto* v = inputDialogLayout(d);
     addInputQuestion(d, v, label);
     auto* combo = d.add<ComboBox>();

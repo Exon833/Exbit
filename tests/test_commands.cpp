@@ -309,7 +309,7 @@ void testWindow() {
         }};
         bool on = w->explorerDock->isVisible();
         CHECK(shortcuts_dialog::showPalette(w, r));
-        CHECK(shown >= 1 && firstRow.rfind("\xe2\x9c\x93 Explorer", 0) == 0);  // (✓: checked)
+        CHECK(shown >= 1 && firstRow.rfind("\xe2\x9c\x93 Explorer\t", 0) == 0);  // (✓: checked; then its columns)
         CHECK(w->explorerDock->isVisible() != on);
         CHECK(!r.recent.empty() && r.recent[0] == "View/Explorer");
     }
@@ -477,7 +477,7 @@ void testTerminal() {
         while (at < queue.size() && !done()) {
             app.advanceTimers(0.05);
             app.tick();
-            if (queue[at].key == plat::Key_Return) {  // (the palette as the terminal shows it)
+            if (queue[at].key == plat::Key_Return || queue[at].key == plat::Key_Escape) {  // (the palette as the terminal shows it)
                 f.draw(screen);
                 util::writeFile(OUT + "/tui-palette.txt", screen.lines());
             }
@@ -500,6 +500,18 @@ void testTerminal() {
                                    : tui::Key{c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c, 0, std::string(1, c)});
         return out;
     };
+    // Ctrl+P: the palette's columns line up (the names, the keys, where they are)
+    keys({tui::Key{'P', plat::ModCtrl, ""}, tui::Key{plat::Key_Escape, 0, ""}});
+    {
+        int newProject = -1, openProject = -1;
+        for (int y = 0; y < 40; y++) {
+            std::string line = screen.line(y);
+            size_t where = line.find("File");
+            if (line.find("New project") != std::string::npos) newProject = (int)tui::columns(line.substr(0, where));
+            if (line.find("Open project") != std::string::npos) openProject = (int)tui::columns(line.substr(0, where));
+        }
+        CHECK(newProject > 0 && newProject == openProject);
+    }
     // Ctrl+P: the palette, typed, Enter runs it
     bool on = w->explorerDock->isVisible();
     std::vector<tui::Key> k = {tui::Key{'P', plat::ModCtrl, ""}};

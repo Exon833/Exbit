@@ -1015,6 +1015,17 @@ Rect ListWidget::checkRect(int row) const {
     return indicatorRect(style::contents(r, item), parts.get("indicator", states, &item));
 }
 
+// each tab-separated column's widest part among the items
+std::vector<int> ListWidget::columnWidths(const std::function<int(const std::string&)>& width) const {
+    std::vector<int> widths;
+    for (const Item& it : items_)
+        for (size_t at = 0, k = 0, tab; (tab = it.text.find('\t', at)) != std::string::npos; at = tab + 1, ++k) {
+            if (widths.size() <= k) widths.push_back(0);
+            widths[k] = std::max(widths[k], width(it.text.substr(at, tab - at)));
+        }
+    return widths;
+}
+
 void ListWidget::paint(Painter& p) {
     // its box, then each row seen: the row's box (ListWidget::item in the row's states), its check box
     // (::indicator), its icon (::icon) and its text; each combination of states is worked out once
@@ -1032,6 +1043,9 @@ void ListWidget::paint(Painter& p) {
     std::vector<const char*> states;
     int scroll = bar_->value();
     int first = std::max(0, scroll / std::max(1, rowHeight));
+    // (columns: their widest parts, 24 px apart; none over 2/5 of the list, a longer part shortened with …)
+    std::vector<int> columns = columnWidths([&f](const std::string& s) { return style::textWidth(f, s) + 24; });
+    for (int& w : columns) w = std::min(w, vr.w * 2 / 5);
     for (int row = first; row < count(); ++row) {
         int y = vr.y + row * rowHeight - scroll;
         if (y >= vr.bottom()) break;
@@ -1067,7 +1081,14 @@ void ListWidget::paint(Painter& p) {
         // (an item's own colour, unless it is selected or disabled)
         bool plain = !selected_[row] && it.enabled && isEnabled();
         Color tc = it.hasColor && plain ? it.color : style::foreground(item);
-        style::text(p, Rect(x, c.y, std::max(0, c.right() - x), c.h), AlignLeft | AlignVCenter, it.text,
+        std::string rest = it.text;
+        for (size_t k = 0, tab; k < columns.size() && (tab = rest.find('\t')) != std::string::npos; ++k) {
+            style::text(p, Rect(x, c.y, std::max(0, std::min(columns[k], c.right() - x)), c.h), AlignLeft | AlignVCenter,
+                        rest.substr(0, tab), parts.font(item, f), tc, item, true);
+            x += columns[k];
+            rest.erase(0, tab + 1);
+        }
+        style::text(p, Rect(x, c.y, std::max(0, c.right() - x), c.h), AlignLeft | AlignVCenter, rest,
                     parts.font(item, f), tc, item, true);
     }
     if (clip) p.restore();

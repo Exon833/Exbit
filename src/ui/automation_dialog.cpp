@@ -130,8 +130,10 @@ void ParameterDialog::fill() {
     }
     for (auto& p : all)
         if (matches(p.name)) found.push_back(&p);
+    int firstRecentRow = 0;  // (the one tweaked last is chosen at first, not the Mix and on / off above it)
     if (!recent.empty()) {  // the ones tweaked last in its window first, under headings
         addHeading("Recently tweaked");
+        firstRecentRow = list->count();
         addItems(slot, recent);
         addHeading("All parameters");
     }
@@ -139,7 +141,7 @@ void ParameterDialog::fill() {
     count->setText(aload(slot->instance) || slot->isControls()
                        ? util::format("%d of %d parameters", (int)found.size(), (int)all.size())
                        : slot->name + " isn't loaded, so its parameters can't be listed.");
-    for (int i = 0; i < list->count(); ++i)
+    for (int i = firstRecentRow; i < list->count(); ++i)
         if (list->item(i).enabled) {
             list->setCurrentRow(i);
             break;

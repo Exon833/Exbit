@@ -28,6 +28,7 @@
 #include "ui/master_strip.h"
 #include "ui/param_window.h"
 #include "ui/timeline.h"
+#include "ui/transport_bar.h"
 #include "ui/toolkit/widget.h"
 
 using namespace tui;
@@ -331,6 +332,18 @@ void testFront() {
     d.keys({key('.', 0, ".")});
     CHECK(right && right->start == w->engine.sr);
     d.picture("timeline");
+    // View → Project overview (the GUI's own entry in the terminal's ◉ menu, the same saved choice): its row empty
+    bool inViewMenu = false;
+    for (auto& a : w->transport->menus[2]->actions()) inViewMenu = inViewMenu || a.get() == w->overviewAction;
+    CHECK(inViewMenu);
+    w->showOverview(true);
+    d.settle();
+    CHECK(d.screen.line(2).find("▄") != std::string::npos);  // (the clips in it)
+    w->showOverview(false);
+    d.settle();
+    CHECK(w->prefs.overview == 0 && d.screen.line(2).find("▄") == std::string::npos);
+    w->showOverview(true);
+    d.settle();
     // undone (Ctrl+Z, the window's shortcut): back where it was
     d.keys({key('Z', plat::ModCtrl)});
     CHECK(right && right->start == w->engine.sr / 2);

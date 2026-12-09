@@ -41,6 +41,7 @@
 #include "ui/main_window.h"
 #include "ui/skin.h"
 #include "ui/theme.h"
+#include "ui/track_dialogs.h"
 #include "ui/track_render.h"
 #include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/frame.h"
@@ -1858,6 +1859,35 @@ void testLoopRecording() {
     CHECK(!d.loopTakes->isChecked());
 }
 
+// The small questions (getText, getItem, a number) are sized to their question: they can't be resized, so their
+// title bars have no maximize; a dialog that can be resized keeps it
+static void testQuestionsHaveNoMaximize() {
+    App& app = App::get();
+    int asked = 0, maximizes = 0;
+    auto look = [&] {
+        app.singleShot(30, [&] {
+            Window* top = app.modalWindow();
+            if (!top) return;
+            asked++;
+            if (top->isResizable() || (top->titleBar() && top->titleBar()->hasButton(TitleBar::Maximize))) maximizes++;
+            if (auto* d = dynamic_cast<Dialog*>(top)) d->reject();
+        });
+    };
+    std::string text = "x";
+    int index = 0;
+    double number = 1;
+    look();
+    getText(nullptr, "Rename", "Name:", text);
+    look();
+    getItem(nullptr, "Choose", "One:", {"a", "b"}, index);
+    look();
+    track_dialogs::getDouble(nullptr, "Tempo", "Beats per minute:", number, 1, 999, 2);
+    CHECK(asked == 3 && maximizes == 0);
+    Dialog resizable(nullptr, "Big");
+    TitleBar bar(&resizable);
+    CHECK(resizable.isResizable() && bar.hasButton(TitleBar::Maximize));
+}
+
 // A message box's parts: its buttons in a band across the whole width (Dialog.message-box::buttons: a box, its
 // padding the room around them; unstyled, where they always were), and no maximize (it can't be resized); a message
 // box in every built-in skin, with Exbit's own frames
@@ -1998,6 +2028,7 @@ int main() {
     testHistoryWindow();
     testFramedDialogs();
     testMessageBoxParts();
+    testQuestionsHaveNoMaximize();
     testHintLine();
     testRepaintKeepsMasks();
     // the dialogs in another skin

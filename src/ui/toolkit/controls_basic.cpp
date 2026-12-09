@@ -32,6 +32,9 @@ std::vector<std::string> splitLines(const std::string& s) {
 }  // namespace
 
 namespace {
+// a split button's ▾ part: its width (room for the 8.4 px chevron and a margin each side)
+constexpr int SPLIT_ARROW_W = 16;
+
 int linesHeight(const Font& f, int n) {
     if (n <= 0) return 0;
     return (int)std::ceil((n - 1) * f.lineSpacing() + f.ascent() + f.descent());
@@ -315,18 +318,25 @@ Point Button::sizeHint() const {
         int cw = tw + (hasIcon ? iconPx_ + (text_.empty() ? 0 : 4) : 0);
         int ch = std::max(16, std::max(th, hasIcon ? iconPx_ : 0));
         h = Point(cw + pad.w() + border.w(), ch + pad.h() + border.h());
-        if (menu_ && !split_) h.x += 12;
+        h.x += std::max(0, textArrowRoom() - pad.right - border.right);
     } else {
         int cw = hasIcon ? iconPx_ : tw;
         int ch = hasIcon ? iconPx_ : th;
         h = Point(cw + pad.w() + border.w(), ch + pad.h() + border.h());
-        if (menu_ && split_) h.x += 13;
-        else if (menu_) h.x += 6;
+        if (menu_ && split_) h.x += SPLIT_ARROW_W;
+        else if (menu_) h.x += textArrowRoom() ? textArrowRoom() - pad.right - border.right : 6;
     }
     Point mn = minimumSize(), mx = maximumSize();
     if (mn.x == mx.x) h.x = mn.x;
     if (mn.y == mx.y) h.y = mn.y;
     return h;
+}
+
+// a ▾ beside a text (a push button's, a text tool button's): the chevron, 6 px to the edge and 4 to the text
+int Button::textArrowRoom() const {
+    bool hasIcon = iconPx_ > 0 && (!iconSvg_.empty() || !icon_.empty());
+    if (!menu_ || split_ || (style_ == Style::Tool && (text_.empty() || hasIcon))) return 0;
+    return (int)std::ceil(computedStyle("arrow").length("icon-size", 10) * 0.6) + 10;
 }
 
 void Button::paint(Painter& p) {
@@ -342,9 +352,14 @@ void Button::paint(Painter& p) {
     Rect content = style_ == Style::Push ? style::contents(r, st)
                    : autoRaise           ? r.adjusted(5, 4, -5, -4)
                                          : r.adjusted(margin, 3, -margin, -3);
-    // the menu parts
+    bool hasIcon = iconPx_ > 0 && (!iconSvg_.empty() || !icon_.empty());
+    // the menu parts (the ▾: ::arrow's icon-size and stroke-width; beside a text, in an icon's corner)
+    const css::Style& arrowStyle = computedStyle("arrow");
+    float arrowSize = (float)arrowStyle.length("icon-size", 10), arrowStroke = (float)arrowStyle.length("stroke-width", 1.5);
+    int room = textArrowRoom();
+    if (room && r.w < style::textWidth(font(), text_) + room + 6) room = 0;  // (too narrow for both: the text whole)
     if (menu_ && split_) {
-        Rect ar(r.right() - 13, 0, 13, r.h);
+        Rect ar(r.right() - SPLIT_ARROW_W, 0, SPLIT_ARROW_W, r.h);
         Color arrowFill = style::background(computedStyle("arrow"));
         if (arrowFill.a) {
             p.save();
@@ -353,21 +368,20 @@ void Button::paint(Painter& p) {
             p.restore();
         }
         p.fillRect(Rect(ar.x, 1, 1, r.h - 2), style::background(computedStyle("separator")));
-        if (!style::glyph(p, RectF((float)ar.x + 1, 0, 12, (float)r.h), computedStyle("arrow")))
-            style::icon(p, ar.x + 1 + (12 - 8) / 2.f, (r.h - 8) / 2.f, 8, "down", tc);
+        if (!style::glyph(p, RectF((float)ar.x + 1, 0, (float)ar.w - 1, (float)r.h), computedStyle("arrow")))
+            style::icon(p, ar.x + 1 + (ar.w - 1 - arrowSize) / 2.f, (r.h - arrowSize) / 2.f, arrowSize, "down", tc, arrowStroke);
         content.w = std::max(0, ar.x - content.x - (autoRaise ? 4 : 2));
         if (!autoRaise) content.x = std::max(content.x, 3);
-    } else if (menu_ && style_ == Style::Push) {
+    } else if (room) {  // (the chevron, 0.6 of icon-size, ends 6 px from the right edge)
         if (!style::glyph(p, RectF((float)(r.right() - 19), 0, 10, (float)r.h), computedStyle("arrow")))
-            style::icon(p, (float)(r.right() - 19), (r.h - 10) / 2.f, 10, "down", tc);
-        content.w -= 10;
+            style::icon(p, r.right() - 6 - arrowSize * 0.8f, (r.h - arrowSize) / 2.f, arrowSize, "down", tc, arrowStroke);
+        content.w = std::max(0, std::min(content.w, r.right() - room - content.x));
     } else if (menu_) {
         if (!style::glyph(p, RectF((float)(r.right() - 9), (float)(r.h - 9), 6, 6), computedStyle("arrow")))
             style::icon(p, (float)(r.right() - 9), (float)(r.h - 9), 6, "down", tc);
     }
     // icon and text
     Font f = font();
-    bool hasIcon = iconPx_ > 0 && (!iconSvg_.empty() || !icon_.empty());
     const Image* img = nullptr;
     if (hasIcon) {
         if (!iconSvg_.empty()) {
@@ -426,7 +440,7 @@ bool Button::mousePress(MouseEvent& e) {
         return false;
     }
     if (e.button != plat::LeftButton) return false;
-    if (menu_ && (!split_ || e.pos.x >= width() - 13)) {
+    if (menu_ && (!split_ || e.pos.x >= width() - SPLIT_ARROW_W)) {
         menuArrowDown_ = true;
         update();
         showMenu();
@@ -456,7 +470,7 @@ bool Button::mousePress(MouseEvent& e) {
 bool Button::mouseMove(MouseEvent& e) {
     bool handled = false;
     if (split_) {
-        bool h = rect().contains(e.pos) && e.pos.x >= width() - 13;
+        bool h = rect().contains(e.pos) && e.pos.x >= width() - SPLIT_ARROW_W;
         if (h != hoverArrow_) {
             hoverArrow_ = h;
             update();

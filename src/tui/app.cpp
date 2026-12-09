@@ -44,6 +44,7 @@
 #include "ui/main_window.h"
 #include "ui/master_strip.h"
 #include "ui/midi_editor.h"
+#include "ui/overview.h"
 #include "ui/synth_dialog.h"
 #include "ui/plugin_host.h"
 #include "ui/timeline.h"
@@ -1687,14 +1688,14 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
     double heard = (double)e.heardPos() / sr;
     if (e.playing && (heard < viewStart || heard >= viewStart + w * spc)) viewStart = std::max(0.0, heard - w * spc / 8);
 
-    // the overview: the whole song in a row, the part shown marked
+    // the overview: the whole song in a row, the part shown marked (View → Project overview off: the row left empty)
     double songS = std::max({(double)w_.project.endFrame() / sr, viewStart + w * spc, 1.0});
     std::vector<char> any((size_t)std::max(0, w), 0);  // (the columns a clip is in: each clip once)
     for (auto& cl : w_.project.clips) {
         double a = (double)cl->start / sr * w / songS, b = (double)cl->end() / sr * w / songS;
         for (int c = std::max(0, (int)std::floor(a)); c < std::min(w, (int)std::ceil(b)); c++) any[(size_t)c] = 1;
     }
-    for (int c = 0; c < w; c++) {
+    for (int c = 0; c < (w_.overview->isVisible() ? w : 0); c++) {
         double a = songS * c / w, b = songS * (c + 1) / w;
         bool shown = b > viewStart && a < viewStart + w * spc;
         s.set(x + c, y, any[(size_t)c] ? U'▄' : U' ', shown ? style(Default, Default, Reverse) : style(Cyan));

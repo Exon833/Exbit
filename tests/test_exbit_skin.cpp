@@ -19,6 +19,7 @@
 #include "ui/preferences.h"
 #include "ui/skin.h"
 #include "ui/theme.h"
+#include "ui/toolkit/controls.h"
 
 using namespace ui;
 
@@ -183,6 +184,25 @@ void testOverview() {
     back.save();
 }
 
+// the ▾ of drop-down lists and menu buttons, in every built-in skin that draws it with lines (default.css; not 90s, XP
+// or 7, which have their own pictures): 8-10 px wide (the chevron spans 0.6 of icon-size), lines 2 px as the design's
+void testDropDownArrows() {
+    for (const skin::Skin& s : skin::library()) {
+        if (!s.builtin) continue;
+        skin::apply(s);
+        ComboBox combo;
+        Button button("Presets");
+        for (Widget* w : std::vector<Widget*>{&combo, &button}) {
+            const css::Style& arrow = w->computedStyle("arrow");
+            if (arrow.has("-tiny-glyph")) continue;
+            double wide = arrow.length("icon-size", 10) * 0.6, stroke = arrow.length("stroke-width", 0);
+            CHECK(wide >= 8 && wide <= 10 && stroke >= 2);
+            if (wide < 8 || wide > 10 || stroke < 2) printf("  %s ▾: %.1f px wide, %.1f px lines\n", s.name.c_str(), wide, stroke);
+        }
+    }
+    skin::apply(skin::find(skin::DEFAULT));
+}
+
 }  // namespace
 
 int main() {
@@ -197,5 +217,6 @@ int main() {
     testExplorer();
     App::get().collectGarbage();
     testOverview();
+    testDropDownArrows();
     TEST_MAIN_END();
 }

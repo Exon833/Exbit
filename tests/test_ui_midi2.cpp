@@ -236,14 +236,14 @@ static void testScaleAndFold() {
     ed.showWindow();
     CHECK(!ed.scale());
     CHECK(ed.rows().size() == 128);
-    CHECK(!ed.keyBox->isEnabled() && !ed.fitButton->isEnabled() && !ed.foldActions["scale"]->enabled);
+    CHECK(!ed.keyBox->isEnabled() && !ed.fitAction->enabled && !ed.foldActions["scale"]->enabled);
     CHECK(ed.foldButton->text() == "Fold");
     // choose D major in the toolbar: saved in the song's timing
     ed.scaleBox->setCurrentIndex(ed.scaleBox->findData("Major"));
     ed.keyBox->setCurrentIndex(2);
     CHECK(f.project.timing.scale == "Major" && f.project.timing.key == 2);
     CHECK(ed.scale() && *ed.scale() == dMajor);
-    CHECK(ed.keyBox->isEnabled() && ed.fitButton->isEnabled());
+    CHECK(ed.keyBox->isEnabled() && ed.fitAction->enabled);
     // folded to the scale: only its rows, top to bottom
     ed.setFold("scale");
     CHECK(ed.foldButton->text() == "Folded: scale");

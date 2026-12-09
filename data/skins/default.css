@@ -147,7 +147,8 @@ ToolButton.autoRaise:disabled { background-color: transparent; }
 PushButton:focus, ToolButton:focus { border-color: var(--focus); }
 PushButton:focus:lit, ToolButton:focus:lit { border-color: var(--accent-text); }
 PushButton:focus:disabled { border-color: transparent; }
-Button::arrow { background-color: transparent; }
+/* a drop-down's ▾ (here and ComboBox::arrow): 8.4 px wide (0.6 of icon-size), 2 px lines as the design's icons */
+Button::arrow { background-color: transparent; icon-size: 14px; stroke-width: 2px; }
 Button:arrow-hover::arrow { background-color: var(--pressed); }
 Button::separator { background-color: var(--line); }
 .toggle-mute { --toggle-color: var(--mute); }
@@ -360,8 +361,8 @@ ComboBox::arrow {
     background-color: transparent;
     width: 18px;
     padding-left: 3px;
-    icon-size: 10px;
-    stroke-width: 1.5px;
+    icon-size: 14px;
+    stroke-width: 2px;
 }
 
 /* A drop-down's list. ::item is a row (:hover and :selected the highlighted one, :disabled); ::separator a row of
