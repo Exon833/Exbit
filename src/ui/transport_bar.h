@@ -102,7 +102,7 @@ std::string clockText(double seconds);
 // "1 . 1 . 1": bar, beat, part (the title bar's position)
 std::string positionText(double seconds, const Timing& timing);
 
-// where an element of the title bar is at 1920 px wide, from the design (Exbit-Style.svg, in its own pixels)
+// where an element of the title bar is at 1920 px wide (its order and widths from the design, Exbit-Style.svg)
 struct Place {
     const char* name;
     double x, y, w, h;
@@ -111,6 +111,9 @@ struct Place {
 extern const std::vector<Place> PLACES;  // menu, options, view, draw, play, record, stop, metronome, signature, bpm,
                                          // tap, position, time, spectrum, waveform, cpu, minimise, maximise, close
 constexpr double DESIGN_WIDTH = 1920, DESIGN_HEIGHT = 24.598;
+// even padding (the user's request): every element PADDING from the bar's top and bottom, its neighbours and the
+// window's edges; the transport group starts PADDING after TRANSPORT_START (the Explorer's edge in the design)
+constexpr int PADDING = 5, ROW_HEIGHT = 15, TRANSPORT_START = 288;
 Rect placeAt(const Place& place, int width);  // its rect in a bar `width` wide
 }  // namespace transport_bar
 

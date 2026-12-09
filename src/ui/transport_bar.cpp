@@ -156,19 +156,38 @@ void IconButton::paint(Painter& p) {
 
 namespace transport_bar {
 
-// (measured from Exbit-Style.svg: each icon's box as data/icons has it cut, each field's box)
-const std::vector<Place> PLACES = {
-    {"menu", 4.64, 4.16, 16.28, 16.28, false},        {"options", 26.12, 4.5, 15.61, 15.61, false},
-    {"view", 47.4, 4.04, 16.55, 16.55, false},     {"draw", 69.22, 6.44, 10.76, 10.76, false},
-    {"play", 295.01, 6.08, 10.79, 10.79, false},     {"record", 310.88, 5.69, 11.57, 11.57, false},
-    {"stop", 328.15, 5.55, 11.57, 11.57, false},    {"metronome", 369.57, 4.19, 14.65, 14.64, false},
-    {"signature", 389.45, 4.12, 31.21, 14.64, false}, {"bpm", 426.36, 4.33, 52.85, 14.64, false},
-    {"tap", 479.21, 4.32, 22.01, 14.64, false},     {"position", 531.08, 4.38, 51.04, 14.64, false},
-    {"time", 593.82, 4.42, 52.85, 14.64, false},    {"spectrum", 1549.21, 4.52, 72.48, 15.18, true},
-    {"waveform", 1627.39, 4.52, 50.25, 15.18, true}, {"cpu", 1682.58, 4.5, 163.84, 15, true},
-    {"minimise", 1854.92, 10.43, 13.52, 13.52, true}, {"maximise", 1877.13, 5.44, 13.52, 13.52, true},
-    {"close", 1900.33, 5.54, 13.52, 13.52, true},
-};
+// three groups, each element PADDING after the one before (bpm and tap: one control), the right group ending PADDING
+// before the right edge; widths from Exbit-Style.svg, rounded; icons in ROW_HEIGHT squares
+std::vector<Place> evenPlaces() {
+    struct Item { const char* name; double width; bool joined; };
+    const double y = (DESIGN_HEIGHT - ROW_HEIGHT) / 2, R = ROW_HEIGHT;
+    std::vector<Place> places;
+    // (a group from `x` rightwards; a joined item sits against the one before it)
+    auto leftToRight = [&](double x, std::initializer_list<Item> items) {
+        for (const Item& item : items) {
+            if (item.joined) x -= PADDING;
+            places.push_back({item.name, x, y, item.width, R, false});
+            x += item.width + PADDING;
+        }
+    };
+    leftToRight(PADDING, {{"menu", R, false}, {"options", R, false}, {"view", R, false}, {"draw", R, false}});
+    leftToRight(TRANSPORT_START + PADDING,
+                {{"play", R, false}, {"record", R, false}, {"stop", R, false}, {"metronome", R, false},
+                 {"signature", 31, false}, {"bpm", 53, false}, {"tap", 22, true}, {"position", 51, false},
+                 {"time", 71, false}});  // (time: "00:00:000" at 12 px in the system font + PADDING each side)
+    std::vector<Place> right;  // (from the right edge leftwards, then put in their left-to-right order)
+    double x = DESIGN_WIDTH - PADDING;
+    for (const Item& item : {Item{"close", R, false}, Item{"maximise", R, false}, Item{"minimise", R, false},
+                             Item{"cpu", 164, false}, Item{"waveform", 50, false}, Item{"spectrum", 72, false}}) {
+        x -= item.width;
+        right.insert(right.begin(), Place{item.name, x, y, item.width, R, true});
+        x -= PADDING;
+    }
+    places.insert(places.end(), right.begin(), right.end());
+    return places;
+}
+
+const std::vector<Place> PLACES = evenPlaces();
 
 // (rounded to whole pixels; the right group keeps its distance from the right edge)
 Rect placeAt(const Place& place, int width) {
@@ -670,7 +689,7 @@ Point TransportBar::minimumSizeHint() const {
             if (std::string(p.name) == name) return p;
         return places[0];
     };
-    int left = transport_bar::placeAt(find("time"), 0).right() + 8;
+    int left = transport_bar::placeAt(find("time"), 0).right() + transport_bar::PADDING;
     int right = (int)std::lround(transport_bar::DESIGN_WIDTH - find("minimise").x);
     return Point(left + right, theme::metric("title-row-height", (int)std::lround(transport_bar::DESIGN_HEIGHT)));
 }
@@ -697,7 +716,7 @@ void TransportBar::arrange() {
         if (!place.fromRight) leftEnd = std::max(leftEnd, r.right());
     }
     // too narrow: the spectrum, the waveform and the CPU bar give way (in that order), never over the left group
-    const int GAP = 8;
+    const int GAP = transport_bar::PADDING;
     for (const char* name : {"minimise", "cpu", "waveform", "spectrum"}) {
         ui::Widget* w = widgets[name];
         if (!w) continue;

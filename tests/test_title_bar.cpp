@@ -1,6 +1,6 @@
 // The main window's title bar (ui/transport_bar.h): one row in place of the menu bar, the toolbar and the window
 // manager's title bar, laid out as the design (Exbit-Style.svg) at 1920 x 1080:
-//   - every element's x and width within 2 px of the design's (transport_bar::PLACES), the title in the middle;
+//   - even padding: every element 5 px from the top, the bottom, its neighbours and the edges (transport_bar::PLACES), the title in the middle;
 //   - ≡ opens File, Edit, Playback and Help, ⚙ Options, 👁 View;
 //   - every control of the old toolbar the design leaves out is still in a menu, has its keys, and is in the command
 //     palette; ✎ turns the timeline's draw tool on;
@@ -102,7 +102,9 @@ int main() {
     w->transport->showMessage("");
     TransportBar* bar = w->transport;
 
-    // --- the places: every element within 2 px of the design's x and width; the bar 25 px high, at the top ---
+    // --- the places: even padding (the user's request): every element PAD from the bar's top and bottom, PAD from its
+    // neighbours in its group (bpm + tap: one control), the outer ones PAD from the window's edges, the transport PAD
+    // after the Explorer's edge; the bar 25 px high, at the top ---
     CHECK(bar->geometry() == Rect(0, 0, 1920, 25));
     std::map<std::string, ui::Widget*> shown = {
         {"menu", bar->menuAction->button}, {"options", bar->optionsAction->button}, {"view", bar->viewAction->button},
@@ -113,15 +115,26 @@ int main() {
         {"minimise", bar->minimiseAction->button}, {"maximise", bar->maximiseAction->button},
         {"close", bar->closeAction->button},
     };
+    const int PAD = transport_bar::PADDING;
     for (const auto& place : transport_bar::PLACES) {
-        ui::Widget* widget = shown[place.name];
-        Rect r = widget->geometry();
-        printf("  %-10s x %4d w %3d y %2d h %2d (design x %7.2f w %6.2f)%s\n", place.name, r.x, r.w, r.y, r.h, place.x,
-               place.w, widget->isVisible() ? "" : " HIDDEN");
-        CHECK(widget->isVisible());
-        CHECK(std::abs(r.x - place.x) <= 2 && std::abs(r.w - place.w) <= 2);
-        CHECK(std::abs(r.y - place.y) <= 2 && std::abs(r.h - place.h) <= 2);
+        Rect r = shown[place.name]->geometry();
+        printf("  %-10s x %4d w %3d y %2d h %2d%s\n", place.name, r.x, r.w, r.y, r.h,
+               shown[place.name]->isVisible() ? "" : " HIDDEN");
+        CHECK(shown[place.name]->isVisible());
+        CHECK(r.y == PAD && bar->height() - r.bottom() == PAD);
     }
+    auto gap = [&](const char* a, const char* b) { return shown[b]->geometry().x - shown[a]->geometry().right(); };
+    for (auto group : {std::vector<const char*>{"menu", "options", "view", "draw"},
+                       std::vector<const char*>{"play", "record", "stop", "metronome", "signature", "bpm", "tap",
+                                                "position", "time"},
+                       std::vector<const char*>{"spectrum", "waveform", "cpu", "minimise", "maximise", "close"}})
+        for (size_t i = 1; i < group.size(); i++) {
+            int expected = std::string(group[i]) == "tap" ? 0 : PAD;
+            if (gap(group[i - 1], group[i]) != expected) printf("  gap %s → %s: %d\n", group[i - 1], group[i], gap(group[i - 1], group[i]));
+            CHECK(gap(group[i - 1], group[i]) == expected);
+        }
+    CHECK(shown["menu"]->geometry().x == PAD && bar->width() - shown["close"]->geometry().right() == PAD);
+    CHECK(shown["play"]->geometry().x == transport_bar::TRANSPORT_START + PAD);
     ui::Label* title = bar->titleLabel;
     printf("  title: %s\n", title->text().c_str());
     CHECK(title->text() == "Exbit - Untitled" && title->isVisible());
@@ -159,22 +172,23 @@ int main() {
     CHECK(near(pic.colorAt(bar->bpmField->geometry().right() - 3, 6), Color(0x33, 0x33, 0x33)));
     CHECK(near(pic.colorAt(bar->tapButton->geometry().right() - 3, 6), Color(0x4d, 0x4d, 0x4d)));
     CHECK(near(pic.colorAt(bar->cpu->geometry().right() - 4, 12), Color(0x33, 0x33, 0x33)));
-    // the CPU bar from x 1714 (the design's 1714.3), after "CPU %" (its label shrunk to fit before it)
+    // the CPU bar after "CPU %", the even padding between them (the label's ink ends a pixel or so inside its box)
     int barStart = bar->cpu->geometry().x + 20, labelEnd = 0;
     while (barStart < 1800 && !near(pic.colorAt(barStart, 12), Color(0x33, 0x33, 0x33))) barStart++;
     for (int x = bar->cpu->geometry().x; x < barStart; x++)
         for (int y = 4; y < 21; y++)
             if (pic.colorAt(x, y).r > 0x80) labelEnd = x;
     printf("  CPU: label to x %d, bar from x %d\n", labelEnd, barStart);
-    CHECK(std::abs(barStart - 1714) <= 1 && labelEnd < barStart - 1);
-    // the time "00:00:000" as large as its box allows: its ink from edge to edge (within 2 px), in the middle
+    CHECK(barStart - labelEnd >= transport_bar::PADDING && barStart - labelEnd <= transport_bar::PADDING + 2);
+    // the time "00:00:000" at full size with even padding inside its box: PADDING (±2: glyph side bearings) each side
     Rect timeBox = bar->timeField->geometry();
     int inkLeft = timeBox.right(), inkRight = 0;
     for (int x = timeBox.x; x < timeBox.right(); x++)
         for (int y = timeBox.y; y < timeBox.bottom(); y++)
             if (pic.colorAt(x, y).r > 0x80) inkLeft = std::min(inkLeft, x), inkRight = std::max(inkRight, x);
     printf("  time: box x %d to %d, ink x %d to %d\n", timeBox.x, timeBox.right() - 1, inkLeft, inkRight);
-    CHECK(inkLeft - timeBox.x <= 2 && timeBox.right() - 1 - inkRight <= 2);
+    const int padLeft = inkLeft - timeBox.x, padRight = timeBox.right() - 1 - inkRight;
+    CHECK(std::abs(padLeft - transport_bar::PADDING) <= 2 && std::abs(padRight - transport_bar::PADDING) <= 2);
 
     // --- no menu bar, toolbar or status bar: the Explorer from under the title bar to the bottom ---
     Rect dock = w->explorerDock->geometry();
