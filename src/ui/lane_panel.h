@@ -52,10 +52,9 @@
 // track, in it), or at the end on empty space; a return always goes at the very bottom. With no tracks yet the panel
 // says "Right-click to add a track". (The transport has no track buttons any more.)
 //
-// KEYBOARD FOCUS (ui/midi_input.h): a MIDI track's row has its focus toggle (KeyFocusButton) before its meter, where
-// an audio track has its input: lit while the keyboards play it; click to add the track to them or take it out
-// (several lit: one keyboard plays them all); right-click it for Lock keyboard focus (the row's menu has both:
-// "Keyboards play this track", for a row too low to show its meter line). The focus follows the selected track unless
+// KEYBOARD FOCUS (ui/midi_input.h): a MIDI track's type icon (its sine) is its focus toggle (KeyFocusButton): lit
+// while the keyboards play it; click to add the track to them or take it out (several lit: one keyboard plays them
+// all); right-click it for Lock keyboard focus (the row's menu has both: "Keyboards play this track"). The focus follows the selected track unless
 // locked (followSelection, as another track becomes the current one).
 //
 // STYLES: the panel is the stylesheets' `TrackPanel`, its width the :root variable --panel-width. Each row is a

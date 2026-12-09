@@ -481,7 +481,7 @@ static void testWindow() {
     ui::Widget* to = panel.frames[third];
     CHECK(row && to);
     if (row && to) {
-        Point from = row->mapToWindow(Point(30, 12));
+        Point from = row->mapToWindow(Point(row->width() - 20, 10));  // (its name: at the top right)
         Point at = to->mapToWindow(Point(30, to->height() - 4));
         mouse(w, plat::Event::MouseDown, from, plat::LeftButton);
         mouse(w, plat::Event::MouseMove, Point(from.x, from.y + 20), plat::LeftButton);

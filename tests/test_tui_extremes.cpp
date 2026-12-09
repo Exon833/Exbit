@@ -406,13 +406,13 @@ void highlights() {
         CHECK(lookOf(s.at(hx, hy)->st, true).bg != lookOf(s.at(hx, hy + 1)->st, true).bg);
     }
     f.closeMenus();
-    // the pane with the keyboard: its title reversed (without colour too), the row chosen there reversed and bold
+    // the pane with the keyboard: its title (the Master row) reversed (without colour too), the row chosen there reversed and bold
     f.pane = Front::Pane::Panel;
     f.selectLane(0);
     f.draw(s);
     bool titleReversed = false, rowBold = false;
     for (int x = 0; x < s.width(); x++) {
-        if (s.line(3).find("Tracks") != std::string::npos && (s.at(x, 3)->st.attr & Reverse)) titleReversed = true;
+        if (s.line(3).find("Master") != std::string::npos && (s.at(x, 3)->st.attr & Reverse)) titleReversed = true;
         if ((s.at(x, 4)->st.attr & (Reverse | Bold)) == (Reverse | Bold)) rowBold = true;
     }
     CHECK(titleReversed && rowBold);
@@ -583,7 +583,7 @@ void frameTimes() {
     closeRig(r);
 }
 
-// the keyboard focus's marks (♪ before the names it plays, "Tracks  ♪ locked"), a 7/8 time signature on the
+// the keyboard focus's marks (♪ before the names it plays, "♪ locked" on the Master row), a 7/8 time signature on the
 // transport, and an empty panel's hint, at every size: checked as every picture, and there where there is room
 void focusAndSignature() {
     Rig r = makeRig(4, 1);
@@ -603,7 +603,7 @@ void focusAndSignature() {
         Screen s(W, H);
         r.f->draw(s);
         std::string all = s.lines();
-        CHECK(w.project.keyFocusLocked && all.find("Tracks  ♪ locked") != std::string::npos);
+        CHECK(w.project.keyFocusLocked && all.find("♪ locked") != std::string::npos);
         CHECK(all.find("♪ ") != std::string::npos);
         CHECK(all.find("7│8") != std::string::npos);  // (the title row's time signature)
     }

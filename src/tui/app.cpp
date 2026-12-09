@@ -58,7 +58,7 @@ namespace tui {
 namespace {
 
 constexpr int EXPLORER_MIN = 18, EXPLORER_MAX = 30;  // its width (columns)
-constexpr int PANEL_MIN = 32, PANEL_MAX = 40;
+constexpr int PANEL_MIN = 35, PANEL_MAX = 43;  // (3 more than before the M S ● FX columns: names keep their 11)
 constexpr int METER_COLS = 6;
 constexpr double FRAME_S = 1.0 / 30;  // the terminal is drawn (and the main window's frames run) this often
 // the rows under the ruler for the tempo and time-signature lanes while shown (the panel has as many beside them)
@@ -1331,8 +1331,11 @@ void Front::contextMenu() {
         tlm.fillTakeMenu(*menu, *lane);
     } else if (lane && lane->automation && pane == Pane::Timeline) {
         tlm.fillAutomationMenu(*menu, *lane, PointF((float)tlm.xOf(tlm.cursor), (float)(lane->top + lane->height / 2)));
-    } else if (pane == Pane::Panel) {  // (a track's menu; an automation row's, the master's or no track: Add a track)
+    } else if (pane == Pane::Panel) {  // (a track's menu; an automation row's or no track: Add a track; the master's:
+        // its own (volume, loudness, true peak: as the GUI's) and Add a track)
         if (lane && lane->track) w_.panel->fillTrackMenu(*menu, lane->track);
+        else if (!lane && laneRow == (int)lanes().size()) w_.master->fillMenu(*menu), menu->addSeparator(),
+                                                            w_.panel->fillAddMenu(*menu, nullptr);
         else w_.panel->fillAddMenu(*menu, lane ? lane->owner : nullptr);
     } else {
         Timeline& tl = *w_.timeline;
@@ -1978,7 +1981,8 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
     char tpText[32] = "- dBTP";
     if (tp > -200) snprintf(tpText, sizeof tpText, "%.1f dBTP", tp);
     // …and its integrated loudness against the target (Options → Loudness target), when there's room: "I -12.8/-14 ▲"
-    std::string masterText = nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string("Master");  // (its name first: the row is the master's)
+    // (its name first, the row is the master's; the true peak and loudness where there's room, else on its F2 menu)
+    std::string masterText = nameW >= 7 + columns(tpText) ? std::string("Master ") + tpText : std::string("Master");
     double momentary = 0, shortTerm = 0, integrated = -INFINITY;
     if (w_.engine.metering && w_.prefs.loudnessMeters) w_.engine.metering->read(audio::MASTER, momentary, shortTerm, integrated);
     if (std::isfinite(integrated)) {
@@ -1987,7 +1991,9 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
                            (verdict > 0 ? " ▲" : verdict == 0 ? " ✓" : " ▼");
         if (columns(masterText + lufs) <= nameW) masterText += lufs;
     }
-    if (w_.project.keyFocusLocked) masterText += utf8 ? "  ♪ locked" : "  keys locked";
+    // (KEYBOARD FOCUS locked: said, instead of the rest where both don't fit: it changes what the keys play)
+    std::string lock = utf8 ? "♪ locked" : "keys locked";
+    if (w_.project.keyFocusLocked) masterText = columns(masterText + "  " + lock) <= nameW ? masterText + "  " + lock : lock;
     row(y + 1, masterText, w_.engine.masterMute, false, false, !w_.project.masterEffects->empty(),
         w_.master->volume->value(), 0, w_.master->meter, focused && laneRow == (int)ls.size(), White, true);
     if (focused && laneRow == (int)ls.size()) s.park(x + 1, y + 1);
@@ -2215,7 +2221,7 @@ void Front::drawHelp(Screen& s) {
         "                    another track), groups, freezing; Lock keyboard focus (a MIDI track)",
         "  Shift+K           the keyboards play this MIDI track too, or no more (♪ before its name); several",
         "                    play together; F2: Lock keyboard focus keeps them while you move to other tracks",
-        "  F2 (master, none) Add a track: audio, MIDI or return, at the end",
+        "  F2 (master, none) the master's: volume, loudness, true peak, its lanes; Add a track (at the end)",
         "A group's row (its bus)",
         "  M S               mute, solo everything in it    Enter: rename",
         "  Left/Right  [ ]   its bus's fader (dB) and pan",

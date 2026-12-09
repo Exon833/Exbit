@@ -227,6 +227,7 @@ public:
     TrackPtr track;
     bool locked = false;
     std::function<void(ui::Menu&)> fillMenu;
+    std::string svg;  // its picture (white: tinted when drawn); empty: a MIDI socket
 
 private:
     Image icon_, lock_;  // (drawn in iconFor_, lockFor_)

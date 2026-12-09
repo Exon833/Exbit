@@ -494,9 +494,17 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
     parts.remove = remove;
     remove->objectName = "remove";
     header::setIcon(remove, "cross", "✕");
-    if (!asGroup)
-        parts.icon = header::typeIcon(frame, track->kind == Kind::Midi ? "sine" : "waveform",
-                                      track->kind == Kind::Midi ? "A MIDI track" : "An audio track");
+    if (!asGroup && track->kind == Kind::Midi) {  // KEYBOARD FOCUS: its sine is the toggle, lit while the keyboards play it
+        auto* focus = frame->add<KeyFocusButton>(
+            track, false, project.keyFocusLocked,
+            [this, alive, track](bool on) { if (!alive.expired()) toggleFocus(track, on); },
+            [this, alive](ui::Menu& m) { if (!alive.expired()) fillFocusMenu(m); });
+        focus->svg = header::iconSvg("sine");  // (missing: the MIDI socket)
+        focusButtons[track] = focus;
+        parts.icon = focus;
+    } else if (!asGroup) {
+        parts.icon = header::typeIcon(frame, "waveform", "An audio track");
+    }
     auto open = openPlugins;
     ui::Button* fx = widgets::fxButton(frame, *track->effects, [open, track] { if (open) open(track); });
     auto* pan = frame->add<PanKnob>(track->pan, [this, alive, track](double v) {
