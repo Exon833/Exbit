@@ -154,10 +154,11 @@ public:
     int explorerWidth = 0;   // as shown (narrower while the window is too narrow for the one chosen)
     int explorerChosen = 0;  // as dragged to (or the skin's): shown again when the window is wide enough
     ui::StatusBar* status = nullptr;
+    std::string deviceStatus;  // the sound device opened (or why none): in the title's tooltip, as its messages time out
     std::unique_ptr<UpdateChecker> updates;
     // menu entries
     ui::Action* explorerAction = nullptr;
-    ui::Action* scopeAction = nullptr;  // Options → Master scope
+    ui::Action* scopeAction = nullptr;  // 👁 View → Master scope
     ui::Menu* skinMenu = nullptr;
     ui::Action* roundedAction = nullptr;
     ui::Action* transparencyAction = nullptr;  // Options → Window frames → Transparency
@@ -298,7 +299,7 @@ public:
     void openSkinsFolder();
     void chooseVst2Folders();
     void chooseWinePrefixes();
-    void showScope(bool on);  // Options → Master scope
+    void showScope(bool on);  // 👁 View → Master scope
     void installWindowsPlugin();  // Options → Install Windows plugin… (wine_setup.h)
     void showAudioProperties();
     void setAudioDevice(const std::string& driverType, const std::string& device, int bufferSize, bool exclusive = false);

@@ -105,6 +105,7 @@ ToolButton.explorer-play { color: #ffffff; }
 
 :root {
     --overview-shown: 0;           /* the song's overview strip: hidden (the design has none); 👁 View → Project overview */
+    --scope-shown: 0;              /* the master scope under the Master row: hidden (the design's waveform is in the title bar); 👁 View → Master scope */
     --accent-audio: #b3b3b3;       /* (the kinds of track: greys, as the design's track headers) */
     --accent-midi: #b3b3b3;
     --accent-return: #b3b3b3;
@@ -143,6 +144,13 @@ TabWidget::tab:selected { color: #ffffff; }
 Button:checked { background-color: #cccccc; color: #1a1a1a; }
 Button:checked:hover { background-color: #e6e6e6; }
 PushButton:focus:checked, ToolButton:focus:checked { border-color: #1a1a1a; }
+/* a dialog's default button: the design's #4d4d4d, told apart by a 1 px light edge (9.6:1 on the window) */
+PushButton:default:lit { background-color: #4d4d4d; color: #ffffff; border-color: #cccccc; }
+PushButton:default:lit:hover { background-color: var(--hover); }
+PushButton:default:lit:pressed { background-color: var(--pressed); }
+PushButton:default:lit:focus { border-color: var(--focus); box-shadow: inset 0 0 0 1px var(--focus); }  /* (2 px: 3:1 from its edge) */
+/* a spin box at its end: the chevron that can't step dimmed, not gone (both always shown) */
+SpinBox:at-maximum::up-button, SpinBox:at-minimum::down-button { color: var(--disabled-text); }
 SplitterHandle:hover, SplitterHandle:pressed { color: #e6e6e6; }
 
 ListWidget::indicator { border-color: #949494; }  /* (a row's check box: 3:1 on the list's #333) */

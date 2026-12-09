@@ -26,7 +26,7 @@ Ruler {
 }
 Ruler::label { padding-left: 4px; baseline: 11px; }
 Ruler::tempo { color: #e6e6e6; baseline: 11px; }
-Lane.automation::hint { color: #b3b3b3; }
+Lane.automation::hint { color: #b3b3b3; background-color: #333333; }  /* (over the dashed line at the value) */
 Ruler::tick, Ruler::tick-fine, Ruler::tick-beat { height: 0; }
 Ruler::tick-bar { height: 0; }
 Ruler::tick, Ruler::tick-fine, Ruler::tick-beat, Ruler::tick-bar { color: #4d4d4d; }  /* (a labelled bar's line: down the row) */
@@ -37,6 +37,8 @@ ScrollArea#timeline ScrollBar::thumb:hover, ScrollArea#timeline ScrollBar::thumb
 
 /* --- the header rows: #1a1a1a, a 1 px #333 gap under each --- */
 TrackPanel { background-color: #333333; }
+/* under the last row: #333 as the timeline, the scroll bar's #1a1a1a strip (--scrollbar-width) along the foot */
+ScrollArea#panelScroll { background-image: linear-gradient(to top, #1a1a1a 0, #1a1a1a 16px, #333333 16px); }
 TrackRow, TrackRow:alternate, TrackRow.group, TrackRow.take, TrackRow.automation, LaneFrame.master, TimingLaneRow {
     background-color: #1a1a1a;
     border: 0 solid #1a1a1a;
@@ -89,7 +91,7 @@ LaneFrame.master LevelMeter::bar:hot, LaneFrame.master LevelMeter::peak:hot { ba
 
 /* the fader: a #949494 line with a ◀ handle at its level */
 TrackPanel Slider, LaneFrame.master Slider { height: 9px; min-width: 0; min-height: 0; }
-TrackPanel Slider::groove, LaneFrame.master Slider::groove { height: 1px; background-color: #949494; border-radius: 0; }
+TrackPanel Slider::groove, LaneFrame.master Slider::groove { height: 1px; background-color: transparent; border-radius: 0; }  /* (the line ends at the ◀) */
 TrackPanel Slider::fill, LaneFrame.master Slider::fill { background-color: #949494; border-radius: 0; }
 TrackPanel Slider::handle, LaneFrame.master Slider::handle,
 TrackPanel Slider::handle:hover, LaneFrame.master Slider::handle:hover,

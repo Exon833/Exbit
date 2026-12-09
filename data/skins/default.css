@@ -713,6 +713,7 @@ TimingLaneRow Label.name { font-weight: bold; }
 :root {
     --meter-gap: 1px;              /* between a meter's bars */
     --scope-height: 78px;          /* the master scope (with the gap above it) */
+    --scope-shown: 1;              /* the master scope shown (1) or hidden (0) until 👁 View → Master scope is chosen */
     --explorer-width: 250px;       /* the Explorer's width at the start (it can be dragged) */
     --dock-title-height: 22px;     /* the Explorer's title bar */
     --dock-close-size: 18px;       /* its ✕ button */
@@ -800,7 +801,7 @@ Button#tap { padding: 0; font-size: 7pt; }
 MetronomeToggle { background-color: var(--base); border-radius: 2px; }
 MetronomeToggle::bar { color: var(--text); width: 3px; height: 10px; }
 TitleCpu { color: var(--window-text); font-size: 7pt; column-gap: 4px; }
-TitleCpu::track { background-color: var(--base); height: 7px; margin-left: 32px; }
+TitleCpu::track { background-color: var(--base); height: 7px; }  /* (margin-left: where the bar starts; none: after "CPU %") */
 TitleCpu::bar { background-color: var(--button-text); }
 Scope#spectrum, Scope#waveform { margin-top: 0; padding: 0; border-radius: 2px; }
 Scope#spectrum::caption, Scope#waveform::caption, Scope#spectrum::grid, Scope#waveform::grid { color: transparent; }

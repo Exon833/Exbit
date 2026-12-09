@@ -201,7 +201,7 @@ static void testGeometry() {
     nearDesign(findAll<LevelMeter>(track).front(), 68.5, 5.0, 15.4, 36.6, "the meters");
     auto columns = findAll<LevelMeter>(track).front();
     CHECK(columns->shown().size() == 2);  // (two columns: the track's output pair)
-    nearDesign(findAll<VolumeSlider>(track).front(), 66.6, 30.0, 25.4, 8.5, "the fader");
+    nearDesign(findAll<VolumeSlider>(track).front(), 66.6, 30.0, 30, 8.5, "the fader");  // (its ◀ at 0 dB: the design's 1772.6)
     nearDesign(named(track, "automation"), 192.0, 26.0, 16.45, 16.45, "automation");
     nearDesign(named(track, "remove"), 214.1, 26.0, 16.45, 16.45, "✕");
     ui::Widget* icon = findAll<ui::Canvas>(track).front();
@@ -217,7 +217,7 @@ static void testGeometry() {
     nearDesign(s.master->muteButton, 4.9, 5.0, 16.45, 16.45, "the master's M");
     nearDesign(s.master->fx, 4.9, 25.3, 16.45, 16.45, "the master's FX");
     nearDesign(s.master->meter, 25.8, 5.0, 15.4, 36.6, "the master's meters");
-    nearDesign(s.master->volume, 23.9, 30.0, 25.4, 8.5, "the master's fader");
+    nearDesign(s.master->volume, 23.9, 30.0, 30, 8.5, "the master's fader");
     nearDesign(s.master->lanesButton, 192.0, 25.1, 16.45, 16.45, "the master's automation");
     nearDesign(named(row, "remove"), 214.0, 25.5, 16.45, 16.45, "the master's ✕");
     // Master - BPM (72.701): its icon, its name, ✕
@@ -359,11 +359,87 @@ static void testMasterLanes() {
     CHECK(s.volume->isVisible());
 }
 
+static void testNoOverlaps() {
+    // every kind of row (the master's, an audio and a MIDI track's, a group's, a return's, an automation lane's): no
+    // control over another (the fader across the meters' foot is the design's), each inside its row
+    Screen s;
+    GroupPtr group = s.timeline->groupTracks({s.audio});
+    CHECK(group != nullptr);
+    s.timeline->addTrack(Kind::Return);
+    s.audio->automation = std::vector<AutomationPtr>{std::make_shared<Automation>()};
+    s.audio->automation[0]->slot = s.audio->controls;
+    s.audio->automation[0]->param = "Volume";
+    s.audio->showAutomation = true;
+    s.timeline->lanesChanged();
+    s.panel->rebuild();
+    ui::App::get().doLayouts();
+    ui::App::get().collectGarbage();
+    std::vector<ui::Widget*> rows{s.master->frame};
+    for (auto* row : findAll<LaneFrame>(s.panel)) rows.push_back(row);
+    CHECK(rows.size() >= 6);
+    for (ui::Widget* row : rows) {
+        std::vector<ui::Widget*> parts;
+        for (auto& c : row->children())
+            if (c->isVisible() && c->width() > 0 && !(c->width() == row->width() && c->geometry().bottom() == row->height()))
+                parts.push_back(c.get());  // (not its resize grip along the foot)
+        for (size_t i = 0; i < parts.size(); ++i) {
+            Rect a = parts[i]->geometry();
+            bool inside = row->rect().intersected(a) == a;
+            CHECK(inside);
+            if (!inside) std::fprintf(stderr, "  row at y %d: %s outside it\n", row->y(), parts[i]->type().c_str());
+            for (size_t k = i + 1; k < parts.size(); ++k) {
+                Rect b = parts[k]->geometry();
+                bool faderOverMeters = (dynamic_cast<LevelMeter*>(parts[i]) && dynamic_cast<VolumeSlider*>(parts[k])) ||
+                                       (dynamic_cast<LevelMeter*>(parts[k]) && dynamic_cast<VolumeSlider*>(parts[i]));
+                bool apart = faderOverMeters || !a.intersects(b);
+                CHECK(apart);
+                if (!apart)
+                    std::fprintf(stderr, "  row at y %d: %s (%d, %d, %d × %d) over %s (%d, %d, %d × %d)\n", row->y(),
+                                 parts[i]->type().c_str(), a.x, a.y, a.w, a.h, parts[k]->type().c_str(), b.x, b.y, b.w, b.h);
+            }
+        }
+    }
+    s.picture("lanes-group-return");
+}
+
 static void testPictures() {
     // the whole layout at 1920 × 1080, and the headers enlarged 3× (as the design's crop: viewBox 1680 22 240 235)
     Screen s;
     s.picture("lanes");
     Image all = s.win.framebuffer();
+    // the fader (the audio track's, at 0 dB) as the design's: its line from x 1751.4 to the ◀, whose tip is at 1772.6
+    // and back at 1776.9 (4.3 × 8.5 px); nothing of the line past the ◀
+    VolumeSlider* fader = findAll<VolumeSlider>(s.panel->frames[s.audio]).front();
+    Point f0 = fader->mapTo(&s.win, Point(0, 0));
+    int lineLeft = 9999, lineRight = 0, tip = 9999, back = 0, handleTop = 9999, handleBottom = 0;
+    for (int y = f0.y; y < f0.y + fader->height(); y++) {
+        int lit = 0;
+        for (int x = f0.x; x < f0.x + fader->width(); x++) lit += all.colorAt(x, y).r > 0x38;  // (not the meters' #333)
+        for (int x = f0.x; x < f0.x + fader->width(); x++) {
+            if (all.colorAt(x, y).r <= 0x38) continue;
+            if (lit > 8) lineLeft = std::min(lineLeft, x), lineRight = std::max(lineRight, x);  // (the line's row)
+            else tip = std::min(tip, x), back = std::max(back, x), handleTop = std::min(handleTop, y), handleBottom = y;
+        }
+    }
+    printf("the fader: line x %d to %d, the handle x %d to %d, %d px tall\n", lineLeft, lineRight, tip, back,
+           handleBottom - handleTop + 1);
+    CHECK(std::abs(lineLeft - 1751) <= 1 && lineRight <= back);
+    CHECK(tip >= 1772 && tip <= 1774 && std::abs(back - 1776) <= 1 && std::abs(handleBottom - handleTop + 1 - 9) <= 1);
+    // Master - Pan without points: its dashed line at the value doesn't run through the hint ("Double-click to add
+    // points…"), which stays readable
+    Lane panLane = lanes::masterLanes(s.project)[1];
+    Point lane0 = s.timeline->mapTo(&s.win, Point(0, panLane.top));
+    auto bright = [&](int y, int from, int to) {  // (the dashes' light grey; the hint's text is dimmer)
+        int n = 0;
+        for (int x = from; x < to; x++) n += all.colorAt(x, y).r > 0xc0;
+        return n;
+    };
+    int dashY = -1;
+    for (int y = lane0.y; y < lane0.y + panLane.height; y++)
+        if (dashY < 0 || bright(y, 1000, 1600) > bright(dashY, 1000, 1600)) dashY = y;
+    int dashesInHint = bright(dashY, lane0.x + 12, lane0.x + 200);
+    printf("Master - Pan: its dashes at y %d, %d of their pixels across the hint\n", dashY, dashesInHint);
+    CHECK(bright(dashY, 1000, 1600) > 200 && dashesInHint == 0);
     savePng(SAMPLES + "/lanes-headers-3x.png", enlarged(all.copy(Rect(1680, 22, 240, 235)), 3));
     // the MIDI track's sine as wide as the design's (17 px: 1688.7 to 1705.5)
     std::vector<KeyFocusButton*> sines = findAll<KeyFocusButton>(&s.win);
@@ -409,6 +485,7 @@ int main() {
     testLeftOutControlsReachable();
     testRemoveUndo();
     testMasterLanes();
+    testNoOverlaps();
     testPictures();
     TEST_MAIN_END();
 }

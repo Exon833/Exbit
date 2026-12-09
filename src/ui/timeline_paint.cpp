@@ -342,10 +342,14 @@ void Timeline::paintAutomation(Painter& p, const Rect& r, const Lane& lane) {
             }
         }
         int baseline = paint::lengthPx(lk.hint, "baseline", lane.height / 2 + 4, lane.height);
-        p.drawText(PointF((float)left + lk.hintPadLeft, (float)(lane.top + baseline)),
-                   a.armed ? "Write is on: play the song and move the control to write the curve"
-                           : "Double-click to add points to the curve",
-                   lk.hintFont, lk.hintColor);
+        std::string hint = a.armed ? "Write is on: play the song and move the control to write the curve"
+                                   : "Double-click to add points to the curve";
+        PointF at((float)left + lk.hintPadLeft, (float)(lane.top + baseline));
+        // (its box, ::hint's background: the dashed line at the value stops at it, the hint stays readable)
+        box(p, Rect((int)at.x - 3, (int)(at.y - lk.hintFont.ascent()) - 1, (int)std::ceil(lk.hintFont.width(hint)) + 6,
+                    (int)std::ceil(lk.hintFont.height()) + 2),
+            lk.hint);
+        p.drawText(at, hint, lk.hintFont, lk.hintColor);
     }
 }
 

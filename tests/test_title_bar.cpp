@@ -159,6 +159,22 @@ int main() {
     CHECK(near(pic.colorAt(bar->bpmField->geometry().right() - 3, 6), Color(0x33, 0x33, 0x33)));
     CHECK(near(pic.colorAt(bar->tapButton->geometry().right() - 3, 6), Color(0x4d, 0x4d, 0x4d)));
     CHECK(near(pic.colorAt(bar->cpu->geometry().right() - 4, 12), Color(0x33, 0x33, 0x33)));
+    // the CPU bar from x 1714 (the design's 1714.3), after "CPU %" (its label shrunk to fit before it)
+    int barStart = bar->cpu->geometry().x + 20, labelEnd = 0;
+    while (barStart < 1800 && !near(pic.colorAt(barStart, 12), Color(0x33, 0x33, 0x33))) barStart++;
+    for (int x = bar->cpu->geometry().x; x < barStart; x++)
+        for (int y = 4; y < 21; y++)
+            if (pic.colorAt(x, y).r > 0x80) labelEnd = x;
+    printf("  CPU: label to x %d, bar from x %d\n", labelEnd, barStart);
+    CHECK(std::abs(barStart - 1714) <= 1 && labelEnd < barStart - 1);
+    // the time "00:00:000" as large as its box allows: its ink from edge to edge (within 2 px), in the middle
+    Rect timeBox = bar->timeField->geometry();
+    int inkLeft = timeBox.right(), inkRight = 0;
+    for (int x = timeBox.x; x < timeBox.right(); x++)
+        for (int y = timeBox.y; y < timeBox.bottom(); y++)
+            if (pic.colorAt(x, y).r > 0x80) inkLeft = std::min(inkLeft, x), inkRight = std::max(inkRight, x);
+    printf("  time: box x %d to %d, ink x %d to %d\n", timeBox.x, timeBox.right() - 1, inkLeft, inkRight);
+    CHECK(inkLeft - timeBox.x <= 2 && timeBox.right() - 1 - inkRight <= 2);
 
     // --- no menu bar, toolbar or status bar: the Explorer from under the title bar to the bottom ---
     Rect dock = w->explorerDock->geometry();
@@ -188,6 +204,17 @@ int main() {
     w->status->clearMessage();  // (no message: the title again)
     app.tick();
     CHECK(title->text() == "Exbit - Untitled");
+    // a message without a time of its own (the sound device's) gives the title back after a few seconds too; the
+    // device stays in the title's tooltip
+    w->deviceStatus = "PulseAudio: Test device  ·  21.3 ms output latency";
+    w->showStatus(w->deviceStatus);
+    app.advanceTimers(0.05);
+    app.tick();
+    CHECK(title->text() == w->deviceStatus);
+    app.advanceTimers(10);
+    app.tick();
+    printf("  title after 10 s: %s (tooltip: %s)\n", title->text().c_str(), title->toolTip().c_str());
+    CHECK(title->text() == "Exbit - Untitled" && title->toolTip().find(w->deviceStatus) != std::string::npos);
 
     // --- the menus: ≡ File, Edit, Playback, Help; ⚙ Options; 👁 View ---
     std::vector<std::string> main = entries(bar->menus[0]);

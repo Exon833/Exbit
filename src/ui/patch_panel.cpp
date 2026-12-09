@@ -116,12 +116,18 @@ Point PatchPanel::contentSize() const {
             any = true;
         }
     int w = std::max({right + MARGIN + END_W, END_W * 2 + 2 * (CARD_W + GAP) + GAP,
-                      SOURCES_X + (int)sources_.size() * SOURCE_W});
+                      SOURCES_X + (int)sources_.size() * sourceSpacing()});
     int h = bottom + SAG + MARGIN + (sources_.empty() ? 0 : SOURCES_H) + RAIL;
     return Point(w, h);
 }
 
 int PatchPanel::sourcesTop() const { return height() - RAIL - SOURCES_H; }
+
+// the other tracks' jacks as far apart as the view allows (OUT, at the space's right end, stays in sight)
+int PatchPanel::sourceSpacing() const {
+    int fits = (visibleWidth() - SOURCES_X) / std::max(1, (int)sources_.size());
+    return std::clamp(fits, MIN_SOURCE_W, SOURCE_W);
+}
 
 void PatchPanel::fit() {
     Point s = contentSize();
@@ -169,7 +175,7 @@ PointF PatchPanel::jackPoint(const Jack& jack) const {
     if (node.type == PanelNode::In) return PointF(END_W / 2.f, y);
     if (node.type == PanelNode::Out) return PointF(width() - END_W / 2.f, y);
     if (node.type == PanelNode::Track)
-        return PointF((float)(SOURCES_X + node.index * SOURCE_W), sourcesTop() + SOURCES_H / 2.f);
+        return PointF((float)(SOURCES_X + node.index * sourceSpacing()), sourcesTop() + SOURCES_H / 2.f);
     Rect r = unitRect(node.index);
     if (jack.kind == Jack::Source) return PointF((float)(r.x + CARD_W - 1 - 15), (float)(r.y + jackY));
     return PointF((float)(r.x + 16 + (jack.kind == Jack::SideIn ? SIDE_DX : 0)), (float)(r.y + jackY));
@@ -585,14 +591,15 @@ void PatchPanel::paintSources(Painter& p) {
     p.drawTextBlock(RectF(8, (float)top_, SOURCES_X - 24.f, (float)SOURCES_H), AlignVCenter | AlignLeft,
                     "OTHER TRACKS\n(sidechains)", look.sourcesTitleFont, look.sourcesTitle);
     const Font& f = look.sourceFont;
+    int spacing = sourceSpacing();
     for (int k = 0; k < (int)sources_.size(); ++k) {
         p.save();
         p.setOpacity(sources_[k].second ? look.blockedOpacity : 1.f);
         Jack jack{Jack::Source, PanelNode::track(k)};
         paintJack(p, jack);
         PointF c = jackPoint(jack);
-        std::string text = f.elided(sources_[k].first, (float)(SOURCE_W - JACK_R * 2 - 14));
-        p.drawText(RectF(c.x + JACK_R + 6, c.y - 9, (float)(SOURCE_W - JACK_R * 2 - 12), 18), AlignLeft | AlignVCenter,
+        std::string text = f.elided(sources_[k].first, (float)(spacing - JACK_R * 2 - 14));
+        p.drawText(RectF(c.x + JACK_R + 6, c.y - 9, (float)(spacing - JACK_R * 2 - 12), 18), AlignLeft | AlignVCenter,
                    text, f, look.source);
         p.restore();
     }

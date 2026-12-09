@@ -35,7 +35,7 @@ TitleField#signature, TitleField#bpm, TitleField#position, TitleField#time {
 }
 TitleField#signature::divider { background-color: #4d4d4d; width: 2px; }
 TitleField#bpm { border-radius: 2px 0 0 2px; }
-TitleField#time { padding-left: 3px; }
+TitleField#time { padding-left: 0; }  /* (the time as large as its box allows: the system font is wider than the design's) */
 Button#tap {
     background-color: #4d4d4d;
     color: #ffffff;
@@ -53,8 +53,8 @@ Scope#spectrum, Scope#waveform { background-color: #333333; border-width: 0; bor
 Scope#spectrum::trace, Scope#waveform::trace { color: #ffffff; stroke-width: 0.75px; }
 
 /* "CPU %" and its bar: #ccc on #333 */
-TitleCpu#cpu { color: #ffffff; font-size: 9.6px; }
-TitleCpu#cpu::track { background-color: #333333; }
+TitleCpu#cpu { color: #ffffff; font-size: 9.6px; column-gap: 2px; }
+TitleCpu#cpu::track { background-color: #333333; margin-left: 31px; }  /* (the bar from x 1714, the design's) */
 TitleCpu#cpu::bar { background-color: #cccccc; }
 
 /* the splitter over the Explorer's right edge: no line (the design has none), still dragged (its ↔ cursor) */

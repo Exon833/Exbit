@@ -414,9 +414,11 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
     Timeline* tl = &timeline;
     std::string delay = track->delayMs ? "  (" + signedMs(track->delayMs) + " ms)" : "";
     ui::Label* nameLabel = nullptr;  // (the header's name: placeHeader puts it at the top right)
+    ui::Button* fold = nullptr;      // (a group's ▾: in the type icon's place)
     if (asGroup) {
-        row->addWidget(widgets::iconButton(frame, asGroup->folded ? "▸" : "▾", [tl, asGroup] { tl->toggleFold(asGroup); },
-                                           asGroup->folded ? "Show its tracks" : "Fold its tracks away"));
+        fold = widgets::iconButton(frame, asGroup->folded ? "▸" : "▾", [tl, asGroup] { tl->toggleFold(asGroup); },
+                                   asGroup->folded ? "Show its tracks" : "Fold its tracks away");
+        row->addWidget(fold);
         auto* name = frame->add<NameLabel>(asGroup->name + delay, true);
         nameLabel = name;
         name->doubleClicked.connect([this, asGroup] { rename(asGroup); });
@@ -504,6 +506,8 @@ LaneFrame* LanePanel::trackHeader(ui::Widget* parent, const TrackPtr& track, boo
         parts.icon = focus;
     } else if (!asGroup) {
         parts.icon = header::typeIcon(frame, "waveform", "An audio track");
+    } else {
+        parts.icon = fold;  // (its buttons, meters and fader then where a track's are)
     }
     auto open = openPlugins;
     ui::Button* fx = widgets::fxButton(frame, *track->effects, [open, track] { if (open) open(track); });

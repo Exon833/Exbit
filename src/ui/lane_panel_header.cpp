@@ -90,7 +90,7 @@ void apply(ui::Widget* row, const Parts& parts) {
         put(parts.icon, 4, (std::min(h, designRowH) - iconPx) / 2, iconPx, iconPx);
         for (int k = 0; k < 4; ++k) put(parts.buttons[k], buttonsX + (k % 2) * (b + gap), pad + (k / 2) * (b + gap), b, b);
         put(parts.meter, meterX, pad, 16, 37);           // (two columns of 6 px: the design's 5.75 × 36.6)
-        put(parts.slider, meterX - 2, 30, 26, 9);         // (across the meters' foot, its ◀ at the level)
+        put(parts.slider, meterX - 2, 30, 30, 9);         // (across the meters' foot, its ◀ at the level: 0 dB at the design's x)
         put(parts.automation, w - 2 * (pad + b), 25, b, b);
         put(parts.wide, buttonsX, 25, w - 2 * (pad + b) - gap - buttonsX, b);
         put(parts.below, 0, designRowH + 1, w, std::max(0, h - designRowH - 1));

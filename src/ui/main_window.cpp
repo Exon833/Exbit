@@ -225,6 +225,7 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
     recording = std::make_unique<Recording>(ch, engine);
 
     panelScroll = add<ui::ScrollArea>();
+    panelScroll->objectName = "panelScroll";  // (under the rows: the skin's ScrollArea#panelScroll)
     {
         auto p = std::make_unique<LanePanel>(
             project, *timeline, *master, engine.channels, [this](const TrackPtr& t) { openTrackPlugins(t); },
@@ -356,7 +357,9 @@ MainWindow::~MainWindow() {
 
 void MainWindow::showStatus(const std::string& text, int ms) {
     if (!text.empty()) util::debugf("status: %s\n", text.c_str());
-    if (status) status->showMessage(text, ms);
+    // (shown in the title's place, so every message gives the title back after a while; what must stay goes elsewhere:
+    // the sound device in the title's tooltip, deviceStatus)
+    if (status) status->showMessage(text, ms > 0 ? ms : 6000);
 }
 
 // --- setup ----------------------------------------------------------------------------------
@@ -731,6 +734,9 @@ void MainWindow::buildViewMenu() {
     overviewAction = menu->addCheckable("Project &overview", overview->isVisible(), [this](bool on) { showOverview(on); });
     overviewAction->tooltip = "A strip over the timeline with the whole song in small: click or drag it to go there, "
                               "drag its bottom edge to make it taller";
+    scopeAction = menu->addCheckable("Master &scope", master->scope->settings.shown, [this](bool on) { showScope(on); });
+    scopeAction->tooltip = "Under the Master row: the waveform or spectrum of what the master plays (right-click it "
+                           "for its options)";
     menu->addSeparator();
     menu->addAction("Show all automation", [this] { showAllAutomation(true); });
     menu->addAction("Hide all automation", [this] { showAllAutomation(false); });
@@ -872,9 +878,6 @@ void MainWindow::buildOptionsMenu() {
             prefs.save();
         };
     }
-    scopeAction = menu->addCheckable("Master &scope", master->scope->settings.shown, [this](bool on) { showScope(on); });
-    scopeAction->tooltip = "Under the Master row: the waveform or spectrum of what the master plays (right-click it "
-                           "for its options)";
     auto* cpuAction = menu->addCheckable("&CPU per track", prefs.trackCpu, [this](bool on) {
         prefs.trackCpu = on;
         prefs.save();
@@ -1123,7 +1126,11 @@ void MainWindow::checkSkinFile() {
 void MainWindow::restyle() {
     // rebuild or repaint what took its colours from the old skin, and put the skin's sizes back where they were
     // set once (the panel's width, the master row's height and margin, the scope's, the Explorer's)
-    lanes::setMasterScopeHeight(master->scope->settings.shown ? theme::metric("scope-height", config::SCOPE_H) : 0);
+    ScopeSettings& scope = master->scope->settings;
+    if (!scope.shownChosen) scope.shown = theme::metric("scope-shown", 1) != 0;  // (as the new skin says)
+    lanes::setMasterScopeHeight(scope.shown ? theme::metric("scope-height", config::SCOPE_H) : 0);
+    master->setScopeShown(scope.shown);
+    if (scopeAction) scopeAction->setChecked(scope.shown);
     panelScroll->setFixedWidth(lane_panel::panelWidth());
     master->frame->setFixedHeight(lanes::masterHeight());
     fitTimelineFrame();
@@ -1257,7 +1264,8 @@ void MainWindow::chooseVst2Folders() {
 }
 
 void MainWindow::showScope(bool on) {
-    // Options → Master scope (and "Hide the scope" in its menu): the Master row and lane that much taller
+    // 👁 View → Master scope (and "Hide the scope" in its menu): the Master row and lane that much taller
+    master->scope->settings.shownChosen = true;  // (remembered over the skin's --scope-shown)
     lanes::setMasterScopeHeight(on ? theme::metric("scope-height", config::SCOPE_H) : 0);
     master->setScopeShown(on);  // (the Master row that much taller; the timeline's master section starts lower: lanes.h)
     fitTimelineFrame();  // (the window's least height)
@@ -1609,14 +1617,14 @@ void MainWindow::openFirstDevice() {
     if (!device.empty()) openDevice();
 #ifdef _WIN32
     else if (available.empty())  // (no output device, or the Windows Audio service isn't running)
-        showStatus("No audio output device found: projects can be edited but not heard. Connect one, then "
-                   "Options → Audio properties…");
+        showStatus(deviceStatus = "No audio output device found: projects can be edited but not heard. Connect "
+                                  "one, then Options → Audio properties…");
 #else
     else if (available.empty())  // (none of ALSA, PulseAudio and JACK is installed, or none has an output)
-        showStatus("No sound system found (ALSA, PulseAudio or JACK): projects can be edited but not heard. "
-                   "Install one, then Options → Audio properties…");
+        showStatus(deviceStatus = "No sound system found (ALSA, PulseAudio or JACK): projects can be edited but not "
+                                  "heard. Install one, then Options → Audio properties…");
 #endif
-    else showStatus("No audio output device found.");
+    else showStatus(deviceStatus = "No audio output device found.");
 }
 
 // --- actions --------------------------------------------------------------------------------
@@ -1631,10 +1639,11 @@ void MainWindow::openDevice() {
         std::string buffer = !engine.blocksize ? "driver buffer" : std::to_string(engine.blocksize) + "-frame buffer";
         char lat[32];
         snprintf(lat, sizeof lat, "%.1f", engine.outputLatency() * 1000);
-        showStatus(kind + ": " + engine.deviceName() + "  ·  " + std::to_string(engine.channels) + " outputs  ·  " +
-                   std::to_string(engine.sr) + " Hz  ·  " + buffer + "  ·  " + lat + " ms output latency");
+        showStatus(deviceStatus = kind + ": " + engine.deviceName() + "  ·  " + std::to_string(engine.channels) +
+                                  " outputs  ·  " + std::to_string(engine.sr) + " Hz  ·  " + buffer + "  ·  " + lat +
+                                  " ms output latency");
     } else {
-        showStatus("Could not open the audio device: " + error + "  (Options → Audio properties…)");
+        showStatus(deviceStatus = "Could not open the audio device: " + error + "  (Options → Audio properties…)");
     }
     if (engine.sr != oldSr && history) {  // (the clips were converted by the engine: the cursor and range follow)
         sampleRateChanged(oldSr, engine.sr);
@@ -2112,7 +2121,9 @@ void MainWindow::onFrame() {
     overview->refresh();
     int64_t shown = engine.playing ? heard : tl->cursor;  // stopped: where Play will start
     transport->setTime((double)shown / engine.sr, project.timing);
-    transport->showMessage(status->shownText(), status->permanentText());  // (the status bar's: shown in the title's place)
+    std::string kept = status->permanentText();  // (in the title's tooltip, with the sound device)
+    if (!deviceStatus.empty()) kept += (kept.empty() ? "" : "\n") + deviceStatus;
+    transport->showMessage(status->shownText(), kept);  // (the status bar's: shown in the title's place)
     std::vector<float> masterPeaks;
     std::map<const Track*, std::vector<float>> trackPeaks, meanSquares;
     engine.metering->takePeaks(masterPeaks, trackPeaks, &meanSquares);  // also queues audio for LUFS
