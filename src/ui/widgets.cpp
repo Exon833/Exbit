@@ -758,7 +758,7 @@ bool KeyFocusButton::contextMenu(ui::MouseEvent& e) {
 
 void KeyFocusButton::paint(Painter& p) {
     ui::Button::paint(p);  // (the skin's toggle: its text is empty, the socket is drawn here)
-    int fits = std::max(6, std::min(width(), height()) - 4);  // (never wider than the button)
+    int fits = std::max(6, std::min(width(), height()));  // (never wider than the button)
     int px = std::clamp(ui::style::px(computedStyle("icon"), "width", height() - 8), 6, fits);
     // (each picture drawn again only when its size or colour changes)
     auto picture = [](Image& img, Color& was, const char* svg, int size, Color c) -> const Image& {

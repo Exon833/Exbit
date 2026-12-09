@@ -32,6 +32,7 @@ bool askNumber(ui::Window* parent, const std::string& title, const std::string& 
         return true;
     }
     ui::Dialog d(parent, title, 320, 120);
+    d.setResizable(false);  // (its size is its question's: no resizing, no maximize)
     // (the room of the toolkit's questions for a number: default.css's --input-dialog-…)
     auto* v = ui::vbox(&d, theme::metric("input-dialog-margin", 12), theme::metric("input-dialog-spacing", 8));
     int fieldWidth = theme::metric("input-dialog-field-width", 280);

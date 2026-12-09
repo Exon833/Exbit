@@ -447,12 +447,13 @@ public:
     ui::ScrollBar* vbar;
     ui::Label* hint;
     ui::Button* expandButton;
+    ui::Button* keysButton;        // Keys ▾: taller, shorter (Alt+wheel)
     ui::Button* ghostsButton;
     ui::Button* stampButton;
     ui::ComboBox* keyBox;
     ui::ComboBox* scaleBox;
     ui::Button* foldButton;
-    ui::Button* fitButton;
+    ui::Action* fitAction;         // Snap to scale ▾ → Fit to scale
     ui::Button* snapScaleButton;   // "Snap to scale" (checkable; remembered while the program runs)
     // `pitch` on the scale when snapping to it (Snap to scale on, a scale, no Alt in `mods`): the nearest note of
     // the scale, the one towards `dir` (+1 up, -1 down) when two are as near; else `pitch` itself

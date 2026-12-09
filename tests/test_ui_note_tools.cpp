@@ -19,6 +19,7 @@
 #include "model/model.h"
 #include "ui/midi_editor.h"
 #include "ui/note_tools_panel.h"
+#include "ui/skin.h"
 #include "ui/toolkit/controls.h"
 #include "ui/toolkit/menu.h"
 #include "ui/toolkit/widget.h"
@@ -604,6 +605,46 @@ static void testMakingNotes() {
     App::get().collectGarbage();
 }
 
+// the toolbar at about 1076 px wide: every control at its full size, none touching another, all inside the window
+static void testToolbarFits() {
+    skin::setBuiltinDir("data/skins");
+    skin::apply(skin::find(skin::DEFAULT));  // (Exbit's)
+    Fixture f;
+    MidiEditor ed(nullptr, f.clip, f.project, f.engine, [&] { f.changes++; }, f.link());
+    ed.deleteOnClose = false;
+    ed.showWindow();
+    ed.resizeWindow(1076, 560);
+    App::get().doLayouts();
+    std::vector<Widget*> bar = {ed.stepsButton, ed.ghostsButton, ed.stampButton, ed.keyBox, ed.scaleBox,
+                                ed.foldButton, ed.snapScaleButton, ed.quantizeButton, ed.toolsButton,
+                                ed.switchButton, ed.slideButton, ed.keysButton, ed.expandButton};
+    Rect last;
+    for (Widget* w : bar) {
+        if (!w->isVisible()) continue;
+        Rect g = w->geometry();
+        bool fits = g.w >= w->sizeHint().x && g.right() <= ed.width() && (g.y != last.y || g.x >= last.right() + 2);
+        CHECK(fits);
+        if (!fits) printf("  toolbar: %d,%d %dx%d (asks %d) after %d\n", g.x, g.y, g.w, g.h, w->sizeHint().x, last.right());
+        last = g;
+    }
+    CHECK(ed.width() <= 1080);  // (its least width: about 1076 px)
+    // Fit to scale: in Snap to scale ▾
+    CHECK(ed.snapScaleButton->menu() && actionOf(*ed.snapScaleButton->menu(), "Fit to scale") == ed.fitAction);
+    // the keys' height: in Keys ▾ (and Alt+wheel)
+    int rowH = ed.rowH;
+    Action* taller = ed.keysButton->menu() ? actionOf(*ed.keysButton->menu(), "Taller keys") : nullptr;
+    Action* shorter = ed.keysButton->menu() ? actionOf(*ed.keysButton->menu(), "Shorter keys") : nullptr;
+    CHECK(taller && shorter);
+    if (taller && shorter) {
+        taller->triggered();
+        CHECK(ed.rowH > rowH);
+        shorter->triggered();
+        CHECK(ed.rowH == rowH);
+    }
+    printf("midi editor: %d px wide at the least\n", ed.width());
+    picture(ed, "toolbar-1076");
+}
+
 int main() {
     App::get().initHeadless();
     util::makeDirs("build/test-note-tools");
@@ -618,6 +659,7 @@ int main() {
     testWithScale();
     testMakingNotes();
     testHuge();
+    testToolbarFits();
     App::get().collectGarbage();
     TEST_MAIN_END();
 }

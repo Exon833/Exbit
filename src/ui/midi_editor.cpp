@@ -346,6 +346,7 @@ MidiEditor::MidiEditor(ui::Window* parent, ClipPtr clip_, Project& project_, aud
     tools->addWidget(buildStampButton());
     tools->addSpacing(ui::style::px(computedStyle("scale"), "margin-left", 8));
     buildScaleTools(tools.get());
+    tools->addSpacing(ui::style::px(computedStyle("scale"), "margin-left", 8));  // (the stretch's least: never touching)
     tools->addStretch(1);
     quantizeButton = ui::toolButton(this, "Quantize", [this] { quantize(1.0); },
                                     "Put the selected notes (none selected: all) on the grid at this zoom, keeping "
@@ -373,13 +374,14 @@ MidiEditor::MidiEditor(ui::Window* parent, ClipPtr clip_, Project& project_, aud
                                  "glide); again to stop them (G)");
     slideButton->setCheckable(true);  // (lit while every selected note slides: syncNoteTools)
     tools->addWidget(slideButton);
-    tools->addWidget(add<ui::Label>("Keys"));
-    struct KeyButton { const char* text; const char* tip; int step; };
-    for (const KeyButton& kb : {KeyButton{"\xe2\x88\x92", "Shorter keys: more of them in view (Alt+wheel)", -2},
-                                KeyButton{"+", "Taller keys (Alt+wheel)", 2}}) {
-        int step = kb.step;
-        tools->addWidget(ui::toolButton(this, kb.text, [this, step] { setRowHeight(rowH + step); }, kb.tip));
+    keysButton = ui::toolButton(this, "Keys", nullptr, "The keys' height (Alt+wheel)");  // (its menu gives it the ▾)
+    {
+        ui::Menu* menu = widgets::ownedMenu(keysButton);
+        menu->addAction("Taller keys", [this] { setRowHeight(rowH + 2); })->tooltip = "Alt+wheel up";
+        menu->addAction("Shorter keys: more of them in view", [this] { setRowHeight(rowH - 2); })->tooltip = "Alt+wheel down";
+        keysButton->setMenu(menu);
     }
+    tools->addWidget(keysButton);
     expandButton = ui::toolButton(this, "\xe2\xa4\xa2 Expand", nullptr,
                                   "Let the editor fill the screen (again to make it small)");
     expandButton->setCheckable(true);
@@ -1481,9 +1483,6 @@ void MidiEditor::buildScaleTools(ui::HBox* tools) {
     }
     foldButton->setMenu(menu);
     tools->addWidget(foldButton);
-    fitButton = ui::toolButton(this, "Fit to scale", [this] { fitToScale(); },
-                               "Move the selected notes (none selected: all) to the nearest note of the scale");
-    tools->addWidget(fitButton);
     static bool snapScale = false;  // (remembered for the next editor)
     snapScaleButton = ui::toolButton(this, "Snap to scale", nullptr,
                                      "Notes added or moved land on the scale's notes (hold Alt to place one outside "
@@ -1494,6 +1493,10 @@ void MidiEditor::buildScaleTools(ui::HBox* tools) {
         snapScale = on;
         util::debugf("midi editor: snap to scale %s\n", on ? "on" : "off");
     });
+    ui::Menu* snapMenu = widgets::ownedMenu(snapScaleButton);  // (its ▾: the scale's one-off command)
+    fitAction = snapMenu->addAction("Fit to scale", [this] { fitToScale(); });
+    fitAction->tooltip = "Move the selected notes (none selected: all) to the nearest note of the scale";
+    snapScaleButton->setMenu(snapMenu, true);
     tools->addWidget(snapScaleButton);
 }
 
@@ -1509,7 +1512,7 @@ void MidiEditor::syncScaleTools() {
     bool on = scale().has_value();
     if (!stampActions.empty()) syncStamp();
     keyBox->setEnabled(on);
-    fitButton->setEnabled(on);
+    fitAction->enabled = on;
     foldActions["scale"]->enabled = on;
     if (fold == "scale" && !on) fold = "off";  // (no scale any more: nothing to fold to)
     checkOnly(foldActions, fold);

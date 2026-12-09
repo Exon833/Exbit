@@ -262,6 +262,9 @@ void ScopeView::paintPane(Painter& p, const Pane& pane, const RectF& r, const st
                 float x = (float)(r.x + r.w * (std::log(hz) - lo) / std::max(hi - lo, 1e-9));
                 if (x > r.x && x < r.x + r.w) p.drawVLine((int)x, (int)r.y, (int)(r.y + r.h), grid);
             }
+        }
+        // (silence: nothing drawn, not a line along the bottom)
+        if (std::any_of(levels.begin(), levels.end(), [floor](double db) { return db > floor; })) {
             std::vector<PointF> top;
             for (size_t i = 0; i < levels.size(); i++)
                 top.push_back({(float)(r.x + r.w * (i + 0.5) / levels.size()), yOf(levels[i])});
@@ -374,6 +377,7 @@ bool ScopeView::textCells(int cols, int rows, std::vector<ui::TextCell>& cells) 
         const auto& levels = pane.spectrum.levels();
         for (int c = 0; c < cols && !levels.empty(); c++) {
             double db = levels[std::min(levels.size() - 1, (size_t)c * levels.size() / (size_t)cols)];
+            if (db <= settings.fft.floorDb) continue;  // (silent: nothing, as the window)
             int top = rowOf(1 - 2 * std::clamp(db / settings.fft.floorDb, 0.0, 1.0));
             for (int y = top; y < rows; y++) cells[(size_t)(y * cols + c)] = ui::TextCell{U'\u2588', 2, 9, 0};  // █
         }

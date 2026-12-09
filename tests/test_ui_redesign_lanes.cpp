@@ -24,6 +24,7 @@
 #include "ui/timing_rows.h"
 #include "ui/toolkit/menu.h"
 #include "ui/transport_bar.h"
+#include "ui/widgets.h"
 
 namespace {
 
@@ -364,6 +365,19 @@ static void testPictures() {
     s.picture("lanes");
     Image all = s.win.framebuffer();
     savePng(SAMPLES + "/lanes-headers-3x.png", enlarged(all.copy(Rect(1680, 22, 240, 235)), 3));
+    // the MIDI track's sine as wide as the design's (17 px: 1688.7 to 1705.5)
+    std::vector<KeyFocusButton*> sines = findAll<KeyFocusButton>(&s.win);
+    CHECK(!sines.empty());
+    if (!sines.empty()) {
+        Point at = sines[0]->mapTo(&s.win, Point(0, 0));
+        Rect g(at.x, at.y, sines[0]->width(), sines[0]->height());
+        int left = g.right(), right = g.x - 1;
+        for (int y = g.y; y < g.bottom(); y++)
+            for (int x = g.x; x < g.right(); x++)
+                if (all.colorAt(x, y).g > 128) left = std::min(left, x), right = std::max(right, x);
+        CHECK(right - left + 1 >= 16);
+        printf("the sine: %d px wide\n", right - left + 1);
+    }
     savePng(SAMPLES + "/lanes-master-3x.png", enlarged(all.copy(Rect(1680, 22, 240, 90)), 3));
     // the master section as the design's crops have it (viewBox "1680 22 240 140" and "288 22 1632 140"), a point drawn
     // on Master - Volume and Master - Pan each

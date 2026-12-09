@@ -141,6 +141,7 @@ private:
     Color tintedFor_;
     bool lit() const;
     void stopRepeat();
+    int textArrowRoom() const;  // the room at the right a ▾ beside its text takes (0: none, or one in an icon's corner)
     Style style_ = Style::Push;
     Font font_;
     Menu* menu_ = nullptr;
@@ -576,7 +577,8 @@ private:
 // (its rows inside its border and padding; width / height: the size it asks for, min-width / min-height),
 // ListWidget::item (height: the rows'; states :selected :hover :alternate :disabled :checked :checkable :bold),
 // ListWidget::indicator (the check box of checkable rows: :checked…), ListWidget::icon (width / height: the box
-// icons are drawn in). An item's own colour (hasColor) is its text's, unless it is selected or disabled.
+// icons are drawn in). An item's own colour (hasColor) is its text's, unless it is selected or disabled. Tabs in
+// an item's text: columns (columnWidths).
 class ListWidget : public Widget {
 public:
     explicit ListWidget(Widget* parent = nullptr);
@@ -594,6 +596,9 @@ public:
     int count() const { return (int)items_.size(); }
     Item& item(int row) { return items_[row]; }
     const Item& item(int row) const { return items_[row]; }
+    // an item's text split at tabs is columns that line up (the palette's names, keys, places): each column's widest
+    // part in the list, by `width`
+    std::vector<int> columnWidths(const std::function<int(const std::string&)>& width) const;
     int currentRow() const { return current_; }
     void setCurrentRow(int row);                  // emits currentRowChanged
     std::vector<int> selectedRows() const;

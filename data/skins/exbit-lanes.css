@@ -76,6 +76,7 @@ LaneFrame.master Button:lit:hover, LaneFrame.master Button:pressed, LaneFrame.ma
 
 /* a MIDI track's sine is its keyboard focus toggle: plain as the design's icon; lit as the other toggles */
 TrackPanel KeyFocusButton { background-color: transparent; }
+TrackPanel KeyFocusButton::icon { width: 17px; }  /* (the whole box: the design's 17 px sine) */
 
 /* the meters: two #333 columns of 6 px, lit in greys */
 TrackPanel LevelMeter::track, LaneFrame.master LevelMeter::track { background-color: #333333; width: 6px; }

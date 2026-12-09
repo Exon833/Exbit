@@ -351,12 +351,21 @@ void drawWindow(Screen& s, ui::Window& win, int ax, int ay, int aw, int ah) {
         } else if (auto* lw = dynamic_cast<ui::ListWidget*>(it.w)) {
             int n = lw->count(), cur = lw->currentRow(), visible = it.rows;
             int first = std::max(0, std::min(cur - visible / 2, n - visible));
+            // (an item's tab-separated columns lined up, 2 cells apart, none over 2/5 of the list: the palette's)
+            std::vector<int> widths = lw->columnWidths([](const std::string& part) { return columns(part) + 2; });
+            for (int& cw : widths) cw = std::min(cw, std::max(3, w * 2 / 5));
             for (int i = 0; i < visible && first + i < n; i++) {
                 int r = first + i;
                 bool sel = r == cur || lw->isRowSelected(r), ring = focused && cur < 0 && i == 0;
                 Style ls = sel ? (focused ? selFocus : selIdle) : ring ? selFocus : frame;
                 const ui::ListWidget::Item& item = lw->item(r);
-                std::string text = std::string(sel ? "> " : "  ") + (item.checkable ? (item.checked ? "[x] " : "[ ] ") : "") + item.text;
+                std::string text = std::string(sel ? "> " : "  ") + (item.checkable ? (item.checked ? "[x] " : "[ ] ") : ""), rest = item.text;
+                for (size_t k = 0, tab; k < widths.size() && (tab = rest.find('\t')) != std::string::npos; ++k) {
+                    std::string part = fit(rest.substr(0, tab), widths[k] - 1);
+                    text += part + std::string((size_t)std::max(1, widths[k] - columns(part)), ' ');
+                    rest.erase(0, tab + 1);
+                }
+                text += rest;
                 band(x, y + i, w, ls);
                 put(x, y + i, text, ls, w);
             }

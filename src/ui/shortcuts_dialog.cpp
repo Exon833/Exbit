@@ -353,8 +353,8 @@ void CommandPalette::refill() {
         const auto& c = commands[(size_t)row.index];
         ui::ListWidget::Item it;
         std::string mark = c.checkable ? (c.checked ? "\xe2\x9c\x93 " : "   ") : "";  // ✓
-        it.text = mark + c.name + "      " + shownPath(c.where) + (c.keys.empty() ? "" : "      " + commands::keysText(c.keys)) +
-                  (c.enabled || c.tooltip.empty() ? "" : "      (" + c.tooltip + ")");
+        it.text = mark + c.name + "\t" + commands::keysText(c.keys) + "\t" + shownPath(c.where) +
+                  (c.enabled || c.tooltip.empty() ? "" : "\t(" + c.tooltip + ")");
         it.data = std::to_string(row.index);
         it.enabled = c.enabled;
         it.tooltip = c.tooltip;

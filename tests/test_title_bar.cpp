@@ -129,6 +129,7 @@ int main() {
     // the waveform is a flat line while silent: its middle row has the trace, the rows above it don't
     theme::rounded = true;  // (the corners as the design has them, whatever this computer's settings say)
     bar->metronome->setOn(true);  // (its bar bright, as the design shows it; the setting itself left alone)
+    bar->spectrum->showAudio(std::vector<float>(8192, 0.f), std::vector<float>(8192, 0.f), 48000, 0.05);  // (silence)
     Image pic = paintBar(bar);
     CHECK(savePng(OUT + "/titlebar.png", pic));
     CHECK(savePng(OUT + "/titlebar-left.png", zoomed(pic, Rect(0, 0, 660, 25), 3)));
@@ -145,6 +146,13 @@ int main() {
     };
     int middle = wave.y + wave.h / 2;
     CHECK(std::max({ink(middle - 1), ink(middle), ink(middle + 1)}) > wave.w / 2 && ink(wave.y + 2) == 0);
+    // the spectrum's box is empty while silent (no line along its bottom): inside its corners, one grey
+    Rect spec = bar->spectrum->geometry();
+    int marks = 0;
+    for (int y = spec.y + 2; y < spec.bottom(); y++)
+        for (int x = spec.x + 3; x < spec.right() - 3; x++) marks += pic.colorAt(x, y) != pic.colorAt(spec.x + 3, spec.y + 2);
+    CHECK(marks == 0);
+    if (marks) printf("  the silent spectrum: %d pixels drawn\n", marks);
     // the greys: the bar #1a1a1a, the fields #333, TAP #4d4d4d, the CPU bar's room #333
     auto near = [](Color a, Color b) { return std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b) <= 6; };
     CHECK(near(pic.colorAt(200, 12), Color(0x1a, 0x1a, 0x1a)));

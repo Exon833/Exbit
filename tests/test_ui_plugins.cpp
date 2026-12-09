@@ -830,9 +830,10 @@ void testHost() {
         CHECK(d.plugins->count() == 3 && d.plugins->itemText(0) == "Track: volume and pan" &&
               d.plugins->itemText(1) == "Effect: Tiny Test Fx" && d.plugins->itemText(2) == "Effect: Missing  (not loaded)");
         d.plugins->setCurrentIndex(1);
-        CHECK(d.list->count() == (int)params.size() + 3);  // headings, the recent one, all
-        CHECK(d.list->item(0).text == "Recently tweaked" && !d.list->item(0).enabled);
-        CHECK(d.list->item(1).data == params[1].name && d.list->currentRow() == 1);
+        CHECK(d.list->count() == (int)params.size() + 5);  // its Mix and on / off, headings, the recent one, all
+        CHECK(d.list->item(0).data == automation::SLOT_MIX && d.list->item(1).data == automation::SLOT_ON);
+        CHECK(d.list->item(2).text == "Recently tweaked" && !d.list->item(2).enabled);
+        CHECK(d.list->item(3).data == params[1].name && d.list->currentRow() == 3);  // (the recent one chosen)
         bool automatedShown = false;
         for (int i = 0; i < d.list->count(); ++i)
             if (d.list->item(i).data == params[0].name && !d.list->item(i).enabled &&
@@ -1318,8 +1319,13 @@ int displayTests() {
         ui::App::get().processEvents();
         big->w = 5000, big->h = 4000, big->wants = true;
         w->idle();
-        ui::App::get().processEvents();
-        Rect outer = w->outerScreenGeometry();
+        // (the window manager moves it a moment later: waited for, up to 2 s)
+        Rect outer;
+        for (double until = ui::App::get().now() + 2; ui::App::get().now() < until;) {
+            ui::App::get().processEvents();
+            outer = w->outerScreenGeometry();
+            if (outer.bottom() <= area.bottom()) break;
+        }
         area = ui::App::get().screenAt(Point(outer.x + outer.w / 2, outer.y + 16));
         printf("grown: %dx%d at %d,%d (the screen's free area %dx%d at %d,%d)\n", outer.w, outer.h, outer.x, outer.y, area.w,
                area.h, area.x, area.y);
