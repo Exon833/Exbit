@@ -455,11 +455,11 @@ static void testScope() {
     view->settings.shown = false;
     view->frame();
     CHECK(!engine.metering->scopeOn.load());
-    // the master's row: taller by the scope while it is shown
+    // the master's row (beside the ruler, lanes.h THE MASTER SECTION): taller by the scope while it is shown
     lanes::setMasterScopeHeight(config::SCOPE_H);
-    CHECK(lanes::masterHeight() == config::MASTER_H + config::SCOPE_H);
+    CHECK(lanes::masterHeight() == lanes::rulerHeight() + config::SCOPE_H);
     lanes::setMasterScopeHeight(0);
-    CHECK(lanes::masterHeight() == config::MASTER_H);
+    CHECK(lanes::masterHeight() == lanes::rulerHeight());
     w.hideWindow();
 }
 

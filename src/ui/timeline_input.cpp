@@ -205,10 +205,11 @@ void Timeline::fillAutomationMenu(ui::Menu& menu, const Lane& lane, PointF pos) 
     TrackPtr owner = lane.owner;
     ui::Action* remove =
         menu.addAction("Remove this lane (" + a->param + ")", [this, owner, a] { removeAutomation(owner, a); });
-    remove->setEnabled(!frozen);
+    remove->setEnabled(!frozen && owner != project.master);  // (the master's two lanes stay: model.h)
 }
 
 void Timeline::removeAutomation(const TrackPtr& track, const AutomationPtr& a) {
+    if (track == project.master) return;  // (the master's Volume and Pan lanes are always there: model.h)
     std::vector<AutomationPtr> kept;
     for (auto& x : track->automation)
         if (x != a) kept.push_back(x);
@@ -273,7 +274,8 @@ bool Timeline::mousePress(ui::MouseEvent& e) {
     // selects: a time range of its curve. Points are added by a double-click (mouseDoubleClick).
     bool grabs = lane && lane->automation && !(e.mods & plat::ModShift) &&
                  (pointAt(*lane, pos) >= 0 || ((e.mods & plat::ModCtrl) && segmentAt(*lane, pos.x) >= 0));
-    if (lane && lane->automation && !grabs && !lane->owner->frozen && !lane->owner->busOf) {
+    if (lane && lane->automation && !grabs && !lane->owner->frozen && !lane->owner->busOf &&
+        lane->owner != project.master) {
         // a time range on its track (the lane's own: Ctrl+C / V, Del)
         setCurrentTrack(lane->owner);
         int64_t frame = snappedFrameAt(pos.x, e.mods);

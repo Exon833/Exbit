@@ -96,7 +96,11 @@ int64_t Timeline::snappedFrameAt(double x, int mods) const {
     return (int64_t)std::nearbyint(t.snap(x / pps, pps) * engine.sr);
 }
 
-std::vector<Lane> Timeline::lanes() const { return lanes::layout(project, lanes::lanesTop()); }
+std::vector<Lane> Timeline::lanes() const {
+    std::vector<Lane> out = lanes::masterLanes(project);  // (THE MASTER'S AUTOMATION first: above the divider)
+    for (auto& lane : lanes::layout(project, lanes::lanesTop())) out.push_back(lane);
+    return out;
+}
 
 std::map<const Track*, int> Timeline::trackTops() const {
     std::map<const Track*, int> tops;
@@ -113,10 +117,10 @@ std::vector<TrackPtr> Timeline::visibleTracks() const {
 }
 
 std::optional<Lane> Timeline::laneAt(double y) const {
-    if (y < lanes::lanesTop()) return std::nullopt;
     auto ls = lanes();
     for (auto& lane : ls)
-        if (y < lane.bottom()) return lane;
+        if (y >= lane.top && y < lane.bottom()) return lane;
+    if (y < lanes::lanesTop()) return std::nullopt;
     return ls.back();
 }
 
@@ -625,7 +629,8 @@ void Timeline::zoom(double factor, double anchorX) {
 }
 
 void Timeline::setCurrentTrack(const TrackPtr& track) {
-    if (track && track->busOf) return;  // (a group's bus has no clips: never the track recorded onto)
+    // (a group's bus, the master's automation: no clips, never the track recorded onto)
+    if (track && (track->busOf || track == project.master)) return;
     if (track != currentTrack) {
         currentTrack = track;
         currentTrackChanged.emit();

@@ -21,7 +21,7 @@
 #include "platform/platform.h"
 #include "tui/app.h"
 #include "tui/screen.h"
-#include "ui/cpu_monitor.h"
+#include "ui/master_strip.h"
 #include "ui/lanes.h"
 #include "ui/main_window.h"
 #include "ui/skin.h"
@@ -105,8 +105,10 @@ void testLane() {
     lanes::setSignatureLaneShown(true);
     tl.relayout();
     int top = lanes::signatureLaneTop(), h = lanes::signatureLaneHeight();
-    CHECK(top == lanes::rulerHeight() + lanes::tempoLaneHeight() && h == config::SIGNATURE_LANE_H);
-    CHECK(lanes::lanesTop() == top + h && tl.lanes()[0].top == lanes::lanesTop());
+    CHECK(top == lanes::tempoLaneTop() + lanes::tempoLaneHeight() && h == config::SIGNATURE_LANE_H);
+    // (under it the master's Volume and Pan lanes, then the tracks: lanes.h THE MASTER SECTION)
+    CHECK(lanes::masterLanesTop() == top + h && tl.lanes()[0].top == top + h);
+    CHECK(lanes::lanesTop() == top + h + 2 * lanes::tempoLaneHeight() + lanes::dividerHeight());
     CHECK(tl.inSignatureLane(top) && tl.inSignatureLane(top + h - 1) && !tl.inSignatureLane(top - 1) && !tl.inSignatureLane(top + h));
     CHECK(!tl.inTempoLane(top));
     double mid = top + h / 2.0;
@@ -351,14 +353,15 @@ void testWindow() {
     ui::Action* tempoAct = viewAction(*w, "&Tempo lane");
     ui::Action* sigAct = viewAction(*w, "Time &signature lane");
     CHECK(tempoAct && sigAct);
-    // View → both lanes: their rows under the CPU monitor, as tall as the lanes; the track rows still line up
+    // View → both lanes: their rows under the Master row, as tall as the lanes; the track rows still line up
     w->showTempoLane(true);
     w->showSignatureLane(true);
     settle();
     CHECK(w->tempoRow->isVisible() && w->signatureRow->isVisible() && sigAct->checked && w->prefs.signatureLane);
     CHECK(w->tempoRow->height() == lanes::tempoLaneHeight() && w->signatureRow->height() == lanes::signatureLaneHeight());
-    CHECK(w->cpuMonitor->height() == lanes::rulerHeight());
-    Point rowAt = w->signatureRow->mapTo(w, Point(0, w->signatureRow->height()));
+    CHECK(w->master->frame->height() == lanes::masterHeight());  // (THE MASTER SECTION: the Master row beside the ruler)
+    CHECK(w->volumeRow->isVisible() && w->panRow->isVisible());  // (the master's lanes: shown with the tempo lane)
+    Point rowAt = w->panRow->mapTo(w, Point(0, w->panRow->height()));
     Point laneAt = tl.mapTo(w, Point(0, lanes::lanesTop()));
     CHECK(rowAt.y == laneAt.y);  // (the first track's row starts where its lane does)
     if (rowAt.y != laneAt.y) printf("  rows end at %d, lanes start at %d\n", rowAt.y, laneAt.y);
@@ -424,7 +427,7 @@ void testWindow() {
     w->tempoRow->close->click();
     settle();
     CHECK(!lanes::tempoLaneShown() && !w->tempoRow->isVisible() && !tempoAct->checked);
-    CHECK(lanes::lanesTop() == lanes::rulerHeight());
+    CHECK(lanes::lanesTop() == lanes::masterHeight() + lanes::dividerHeight());
     if (sigAct->toggled) sigAct->toggled(true);
     settle();
     CHECK(lanes::signatureLaneShown() && w->signatureRow->isVisible());

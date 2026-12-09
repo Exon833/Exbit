@@ -128,7 +128,7 @@ private:
     void forward(const Key& k);  // to the main window (its shortcuts; the timeline's keys)
 
     std::vector<TrackPtr> tracks() const;
-    std::vector<Lane> lanes() const;     // the timeline's, top to bottom, the master's left out
+    std::vector<Lane> lanes() const;     // the timeline's, top to bottom (the master's Volume and Pan last), the master's end left out
     int pointAtCursor(const Automation& a) const;  // an automation point within half a column of the cursor, or -1
     bool automationKey(const Key& k, const Lane& lane);
     double laneValue(const Lane& lane, double seconds) const;        // its curve there (none: the parameter now), 0…1

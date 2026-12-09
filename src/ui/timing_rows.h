@@ -5,6 +5,8 @@
 //              tempo changes). A view saved with the song (Timing::tempoLaneLo / Hi), not an undo step. Max not
 //              above Min falls back to Auto (Timeline::setTempoLaneRange).
 //   Signature  its name and ✕ (View → Time signature lane).
+//   Volume, Pan  "Master - Volume" and "Master - Pan" (lanes.h masterLanes): the master's automation lanes, shown with
+//              the tempo lane; ✕ hides the three (as the Master row's ✕ does)
 //
 // Styled as TimingLaneRow (default.css): a box (background, border, padding; row-gap between its lines, column-gap
 // between its controls), classes .tempo and .signature; its name a `Label.name`, its ✕ a `Button.close`.
@@ -17,7 +19,7 @@ class Timeline;
 
 class TimingLaneRow : public ui::Widget {
 public:
-    enum class Kind { Tempo, Signature };
+    enum class Kind { Tempo, Signature, Volume, Pan };
     TimingLaneRow(Kind kind, Timeline& timeline, std::function<void()> hide);
     Kind kind;
     ui::Label* name;

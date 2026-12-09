@@ -7,8 +7,9 @@
 //   under a track showing its takes, a lane for each recorded take (takeHeight(): --take-height), latest last
 //   the end of the lanes: a Lane with none of these, 0 px tall (isMaster: once the master lane at the bottom)
 // THE MASTER SECTION (the redesign) is above them all: the ruler is the master's row (its bars in a thin strip at its
-// top; MasterStrip beside it), then the tempo lane ("Master - BPM") and the time-signature lane, then a divider
-// (dividerHeight(): --master-divider-height) across the timeline and the rows, then the tracks.
+// top; MasterStrip beside it, with the master scope under it while shown), then the tempo lane ("Master - BPM"), the
+// time-signature lane, the master's Volume and Pan lanes ("Master - Volume", "Master - Pan": masterLanes()), then a
+// divider (dividerHeight(): --master-divider-height) across the timeline and the rows, then the tracks.
 // The heights that aren't the project's own (a track's, an automation lane's) are the skin's: :root variables of
 // its stylesheets (theme::metric; the config constants when a stylesheet doesn't set them).
 #pragma once
@@ -33,7 +34,7 @@ namespace lanes {
 // [Lane], starting at y = top; the last one is the master lane
 std::vector<Lane> layout(const Project& project, int top = 0);
 // the master lane's and row's height: --master-height (MASTER_H), and the master scope's (ui/scope_view.h) while shown
-int masterHeight();  // (now the ruler's height: the master row, and the scope under it while shown)
+int masterHeight();  // (the ruler's height: the Master row beside it, and the scope under it while shown)
 int dividerHeight(); // --master-divider-height: the line between the master section and the tracks (0: none)
 int groupHeight();   // --group-height (GROUP_H): a group's header lane and row
 int headerHeight(const Group& g);  // a group's header: groupHeight(), or as tall as its bus (Track::height) when it has one
@@ -44,14 +45,19 @@ int rulerHeight();   // --ruler-height (RULER_H): the timeline's ruler
 bool tempoLaneShown();
 void setTempoLaneShown(bool on);
 int tempoLaneHeight();
+int tempoLaneTop();  // under the Master row (and the master scope while shown: masterHeight())
 // the time-signature lane under it (View → Time signature lane; timeline_signature.cpp): shown or not, its height
 // (--signature-lane-height, SIGNATURE_LANE_H; 0 while hidden) and its top (under the ruler and the tempo lane)
 bool signatureLaneShown();
 void setSignatureLaneShown(bool on);
 int signatureLaneHeight();
 int signatureLaneTop();
-// where the lanes start: under the ruler, the tempo lane and the time-signature lane (the CPU monitor and the
-// two lanes' rows beside them are as tall)
+// THE MASTER'S AUTOMATION (model.h Project::master): its Volume and Pan lanes under the time-signature lane, as tall
+// as the tempo lane and shown with it (the Master row's automation button and ✕ show and hide all three): their top,
+// and the lanes (owner: the project's master; none while hidden)
+int masterLanesTop();
+std::vector<Lane> masterLanes(const Project& project);
+// where the lanes start: under the master section (the rows beside it are as tall)
 int lanesTop();
 void setMasterScopeHeight(int px);  // (0: the scope hidden)
 
