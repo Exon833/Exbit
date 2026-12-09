@@ -77,3 +77,6 @@ Lane.automation::label, Lane.automation::value { color: color-mix(in srgb, var(-
 
 /* the fill under an automation curve: fainter on the pale lane (the curve stays 3:1 over it) */
 Lane.automation::fill { color: color-mix(in srgb, var(--automation-line) 14%, transparent); }
+
+/* the keyboard-focus toggle when lit: its 1 px sine (the Exbit design's icon) reaches 3:1 on a darker blue */
+KeyFocusButton:checked { background-color: #245a96; }
