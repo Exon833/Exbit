@@ -773,7 +773,7 @@ void KeyFocusButton::paint(Painter& p) {
     int x = (width() - px) / 2;
     if (locked) x = std::max(1, std::min(x, width() - lk - 2 - px));
     Color c = ui::style::color(computedStyle("icon"), "color", textColor());
-    p.drawImage(Point(x, (height() - px) / 2), picture(icon_, iconFor_, SOCKET_SVG, px, c));
+    p.drawImage(Point(x, (height() - px) / 2), picture(icon_, iconFor_, svg.empty() ? SOCKET_SVG : svg.c_str(), px, c));
     if (!locked) return;
     Color lc = ui::style::color(computedStyle("lock"), "color", textColor());
     p.drawImage(Point(width() - lk - 1, 1), picture(lock_, lockFor_, solo_button::LOCK_SVG, lk, lc));

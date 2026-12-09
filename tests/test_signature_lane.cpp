@@ -362,8 +362,8 @@ void testWindow() {
     CHECK(w->master->frame->height() == lanes::masterHeight());  // (THE MASTER SECTION: the Master row beside the ruler)
     CHECK(w->volumeRow->isVisible() && w->panRow->isVisible());  // (the master's lanes: shown with the tempo lane)
     Point rowAt = w->panRow->mapTo(w, Point(0, w->panRow->height()));
-    Point laneAt = tl.mapTo(w, Point(0, lanes::lanesTop()));
-    CHECK(rowAt.y == laneAt.y);  // (the first track's row starts where its lane does)
+    Point laneAt = tl.mapTo(w, Point(0, lanes::lanesTop() - lanes::dividerHeight()));
+    CHECK(rowAt.y == laneAt.y);  // (the divider under both, then the first track's row starts where its lane does)
     if (rowAt.y != laneAt.y) printf("  rows end at %d, lanes start at %d\n", rowAt.y, laneAt.y);
     // the row's controls fit inside it
     for (ui::Widget* c : {(ui::Widget*)w->tempoRow->minBox, (ui::Widget*)w->tempoRow->maxBox, (ui::Widget*)w->tempoRow->autoBox,

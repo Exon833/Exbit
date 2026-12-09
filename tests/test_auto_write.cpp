@@ -31,6 +31,8 @@
 #include "ui/master_strip.h"
 #include "ui/theme.h"
 #include "ui/timeline.h"
+#include "ui/toolkit/controls.h"
+#include "ui/toolkit/dialogs.h"
 #include "ui/toolkit/menu.h"
 #include "ui/widgets.h"
 
@@ -547,12 +549,6 @@ std::vector<T*> findAll(ui::Widget* root) {
     return out;
 }
 
-ui::Button* buttonText(ui::Widget* root, const std::string& text) {
-    for (auto* b : findAll<ui::Button>(root))
-        if (b->text() == text) return b;
-    return nullptr;
-}
-
 ui::Action* actionStarting(const ui::Menu& m, const std::string& prefix) {
     for (auto& a : m.actions())
         if (a->text.compare(0, prefix.size(), prefix) == 0) return a.get();
@@ -601,15 +597,28 @@ void testPanel() {
     CHECK(panel->automationFrames.count(vol) && panel->automationFrames.count(pan));
     if (!panel->automationFrames.count(vol)) return;
     LaneFrame* row = panel->automationFrames[vol];
-    // the Write switch on the lane's row, with a tooltip; on: armed, the row tinted red
-    ui::Button* write = buttonText(row, "Write");
-    CHECK(write != nullptr);
-    if (!write) return;
-    CHECK(write->isCheckable() && !write->isChecked() && write->isVisible());
-    CHECK(write->toolTip().find("Write") == 0 && write->toolTip().find("Volume") != std::string::npos);
+    // the Write switch on the lane row's right-click menu (the redesign's row has no room for it), with a tooltip;
+    // on: armed, the row tinted red. useWrite: its state before (-1: no such checkable entry), clicked when asked
+    auto useWrite = [row](bool click, std::string* tooltip = nullptr) -> int {
+        ui::Menu menu;
+        if (row->fillMenu) row->fillMenu(menu);
+        ui::Action* entry = actionStarting(menu, "Write");
+        if (!entry || !entry->checkable) return -1;
+        if (tooltip) *tooltip = entry->tooltip;
+        int was = entry->checked;
+        if (click) ui::Menu::activate(entry);
+        return was;
+    };
+    std::string tip;
+    CHECK(useWrite(false, &tip) == 0);
+    CHECK(tip.find("Volume") != std::string::npos);
+    std::string nameTip;  // (the row's name says where it is)
+    for (auto* l : findAll<ui::Label>(row)) nameTip += l->toolTip();
+    CHECK(nameTip.find("Right-click: Write") != std::string::npos);
     Color plain = row->color();
     CHECK(plain == theme::c("automation_lane"));
-    write->setChecked(true);
+    useWrite(true);
+    CHECK(useWrite(false) == 1);  // (checked on the menu now)
     CHECK(vol->armed && !pan->armed);
     CHECK(row->color() != plain && row->color() == lane_panel::automationRowColor(*vol));
     CHECK(row->color().r > plain.r || row->color().g < plain.g);  // (towards red)
@@ -634,7 +643,7 @@ void testPanel() {
     }
     savePng(outDir() + "/timeline_armed.png", tl);
     // the track's right-click menu: arm all its lanes, then disarm them
-    write->setChecked(false);
+    useWrite(true);
     CHECK(!vol->armed && row->color() == plain);
     {
         ui::Menu menu;
@@ -682,20 +691,33 @@ void testPanel() {
     CHECK_NEAR(valueAt(*vol->points, 3.0), toValue(-20), 1e-9);
     CHECK_NEAR(valueAt(*vol->points, 2.5), toValue(-10), 1e-9);
     CHECK_NEAR(valueAt(*vol->points, 6.0), straightValueAt({{0.0, 0.8}, {10.0, 0.2}}, 6.0), 1e-9);
-    // the pan knob held writes the Pan lane
+    // the row's Pan… (its knob left the row in the redesign) writes the armed Pan lane where the song is
     pan->armed = true;
-    PanKnob* knob = panel->mixers[track].pan;
-    now = 4.0;
-    auto press = mouse(5, 5);
-    knob->mousePress(press);
-    CHECK(automation::recorder().touching(*pan));
     now = 4.5;
-    auto drag = mouse(5 + 50, 5);
-    knob->mouseMove(drag);
-    knob->mouseRelease(drag);
+    ui::App& app = ui::App::get();
+    auto loop = app.nestedLoop;
+    app.nestedLoop = [&](const std::function<bool()>& done) {  // (the Pan dialog answered: 50, right)
+        for (auto* win : app.windows())
+            if (auto* d = dynamic_cast<ui::Dialog*>(win))
+                for (auto* edit : findAll<ui::LineEdit>(d)) {
+                    edit->setText("50");
+                    d->accept();
+                }
+    };
+    {
+        ui::Menu menu;
+        panel->fillTrackMenu(menu, track);
+        ui::Action* panEntry = actionStarting(menu, "Pan…");
+        CHECK(panEntry != nullptr);
+        if (panEntry) ui::Menu::activate(panEntry);
+    }
+    app.nestedLoop = loop;
+    CHECK_NEAR(track->pan, 0.5, 1e-9);
+    CHECK(automation::recorder().touching(*pan));
+    automation::recorder().releaseAll();  // (as the song stopping: the touch ends)
     CHECK(!automation::recorder().busy());
     CHECK(!pan->points.empty());
-    CHECK_NEAR(valueAt(*pan->points, 4.5), (knob->pan + 1) / 2, 1e-9);
+    CHECK_NEAR(valueAt(*pan->points, 4.5), 0.75, 1e-9);
     // not armed: moving the fader writes nothing
     vol->armed = false;
     auto was = vol->points.copy();

@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "audio/automation.h"
+#include "audio/automation_write.h"
 #include "core/util.h"
 #include "gfx/svg.h"
 #include "ui/lane_panel.h"
@@ -134,6 +135,8 @@ void LanePanel::fillMixerMenu(ui::Menu& menu, const TrackPtr& track) {
         double pan = std::clamp(std::atof(text.c_str()) / 100.0, -1.0, 1.0);
         for (auto& t : targets(track)) t->pan = pan;
         for (auto& t : targets(track)) showMixer(t);
+        // (its Pan lane armed, while playing: written there, as the knob did: automation_write.h)
+        automation::recorder().move(automation::armedControlLane(*track, automation::PAN), (pan + 1) / 2);
         say("Pan", targets(track).size());
     })->tooltip = "Where the track sits between the speakers (its knob left the row in the redesign)";
     ui::Menu* outs = menu.addMenu("Device outputs");

@@ -396,7 +396,7 @@ void testTerminal(Rig& r, Front& f, Driver& d) {
     CHECK(item >= 0);
     for (int i = 0; i < 60 && f.menuOpen() && f.open[0].item != item; i++) d.keys({key(plat::Key_Down)});
     d.keys({key(plat::Key_Return)});
-    CHECK(p.keyFocusLocked && d.shows("Tracks  ♪ locked"));
+    CHECK(p.keyFocusLocked && d.shows("♪ locked"));  // (on the Master row, the panel's title line)
     // Shift+K on another MIDI track: it plays too; again: no more
     f.setCurrent(ms[1]);
     d.settle();

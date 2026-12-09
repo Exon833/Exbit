@@ -505,8 +505,19 @@ static void testWindowAndTerminal() {
     settle();
     f.draw(screen);
     std::string all = screen.lines();
-    CHECK(all.find("dBTP") != std::string::npos);
     std::ofstream(TMP + "/panel.txt") << all;
+    // (the Master row: "Master" and its true peak where there's room; narrower, the true peak on its F2 menu)
+    tui::Screen wide(200, 30);
+    f.draw(wide);
+    CHECK(wide.lines().find("Master - dBTP") != std::string::npos);
+    f.laneRow = 1 << 20;  // (past the last row: the Master row, once drawn)
+    f.draw(wide);
+    f.key(tui::Key{plat::Key_F2, 0, ""});
+    bool truePeakOnMenu = false;
+    if (f.menuOpen())
+        for (auto& act : f.open[0].menu->actions()) truePeakOnMenu = truePeakOnMenu || act->text.find("True peak") == 0;
+    CHECK(truePeakOnMenu && all.find("Master") != std::string::npos);
+    f.closeMenus();
     // F1 lists the key
     f.key(tui::Key{plat::Key_F1, 0, ""});
     std::string seen;  // (taller than 30 rows: scrolled through with PgDn)

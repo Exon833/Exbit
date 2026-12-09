@@ -630,9 +630,12 @@ void testTui() {
     vol->setPoints(orig);
     f.setCurrent(t);
     int row = -1;
-    auto ls = w->timeline->lanes();  // (the TUI's rows: these, the master's left out)
-    for (int i = 0; i < (int)ls.size(); i++)
-        if (ls[(size_t)i].automation == vol) row = i;
+    int at = 0;  // (the TUI's rows: these, the master's Volume and Pan moved last, its end left out)
+    for (auto& l : w->timeline->lanes()) {
+        if (l.owner == w->project.master) continue;
+        if (l.automation == vol) row = at;
+        ++at;
+    }
     CHECK(row >= 0);
     f.selectLane(row);
     press({key(plat::Key_Home), key('I', 0, "i")});

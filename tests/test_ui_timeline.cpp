@@ -151,14 +151,14 @@ void testHitTesting() {
     Rig r;
     Timeline& tl = *r.tl;
     auto track = r.project.addTrack(Kind::Audio);
-    auto clip = audioClip(r.project, track, 1, 2);  // x 100…300, lane y 24…96, box 26…94
+    auto clip = audioClip(r.project, track, 1, 2);  // x 100…300, lane y 24…72, box 26…70
     tl.relayout();
     CHECK(tl.hit(PointF(150, 30)).first == clip);
     CHECK(tl.hit(PointF(150, 30)).second == ClipZone::Handle);
     CHECK(tl.hit(PointF(150, 41)).second == ClipZone::Handle);
     CHECK(tl.hit(PointF(150, 42)).second == ClipZone::Body);
     CHECK(tl.hit(PointF(150, 60)).second == ClipZone::Body);
-    CHECK(tl.hit(PointF(150, 95)).first == clip);  // (2 px of slack below the box)
+    CHECK(tl.hit(PointF(150, 71)).first == clip);  // (2 px of slack below the box)
     CHECK(!tl.hit(PointF(50, 60)).first);
     CHECK(!tl.hit(PointF(150, 10)).first);  // the ruler
     CHECK(tl.edgeAt(PointF(103, 60)).second == ClipSide::Left);
@@ -166,9 +166,9 @@ void testHitTesting() {
     CHECK(!tl.edgeAt(PointF(150, 60)).first);
     CHECK(tl.trackAt(60) == track);
     CHECK(!tl.trackAt(10));
-    CHECK(tl.laneEdgeAt(96).first == track);
-    CHECK(tl.laneEdgeAt(93).first == track);
-    CHECK(!tl.laneEdgeAt(90).first);
+    CHECK(tl.laneEdgeAt(72).first == track);
+    CHECK(tl.laneEdgeAt(69).first == track);
+    CHECK(!tl.laneEdgeAt(66).first);
     // frozen tracks are locked
     track->frozen = std::make_shared<Clip>();
     CHECK(!tl.hit(PointF(150, 30)).first);
@@ -186,7 +186,7 @@ void testMove() {
     Timeline& tl = *r.tl;
     auto a1 = r.project.addTrack(Kind::Audio);
     auto m1 = r.project.addTrack(Kind::Midi);
-    auto a2 = r.project.addTrack(Kind::Audio);  // lanes: 24, 96, 168
+    auto a2 = r.project.addTrack(Kind::Audio);  // lanes: 24, 72, 120 (48 px: config::TRACK_H)
     auto clip = audioClip(r.project, a1, 1, 1);
     auto under = audioClip(r.project, a1, 2.5, 1);
     tl.relayout();
@@ -208,10 +208,10 @@ void testMove() {
     tl.mouseMove(e);
     CHECK(clip->start == 0);
     // onto the MIDI lane: the kind doesn't match, so it stays on its lane; the next audio lane is fine
-    e = mouse(150, 120);
+    e = mouse(150, 96);
     tl.mouseMove(e);
     CHECK(clip->track == a1);
-    e = mouse(150, 190);
+    e = mouse(150, 144);
     tl.mouseMove(e);
     CHECK(clip->track == a2);
     e = mouse(150, 30);
@@ -267,14 +267,14 @@ void testTrim() {
     CHECK(clip->end() == tl.frameAt(200));
     // a MIDI clip can be made as long as you like: rendered that long on release
     auto midiTrack = r.project.addTrack(Kind::Midi);
-    auto m = midiClip(r.project, midiTrack, 0, 2);  // x 0…200 on the lane at y 96
+    auto m = midiClip(r.project, midiTrack, 0, 2);  // x 0…200 on the lane at y 72
     tl.relayout();
     int64_t before = m->data->frames();
     int rightX = (int)tl.xOf(m->end()) - 1;  // (its data has the synth's release tail after 2 s)
-    e = mouse(rightX, 130);
+    e = mouse(rightX, 96);
     tl.mousePress(e);
     CHECK(std::holds_alternative<EdgeDrag>(tl.drag));
-    e = mouse(600, 130);
+    e = mouse(600, 96);
     tl.mouseMove(e);
     CHECK(m->frames() == tl.frameAt(600));
     tl.mouseRelease(e);
@@ -379,13 +379,13 @@ void testDrops() {
     std::string err;
     CHECK(writeWav(wav, audio->samples.data(), audio->frames(), 2, SR, SampleFormat::Pcm16, err));
     auto midi = r.project.addTrack(Kind::Midi);
-    auto audioTrack = r.project.addTrack(Kind::Audio);  // lanes 24 (MIDI), 96 (audio)
+    auto audioTrack = r.project.addTrack(Kind::Audio);  // lanes 24 (MIDI), 72 (audio)
     tl.relayout();
     // on the audio lane, on the grid (bars and beats)
     ui::DragData data;
     data.files = {wav};
     ui::DragEvent d;
-    d.pos = Point(163, 120);
+    d.pos = Point(163, 96);
     d.data = &data;
     tl.dragEnter(d);
     CHECK(d.accepted);
@@ -397,7 +397,7 @@ void testDrops() {
     CHECK(placed->start % (SR / 4) == 0);
     CHECK(tl.selection.contains(placed));
     // with Alt: freely
-    d.pos = Point(613, 120);
+    d.pos = Point(613, 96);
     d.mods = plat::ModAlt;
     tl.drop(d);
     CHECK(r.project.clips[1]->start == tl.frameAt(613));
@@ -447,7 +447,7 @@ void testMidiAndAutomation() {
     CHECK_NEAR(edited->lengthS, 2.0, 1e-9);  // 4 beats at 120 BPM (its data: plus the synth's release)
     // double-click the clip's body: edit it
     edited = nullptr;
-    e = mouse(150, 70);
+    e = mouse(150, 50);
     tl.mouseDoubleClick(e);
     CHECK(edited == r.project.clips[0]);
     // automation lane under the track
@@ -473,7 +473,7 @@ void testMidiAndAutomation() {
     tl.mouseDoubleClick(e);  // a double-click adds one, grabbed
     CHECK(lane->points.size() == 1);
     CHECK_NEAR(lane->points[0].t, 2.0, 1e-9);
-    CHECK_NEAR(lane->points[0].v, 0.5, 0.02);
+    CHECK_NEAR(lane->points[0].v, 0.5, 1.01 / (tl.automationY(al, 0) - tl.automationY(al, 1)));  // (within the pixel the mouse is on)
     CHECK(std::holds_alternative<PointDrag>(tl.drag));
     e = mouse(258, tl.automationY(al, 1.0));
     tl.mouseMove(e);
@@ -747,7 +747,7 @@ void testClipboard() {
     std::vector<std::string> asked;
     tl.clipboardChosen.connect([&](std::string w) { asked.push_back(w); });
     ui::Menu menu;
-    tl.fillMenu(menu, Point(50, 120));  // (over a2's lane: paste from there)
+    tl.fillMenu(menu, Point(50, 96));  // (over a2's lane: paste from there)
     ui::Menu::activate(actionStarting(menu, "Paste at the cursor"));
     CHECK(asked.size() == 1 && asked[0] == "paste" && tl.currentTrack == a2);
     ui::KeyEvent k;
@@ -1504,6 +1504,45 @@ void testStylesheets() {
     (void)t2;
 }
 
+// THE MASTER SECTION (lanes.h) stays at the view's top while the tracks scroll under it, as its rows beside them do:
+// drawn there, and a click there is the ruler's, not the track's scrolled under it
+void testPinnedMasterSection() {
+    Rig r(900, 300);
+    Timeline& tl = *r.tl;
+    std::vector<TrackPtr> ts;
+    for (int i = 0; i < 14; ++i) ts.push_back(r.project.addTrack(Kind::Midi));
+    const int top = lanes::lanesTop(), v = 200;
+    int under = (v + 10 - top) / config::TRACK_H;  // (the track whose lane is at the view's top once scrolled)
+    auto hidden = audioClip(r.project, ts[(size_t)under], 1, 2);  // x 100…300
+    tl.relayout();
+    ui::App::get().doLayouts();
+    Image still = paintScroll(r.scroll);
+    r.scroll.verticalScrollBar()->setValue(v);
+    ui::App::get().doLayouts();
+    CHECK(tl.pinnedShift() == v && tl.overPinned(Point(150, v + 10)) && !tl.overPinned(Point(150, v + top + 1)));
+    Image scrolled = paintScroll(r.scroll);
+    int same = 0;
+    for (int x = 0; x < 600; ++x) same += scrolled.colorAt(x, top / 2) == still.colorAt(x, top / 2);
+    CHECK(same == 600);  // (the ruler at the view's top, as unscrolled)
+    auto e = mouse(150, v + 10);
+    tl.mousePress(e);
+    CHECK(!std::holds_alternative<MoveDrag>(tl.drag) && !tl.selection.contains(hidden));
+    tl.mouseRelease(e);
+    e = mouse(600, v + 10);  // (a double-click there: not a new clip on the MIDI track scrolled under it)
+    tl.mouseDoubleClick(e);
+    CHECK(r.project.clips.size() == 1);
+    r.scroll.verticalScrollBar()->setValue(0);
+    // the master scope under the Master row: the Master lane beside it as tall, drawn as a lane (no empty band)
+    lanes::setMasterScopeHeight(40);
+    tl.relayout();
+    ui::App::get().doLayouts();
+    Image withScope = paintScroll(r.scroll);
+    int band = lanes::rulerHeight() + 20, lane = lanes::lanesTop() + 20;  // (the first track's lane, empty)
+    CHECK(lanes::lanesTop() == top + 40 && withScope.colorAt(700, band) == withScope.colorAt(700, lane));
+    lanes::setMasterScopeHeight(0);
+    tl.relayout();
+}
+
 int main() {
     ui::App::get().initHeadless();
     theme::setSkin();
@@ -1530,5 +1569,6 @@ int main() {
     testTimeEdits();
     testMidiClipsAndExport();
     testStylesheets();
+    testPinnedMasterSection();
     TEST_MAIN_END();
 }

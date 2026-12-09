@@ -86,6 +86,18 @@ void Timeline::onHscroll(int value) {
 
 // --- coordinates --------------------------------------------------------------------------------
 
+// how far the view is scrolled down: the master section is drawn (and clicked) that much lower
+int Timeline::pinnedShift() const { return scroll ? std::max(0, scroll->verticalScrollBar()->value()) : 0; }
+
+// a point (in the timeline) over the master section where the view shows it now
+bool Timeline::overPinned(Point pos) const { return pinnedShift() > 0 && pos.y < pinnedShift() + lanes::lanesTop(); }
+
+// an event moved over the master section as laid out (pinned) put back where it was, for another handler to move
+ui::MouseEvent& Timeline::unpinned(ui::MouseEvent& e, bool pinned) const {
+    if (pinned) e.pos.y += pinnedShift();
+    return e;
+}
+
 double Timeline::xOf(int64_t frame) const { return (double)frame / engine.sr * pps; }
 
 int64_t Timeline::frameAt(double x) const { return (int64_t)(x / pps * engine.sr); }
@@ -617,7 +629,7 @@ void Timeline::updateLine(int x) {
     int line = std::max(lk.cursor.width, lk.playhead.width) / 2 + 1;  // (either cursor's line, centred on x)
     int half = std::max(line, paint::cursorArrowWidth() / 2 + 2);
     update(Rect(x - line, 0, 2 * line + 1, height()));
-    update(Rect(x - half, 0, 2 * half + 1, paint::cursorArrowHeight() + 2));
+    update(Rect(x - half, pinnedShift(), 2 * half + 1, paint::cursorArrowHeight() + 2));  // (its arrow: the view's top)
 }
 
 void Timeline::zoom(double factor, double anchorX) {

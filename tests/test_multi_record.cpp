@@ -675,9 +675,13 @@ void testTuiKeys() {
     keys({Key{'R', plat::ModShift, "R"}});
     CHECK(second->armed && screen.lines().find("●") != std::string::npos);
     keys({Key{'H', 0, "h"}});
-    if (second->monitor != Track::Monitor::In || screen.lines().find("●» Audio 2") == std::string::npos)
-        std::printf("monitor %d\n%s\n", (int)second->monitor, screen.lines().c_str());
-    CHECK(second->monitor == Track::Monitor::In && screen.lines().find("●» Audio 2") != std::string::npos);
+    // (» before its name; ● armed in its own column, after the name: M S ● FX)
+    std::string shown = screen.lines();
+    size_t named = shown.find("» Audio 2");
+    bool armedOnRow = named != std::string::npos && shown.substr(named, shown.find('\n', named) - named).find("●") != std::string::npos;
+    if (second->monitor != Track::Monitor::In || !armedOnRow)
+        std::printf("monitor %d\n%s\n", (int)second->monitor, shown.c_str());
+    CHECK(second->monitor == Track::Monitor::In && armedOnRow);
     keys({Key{'H', 0, "h"}});
     CHECK(second->monitor == Track::Monitor::Off);
     keys({Key{'H', 0, "h"}});
