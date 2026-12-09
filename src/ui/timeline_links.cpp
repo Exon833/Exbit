@@ -80,6 +80,7 @@ ClipPtr Timeline::linkBadgeAt(PointF pos) const {
 }
 
 std::string Timeline::toolTipAt(Point pos) const {
+    if (overPinned(pos)) pos.y -= pinnedShift();  // (the pinned master section)
     if (ClipPtr c = linkBadgeAt(PointF(pos))) {
         int n = links::count(project, *c);
         return "Linked: " + std::to_string(n) + " clips share these notes (editing one changes them all).\n"

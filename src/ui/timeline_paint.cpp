@@ -38,7 +38,17 @@ void Timeline::paint(Painter& p) {
     Rect r = p.clip();  // the part to draw (often a thin strip: the playhead, a name strip)
     if (r.empty()) return;
     refreshLook();  // (its states, hover or focus, may have changed what applies)
-    paintArea(p, r);
+    int shift = pinnedShift(), pinned = lanes::lanesTop();
+    if (shift == 0) return paintArea(p, r);
+    // (scrolled down: the tracks under the master section, which is drawn as unscrolled at the view's top)
+    Rect tracks = r.intersected(Rect(r.left(), shift + pinned, r.w, std::max(0, height() - shift - pinned)));
+    if (!tracks.empty()) paintArea(p, tracks);
+    Rect section = r.intersected(Rect(r.left(), shift, r.w, pinned)).translated(0, -shift);
+    if (section.empty()) return;
+    p.save();
+    p.translate(0, (float)shift);
+    paintArea(p, section);
+    p.restore();
 }
 
 bool Timeline::automationLocked(const Lane& lane) const {
@@ -73,6 +83,8 @@ void Timeline::paintArea(Painter& p, const Rect& r) {
     for (auto& lane : ls)
         if (lane.track) tops[lane.track.get()] = lane.top;
     paintLanes(p, r, ls);
+    if (int band = lanes::masterHeight() - lanes::rulerHeight(); band > 0)  // (the master scope beside it: the Master
+        box(p, Rect(0, lanes::rulerHeight(), width(), band), look().lanes->get(LaneKind::Track).box);  // lane that tall)
     paintTempoLane(p, r, false);  // (its box: under the grid)
     paintSignatureLane(p, r, false);
     paintRuler(p, r);  // (the grid: over the lanes, under what is in them)

@@ -1852,7 +1852,9 @@ void Front::drawTimeline(Screen& s, int x, int y, int w, int h) {
         uint8_t trackColor = nearestColor(tr->color, tr->kind == Kind::Midi ? Green : Blue);
         for (auto& cl : w_.project.clipsOn(tr)) block(ly, cl, trackColor, sel.contains(cl), false);
     }
-    if (ls.empty()) s.text(x + 1, lanesTop, "No tracks: Tab to the track panel, then A (audio) or N (MIDI)", kPane, w - 1);
+    int hintRow = (int)ls.size() - firstRow;  // (no tracks: the hint under the master's lanes)
+    if (w_.project.tracks.empty() && hintRow >= 0 && hintRow < rows)
+        s.text(x + 1, lanesTop + hintRow, "No tracks: Tab to the track panel, then A (audio) or N (MIDI)", kPane, w - 1);
     // the markers, on the ruler
     for (const Marker& m : w_.project.markers) {
         int c = colOf(m.seconds);
@@ -1938,7 +1940,9 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
     std::vector<Lane> ls = lanes();
     laneRow = std::clamp(laneRow, -1, (int)ls.size());
     double cursorS = (double)w_.timeline->cursor / w_.engine.sr;
-    if (ls.empty() && rows > 0) s.text(x + 1, y + 2 + extra, "F2 (or A / N): add a track", style(Cyan), w - 1);
+    int hintRow = (int)ls.size() - firstRow;  // (no tracks: the hint under the master's lanes)
+    if (w_.project.tracks.empty() && hintRow >= 0 && hintRow < rows)
+        s.text(x + 1, y + 2 + extra + hintRow, "F2 (or A / N): add a track", style(Cyan), w - 1);
     for (int r = 0; r < rows; r++) {
         int k = firstRow + r;
         if (k >= (int)ls.size()) break;

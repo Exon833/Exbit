@@ -249,7 +249,8 @@ static void testRoundTrip() {
     CHECK(tM["effects"][size_t(1)]["state"].isNull() && tM["effects"][size_t(1)]["plugin_name"].isNull());
     CHECK(tM["automation"].dump() ==
           "[{\"plugin\": 0, \"param\": \"Cutoff\", \"height\": 80, \"points\": [[0.0, 0.5], [1.5, 1.0], [3.0, 0.25]]}, "
-          "{\"plugin\": \"instrument\", \"param\": \"Volume\", \"height\": 64, \"points\": [[0.5, 0.75]]}]");
+          "{\"plugin\": \"instrument\", \"param\": \"Volume\", \"height\": " + std::to_string(config::AUTOMATION_H) +
+              ", \"points\": [[0.5, 0.75]]}]");  // (a new lane's height: the skin's default)
     const Json& tR = j["tracks"][size_t(3)];
     CHECK(tR["rack_cables"].dump() == "[[\"in\", 0], [0, \"out\"], [\"in\", 1]]");
     CHECK(tR["automation"][size_t(0)]["plugin"].dump() == "[\"rack\", 1]");

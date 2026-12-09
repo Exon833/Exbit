@@ -608,8 +608,13 @@ public:
     void zoom(double factor, double anchorX);  // keeping the time under anchorX in place
 
     // --- painting ---
-    void paint(Painter& p) override;
+    void paint(Painter& p) override;  // (THE MASTER SECTION pinned at the view's top: pinnedShift)
     void paintArea(Painter& p, const Rect& r);
+    // THE MASTER SECTION (lanes.h) stays at the view's top while the tracks scroll under it, as its rows beside it do:
+    // how far the view is scrolled down (it is drawn that much lower), and whether a point is over it
+    int pinnedShift() const;
+    bool overPinned(Point pos) const;
+    ui::MouseEvent& unpinned(ui::MouseEvent& e, bool pinned) const;  // (moved back: for another handler)
     // the master lane's grid and cursors between y = top and bottom (master_lane draws it there, over its own box;
     // `divider`: its top border, drawn again over the grid); r in timeline x
     void paintMaster(Painter& p, const Rect& r, int top, int bottom, const paint::Line& divider = paint::Line{Color(), 0});
@@ -674,6 +679,7 @@ public:
     void drop(ui::DragEvent& e) override;
 
 private:
+    bool pressedPinned_ = false;  // (the mouse pressed over the pinned master section: its drag stays there)
     std::unique_ptr<MasterLaneView> ownedMaster_;
     ui::ScrollBar* hbar_ = nullptr;
     int hscrollId_ = 0;

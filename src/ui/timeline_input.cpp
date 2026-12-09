@@ -228,6 +228,8 @@ void Timeline::lanesChanged() {
 // --- mouse --------------------------------------------------------------------------------------
 
 bool Timeline::mousePress(ui::MouseEvent& e) {
+    pressedPinned_ = overPinned(e.pos);  // (THE MASTER SECTION, pinned: its point as laid out; its drag stays there)
+    if (pressedPinned_) e.pos.y -= pinnedShift();
     PointF pos(e.pos);
     bool ctrl = e.ctrl();
     auto [clip, zone] = hit(pos);
@@ -269,7 +271,7 @@ bool Timeline::mousePress(ui::MouseEvent& e) {
     // automation lane's: a new point)
     if (drawTool && !clip && lane && !lane->take && !lane->group &&
         (lane->automation ? pointAt(*lane, pos) < 0 : lane->track && lane->track->kind == Kind::Midi))
-        return mouseDoubleClick(e);
+        return mouseDoubleClick(unpinned(e, pressedPinned_));
     // an automation lane: a point grabbed, Ctrl on a segment bends it; anywhere else (or with Shift) a click only
     // selects: a time range of its curve. Points are added by a double-click (mouseDoubleClick).
     bool grabs = lane && lane->automation && !(e.mods & plat::ModShift) &&
@@ -407,6 +409,7 @@ void Timeline::startCopyDrag() {
 }
 
 bool Timeline::mouseMove(ui::MouseEvent& e) {
+    if (e.buttons ? pressedPinned_ : overPinned(e.pos)) e.pos.y -= pinnedShift();
     PointF pos(e.pos);
     if ((std::holds_alternative<MoveDrag>(drag) || std::holds_alternative<EdgeDrag>(drag) ||
          std::holds_alternative<FadeDrag>(drag) || std::holds_alternative<MarkerDrag>(drag) ||
@@ -476,6 +479,8 @@ bool Timeline::mouseMove(ui::MouseEvent& e) {
 }
 
 bool Timeline::mouseRelease(ui::MouseEvent& e) {
+    if (pressedPinned_) e.pos.y -= pinnedShift();
+    pressedPinned_ = false;
     if (auto* d = std::get_if<CopyDrag>(&drag); d && !d->linked) {  // Ctrl+click on a name strip, without dragging:
         selection.toggle(d->clip);                                      // in or out of the selection
         update();
@@ -528,6 +533,8 @@ bool Timeline::mouseRelease(ui::MouseEvent& e) {
 }
 
 bool Timeline::mouseDoubleClick(ui::MouseEvent& e) {
+    bool pinned = overPinned(e.pos);
+    if (pinned) e.pos.y -= pinnedShift();
     PointF pos(e.pos);
     if (inTempoLane(pos.y)) {  // a tempo point: type its tempo, ramp and time signature
         std::optional<TempoRef> point = tempoPointAt(pos);
@@ -586,7 +593,7 @@ bool Timeline::mouseDoubleClick(ui::MouseEvent& e) {
         std::vector<AutoPoint> points = env->gainEnvelope ? *env->gainEnvelope : std::vector<AutoPoint>{};
         if (segment >= 0) points[(size_t)segment].bend = 0;
         else if (index >= 0) points.erase(points.begin() + index);
-        else return mousePress(e);
+        else return mousePress(unpinned(e, pinned));
         setEnvelope(env, points);
     } else if (zone == ClipZone::Handle) {  // double-click a clip's name strip: rename it
         selection.selectOnly(clip);
@@ -603,7 +610,7 @@ bool Timeline::mouseDoubleClick(ui::MouseEvent& e) {
         ClipPtr made = newMidiClip(lane->track, snappedFrameAt(pos.x, e.mods));
         editNotes.emit(made);
     } else {
-        return mousePress(e);
+        return mousePress(unpinned(e, pinned));
     }
     return true;
 }
@@ -652,6 +659,7 @@ void Timeline::updateCursor(PointF pos) {
 }
 
 bool Timeline::contextMenu(ui::MouseEvent& e) {
+    if (overPinned(e.pos)) e.pos.y -= pinnedShift();
     if (inTempoLane(e.pos.y)) {  // a tempo point's menu (Remove, Ramp to the next change), or the lane's
         ui::Menu menu;
         fillTempoMenu(menu, std::max(0.0, e.pos.x / pps), tempoPointAt(PointF(e.pos)));
@@ -1044,6 +1052,7 @@ void Timeline::drop(ui::DragEvent& e) {
     // files go onto new tracks in that group. On the grid in bars and beats, unless Alt.
     if (!e.data) return;
     std::vector<std::string> paths = e.data->files;
+    if (overPinned(e.pos)) e.pos.y -= pinnedShift();
     dropPaths(paths, snappedFrameAt(e.pos.x, e.mods), laneAt(e.pos.y));
     e.accepted = true;
 }

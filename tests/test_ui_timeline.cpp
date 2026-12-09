@@ -1504,6 +1504,45 @@ void testStylesheets() {
     (void)t2;
 }
 
+// THE MASTER SECTION (lanes.h) stays at the view's top while the tracks scroll under it, as its rows beside them do:
+// drawn there, and a click there is the ruler's, not the track's scrolled under it
+void testPinnedMasterSection() {
+    Rig r(900, 300);
+    Timeline& tl = *r.tl;
+    std::vector<TrackPtr> ts;
+    for (int i = 0; i < 14; ++i) ts.push_back(r.project.addTrack(Kind::Midi));
+    const int top = lanes::lanesTop(), v = 200;
+    int under = (v + 10 - top) / config::TRACK_H;  // (the track whose lane is at the view's top once scrolled)
+    auto hidden = audioClip(r.project, ts[(size_t)under], 1, 2);  // x 100…300
+    tl.relayout();
+    ui::App::get().doLayouts();
+    Image still = paintScroll(r.scroll);
+    r.scroll.verticalScrollBar()->setValue(v);
+    ui::App::get().doLayouts();
+    CHECK(tl.pinnedShift() == v && tl.overPinned(Point(150, v + 10)) && !tl.overPinned(Point(150, v + top + 1)));
+    Image scrolled = paintScroll(r.scroll);
+    int same = 0;
+    for (int x = 0; x < 600; ++x) same += scrolled.colorAt(x, top / 2) == still.colorAt(x, top / 2);
+    CHECK(same == 600);  // (the ruler at the view's top, as unscrolled)
+    auto e = mouse(150, v + 10);
+    tl.mousePress(e);
+    CHECK(!std::holds_alternative<MoveDrag>(tl.drag) && !tl.selection.contains(hidden));
+    tl.mouseRelease(e);
+    e = mouse(600, v + 10);  // (a double-click there: not a new clip on the MIDI track scrolled under it)
+    tl.mouseDoubleClick(e);
+    CHECK(r.project.clips.size() == 1);
+    r.scroll.verticalScrollBar()->setValue(0);
+    // the master scope under the Master row: the Master lane beside it as tall, drawn as a lane (no empty band)
+    lanes::setMasterScopeHeight(40);
+    tl.relayout();
+    ui::App::get().doLayouts();
+    Image withScope = paintScroll(r.scroll);
+    int band = lanes::rulerHeight() + 20, lane = lanes::lanesTop() + 20;  // (the first track's lane, empty)
+    CHECK(lanes::lanesTop() == top + 40 && withScope.colorAt(700, band) == withScope.colorAt(700, lane));
+    lanes::setMasterScopeHeight(0);
+    tl.relayout();
+}
+
 int main() {
     ui::App::get().initHeadless();
     theme::setSkin();
@@ -1530,5 +1569,6 @@ int main() {
     testTimeEdits();
     testMidiClipsAndExport();
     testStylesheets();
+    testPinnedMasterSection();
     TEST_MAIN_END();
 }

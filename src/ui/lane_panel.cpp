@@ -919,7 +919,8 @@ void LanePanel::paint(Painter& p) {
     if (!project.tracks.empty()) return;
     // (no tracks yet: how to add one, in the hints' colour: 4.5:1 on the window in every skin; ADDING TRACKS)
     Color c = ui::style::color(computedStyle(), "color", theme::c("hint_text"));
-    p.drawTextBlock(RectF(8, 12, (float)std::max(0, width() - 16), 60), AlignHCenter | AlignTop,
+    // (at its top: with no tracks the panel is only the scroll bar's height, as the timeline's lanes)
+    p.drawTextBlock(RectF(8, (float)lanes::dividerHeight(), (float)std::max(0, width() - 16), 60), AlignHCenter | AlignTop,
                     "Right-click to add a track", ui::style::font(computedStyle(), theme::uiFont()), c);
 }
 
