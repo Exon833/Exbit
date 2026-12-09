@@ -754,6 +754,11 @@ public:
     int64_t createdUnixSeconds = 0;  // when the project was made (seconds since the epoch; 0: not known): now after
                                      // clear(); saved as "created" (model/project_created.h)
     bool keyFocusLocked = false;    // Lock keyboard focus (ui/midi_input.h KEYBOARD FOCUS): selecting tracks leaves it; saved
+    // THE MASTER'S AUTOMATION ("Master - Volume", "Master - Pan" under the Master row): a track of its own, never in
+    // `tracks`, whose `automation` is always a Volume and a Pan lane of its `controls` (clear() makes them). The mixer
+    // plays them on outputs 1/2 after the master effects, on top of the master fader (audio/mixer.h); saved as
+    // "master_automation" (only when they have points), undone with the rest (model/history.h)
+    const TrackPtr master = std::make_shared<Track>("Master");
 
     void forgetGoneTracks();        // unplug sidechain cables from tracks that are gone (and sends to returns)
     std::vector<SlotPtr> pluginSlots() const;  // instruments, rack instruments, track effects, master effects

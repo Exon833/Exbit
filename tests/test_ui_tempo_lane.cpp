@@ -106,8 +106,10 @@ void testLane() {
     int lanesTop = lanes::lanesTop();
     lanes::setTempoLaneShown(true);
     tl.relayout();
-    CHECK(lanes::lanesTop() == lanesTop + config::TEMPO_LANE_H && tl.lanes()[0].top == lanes::lanesTop());
-    int top = lanes::rulerHeight(), h = lanes::tempoLaneHeight();
+    // (the master's Volume and Pan lanes, as tall, shown with it: lanes.h THE MASTER SECTION)
+    CHECK(lanes::lanesTop() == lanesTop + 3 * config::TEMPO_LANE_H && tl.lanes()[2].top == lanes::lanesTop());
+    CHECK(tl.lanes()[0].owner == p.master && tl.lanes()[0].top == lanes::masterLanesTop());
+    int top = lanes::tempoLaneTop(), h = lanes::tempoLaneHeight();
     CHECK(tl.inTempoLane(top + 1) && !tl.inTempoLane(top - 1) && !tl.inTempoLane(top + h));
     // an audio clip at bar 4 (6 s) and a MIDI clip at bar 3 (4 s): they follow the tempo (Beats)
     auto track = p.addTrack(Kind::Audio);
@@ -548,7 +550,7 @@ void testLabelsApart() {
     const std::vector<RectF>& ls = tl.tempoLabelsShown;
     CHECK(apart(ls));
     CHECK(ls.size() >= 8);  // (every point's tempo in view, and each time signature: moved, not left out)
-    int top = lanes::rulerHeight(), h = lanes::tempoLaneHeight();
+    int top = lanes::tempoLaneTop(), h = lanes::tempoLaneHeight();  // (under the Master row and its scope)
     for (const RectF& b : ls) CHECK(b.y >= top && b.bottom() <= top + h);
     // the ruler, the lane hidden: 400 changes, from far out to close in
     lanes::setTempoLaneShown(false);

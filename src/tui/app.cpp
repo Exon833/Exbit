@@ -199,6 +199,8 @@ void Front::setCurrent(const TrackPtr& t) {
 std::vector<Lane> Front::lanes() const {
     std::vector<Lane> ls = w_.timeline->lanes();
     if (!ls.empty() && ls.back().isMaster()) ls.pop_back();
+    // (the master's Volume and Pan lanes last: right before the Master row, which is one past them)
+    std::stable_partition(ls.begin(), ls.end(), [this](const Lane& l) { return l.owner != w_.project.master; });
     return ls;
 }
 
@@ -209,7 +211,7 @@ void Front::selectLane(int i) {
     if (laneRow >= 0 && laneRow < (int)ls.size()) {
         const Lane& l = ls[(size_t)laneRow];
         TrackPtr t = l.track ? l.track : l.owner;
-        if (t) {
+        if (t && t != w_.project.master) {  // (the master's automation lanes: no track of the project)
             w_.timeline->currentTrack = t;
             w_.panel->showCurrentTrack();
         }
@@ -806,7 +808,7 @@ bool Front::timelineKey(const Key& k) {
         bool shift = k.mods == plat::ModShift;
         if (shift && k.key == 'T') {
             w_.showTempoLane(!lanes::tempoLaneShown());
-            w_.showStatus(lanes::tempoLaneShown() ? "The tempo lane: shown (Shift+R: its range)" : "The tempo lane: hidden", 3000);
+            w_.showStatus(lanes::tempoLaneShown() ? "The master's lanes (BPM, Volume, Pan): shown (Shift+R: the tempo's range)" : "The master's lanes: hidden", 3000);
             return true;
         }
         if (shift && k.key == 'S') {
@@ -1014,7 +1016,8 @@ bool Front::panelKey(const Key& k) {
             int j = laneRow + d;
             if (j >= 0 && j < n && !master) {
                 const Lane& l = ls[(size_t)j];
-                if (TrackPtr to = l.track ? l.track : l.owner) w_.panel->select(to, plat::ModShift);
+                TrackPtr to = l.track ? l.track : l.owner;
+                if (to && to != w_.project.master) w_.panel->select(to, plat::ModShift);
                 selectLane(j);
             }
             return true;
@@ -1025,6 +1028,7 @@ bool Front::panelKey(const Key& k) {
         return true;
     }
     // an automation lane's row: A another lane, W write it while playing, Del remove it; a group's: Enter renames
+    master = master || ls[(size_t)laneRow].owner == w_.project.master;  // (its lanes' rows: as the Master row's)
     if (!master && ls[(size_t)laneRow].automation && !k.mods) {
         const Lane& l = ls[(size_t)laneRow];
         switch (k.key) {
@@ -1220,7 +1224,11 @@ bool Front::panelKey(const Key& k) {
         }
         return true;
     case 'U':
-        if (k.mods || master) return false;
+        if (k.mods) return false;
+        if (master) {  // (as the Master row's automation button: BPM, Volume and Pan shown or hidden)
+            w_.master->setLanesShown(!lanes::tempoLaneShown());
+            return true;
+        }
         w_.panel->toggleAutomation(t, !t->showAutomation);
         return true;
     case 'K':
@@ -1333,7 +1341,7 @@ void Front::contextMenu() {
         tlm.fillAutomationMenu(*menu, *lane, PointF((float)tlm.xOf(tlm.cursor), (float)(lane->top + lane->height / 2)));
     } else if (pane == Pane::Panel) {  // (a track's menu; an automation row's, the master's or no track: Add a track)
         if (lane && lane->track) w_.panel->fillTrackMenu(*menu, lane->track);
-        else w_.panel->fillAddMenu(*menu, lane ? lane->owner : nullptr);
+        else w_.panel->fillAddMenu(*menu, lane && lane->owner != w_.project.master ? lane->owner : nullptr);
     } else {
         Timeline& tl = *w_.timeline;
         std::optional<Point> pos;
@@ -1965,7 +1973,8 @@ void Front::drawPanel(Screen& s, int x, int y, int w, int h) {
                    sel ? st : style(Magenta, Default, Bold), w);
         } else if (lane.automation) {
             const Automation& au = *lane.automation;
-            std::string text = "  ↳ " + au.param + "  " + laneText(lane, laneValue(lane, cursorS));
+            std::string text = (lane.owner == w_.project.master ? " Master - " : "  ↳ ") + au.param + "  " +
+                               laneText(lane, laneValue(lane, cursorS));  // (THE MASTER'S AUTOMATION: as the GUI's rows)
             const int mark = au.armed ? 5 : 0;  // (Write's "  [W]" kept whole: the name and value give way first)
             s.text(x, ry, text, sel ? st : style(au.armed ? Red : Cyan), w - mark);
             if (mark) s.text(x + std::min(columns(text), w - mark), ry, "  [W]", sel ? st : style(Red), mark);

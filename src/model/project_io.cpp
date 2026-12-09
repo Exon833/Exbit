@@ -1013,6 +1013,10 @@ Json describe(const Project& project, int sr, const MasterSettings& master, Audi
     });
     if (project.createdUnixSeconds > 0) out.set("created", Json(project_created::isoText(project.createdUnixSeconds)));
     if (project.keyFocusLocked) out.set("key_focus_lock", Json(true));  // (only then: other projects save as before)
+    Json masterLanes = Json::array();  // (THE MASTER'S AUTOMATION, model.h: the lanes with points; none: as before)
+    for (auto& lane : project.master->automation)
+        if (!lane->points.empty()) masterLanes.push(describeAutomation(*project.master, *lane));
+    if (masterLanes.size()) out.set("master_automation", masterLanes);  // (only then: other projects save as before)
     if (anyMarkerAction) out.set("marker_actions", markerActions);    // (the same)
     if (!project.midiLinks.empty()) {  // (MIDI controller links: only then, so other projects save as before)
         Json links = describeMidiLinks(project);
@@ -1856,7 +1860,15 @@ bool loadProject(const std::string& path, Project& project, int sr, MasterSettin
         project.timing = timing;
         project.setMarkers(markers);
         project.midiLinks = midiLinks;
-        project.keyFocusLocked = data.flag("key_focus_lock", false);  // (Lock keyboard focus: midi_input.h)
+        project.keyFocusLocked = data.flag("key_focus_lock", false);
+        // the master's Volume and Pan lanes: their saved points (an older project: none)
+        std::vector<AutomationPtr> savedMasterLanes = readAutomation(*project.master, data["master_automation"]);
+        for (auto& lane : project.master->automation) {
+            std::vector<AutoPoint> points;
+            for (auto& saved : savedMasterLanes)
+                if (saved->param == lane->param) points = saved->points.copy();
+            lane->points = points;
+        }  // (Lock keyboard focus: midi_input.h)
         project.createdUnixSeconds = project_created::readCreated(data, path);
         master = MasterSettings::fromJson(field(data, "master"));
         return true;

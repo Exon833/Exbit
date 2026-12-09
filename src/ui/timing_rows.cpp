@@ -20,22 +20,27 @@ TimingLaneRow::TimingLaneRow(Kind kind_, Timeline& timeline, std::function<void(
     // THE MASTER SECTION's rows (lanes.h; Exbit-Style.svg): the automation icon, "Master - BPM" (or "Master - Signature"
     // ) and ✕, as an automation lane's row (lane_panel_header.h); the tempo's range is on its menu
     setStyleType("TimingLaneRow");
-    bool tempo = kind == Kind::Tempo;
-    addStyleClass(tempo ? "tempo" : "signature");
-    name = add<ui::Label>(tempo ? "Master - BPM" : "Master - Signature");
+    bool tempo = kind == Kind::Tempo, signature = kind == Kind::Signature;
+    const char* names[] = {"tempo", "signature", "volume", "pan"};
+    addStyleClass(names[(int)kind]);
+    name = add<ui::Label>(tempo ? "Master - BPM" : signature ? "Master - Signature"
+                          : kind == Kind::Volume ? "Master - Volume" : "Master - Pan");
     name->addStyleClass("name");
     name->setElide(true);
     name->setToolTip(tempo ? "The tempo lane beside it: click it to add a tempo change, drag one, double-click to type "
                              "it. Right-click: its BPM range"
-                           : "The time-signature lane beside it: click a bar to add one, drag a block's start along "
-                             "the bars, double-click to type it, right-click for its menu");
+                     : signature ? "The time-signature lane beside it: click a bar to add one, drag a block's start along "
+                                   "the bars, double-click to type it, right-click for its menu"
+                                 : "The master's automation lane beside it, after the master effects and on top of the "
+                                   "master fader: double-click it to add a point, drag one, right-click for its menu");
     close = ui::toolButton(this, "✕", [hide] { if (hide) hide(); },
-                           tempo ? "Hide the tempo lane (View → Tempo lane)" : "Hide the time-signature lane (View → Time "
-                                                                               "signature lane)");
+                           signature ? "Hide the time-signature lane (View → Time signature lane)"
+                                     : "Hide the master's automation lanes: BPM, Volume and Pan (the Master row's "
+                                       "automation button shows them again)");
     close->addStyleClass("close");
     header::setIcon(close, "cross", "✕");
     header::Parts parts;
-    parts.icon = header::typeIcon(this, "automation", tempo ? "The tempo's automation" : "The time signatures");
+    parts.icon = header::typeIcon(this, "automation", signature ? "The time signatures" : "The master's automation");
     parts.name = name;
     parts.remove = close;
     if (tempo) {  // (kept as hidden boxes: the menu sets them, and their signals do the rest)
@@ -88,9 +93,9 @@ bool TimingLaneRow::contextMenu(ui::MouseEvent& e) {
 }
 
 void TimingLaneRow::fit() {
-    bool tempo = kind == Kind::Tempo;
-    bool shown = tempo ? lanes::tempoLaneShown() : lanes::signatureLaneShown();
-    Point size(theme::metric("panel-width", config::PANEL_W), tempo ? lanes::tempoLaneHeight() : lanes::signatureLaneHeight());
+    bool master = kind != Kind::Signature;  // (BPM, Volume and Pan: shown together, as tall as the tempo lane)
+    bool shown = master ? lanes::tempoLaneShown() : lanes::signatureLaneShown();
+    Point size(theme::metric("panel-width", config::PANEL_W), master ? lanes::tempoLaneHeight() : lanes::signatureLaneHeight());
     if (shown && (minimumSize() != size || maximumSize() != size)) setFixedSize(size.x, size.y);
     if (isVisible() != shown) setVisible(shown);
 }

@@ -58,7 +58,7 @@ std::string placeText(const TempoRef& at) {
 }  // namespace
 
 bool Timeline::inTempoLane(double y) const {
-    int top = lanes::rulerHeight();
+    int top = lanes::tempoLaneTop();
     return lanes::tempoLaneShown() && y >= top && y < top + lanes::tempoLaneHeight();
 }
 
@@ -117,14 +117,14 @@ double Timeline::tempoPointY(double bpm) const {
 double Timeline::tempoY(double bpm) const {
     double lo, hi;
     tempoRange(lo, hi);
-    int pad = timeline::automationPad(), top = lanes::rulerHeight(), h = lanes::tempoLaneHeight();
+    int pad = timeline::automationPad(), top = lanes::tempoLaneTop(), h = lanes::tempoLaneHeight();
     return top + pad + (hi - bpm) / (hi - lo) * (h - 2 * pad);
 }
 
 double Timeline::tempoBpmAt(double y) const {
     double lo, hi;
     tempoRange(lo, hi);
-    int pad = timeline::automationPad(), top = lanes::rulerHeight(), h = lanes::tempoLaneHeight();
+    int pad = timeline::automationPad(), top = lanes::tempoLaneTop(), h = lanes::tempoLaneHeight();
     double bpm = hi - (y - top - pad) / std::max(1, h - 2 * pad) * (hi - lo);
     return std::min(config::MAX_BPM, std::max(config::MIN_BPM, std::nearbyint(bpm * 10) / 10));  // (to 0.1 BPM)
 }
@@ -164,7 +164,7 @@ double Timeline::tempoSeconds(const TempoRef& at) const {
 void Timeline::paintTempoLane(Painter& p, const Rect& r, bool contents) {
     // (an automation lane's look: its box and range band, the line of its curve, its points and labels)
     if (!lanes::tempoLaneShown()) return;
-    int top = lanes::rulerHeight(), h = lanes::tempoLaneHeight();
+    int top = lanes::tempoLaneTop(), h = lanes::tempoLaneHeight();
     Rect area = r.intersected(Rect(0, top, width(), h));
     if (area.empty()) return;
     const LaneLook& lk = look().lanes->get(LaneKind::Automation);

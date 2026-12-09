@@ -287,6 +287,17 @@ void testFront() {
     TrackPtr t = w->project.tracks[0];
     CHECK(t->muted && t->soloed && t->volumeDb == -2 && std::fabs(t->pan - 0.1) < 1e-9);
     d.picture("panel");
+    // THE MASTER'S AUTOMATION: its Volume and Pan rows (shown with the tempo lane); U on the Master row hides and shows
+    // the master's lanes, as its automation button does
+    CHECK(d.shows("Master - Volume") && d.shows("Master - Pan"));
+    int trackRow = f.laneRow;
+    f.laneRow = 1000;  // (the Master row: one past the lanes, as far down as it goes)
+    d.keys({key('U', 0, "u")});
+    CHECK(!lanes::tempoLaneShown() && !d.shows("Master - Volume"));
+    f.laneRow = 1000;
+    d.keys({key('U', 0, "u")});
+    CHECK(lanes::tempoLaneShown() && d.shows("Master - Pan"));
+    f.laneRow = trackRow;
 
     // the Explorer: a sample added at the cursor (on the empty audio track)
     d.keys({key(plat::Key_Tab), key(plat::Key_Tab)});
