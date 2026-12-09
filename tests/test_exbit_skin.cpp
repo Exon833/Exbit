@@ -14,6 +14,10 @@
 #include "ui/colors.h"
 #include "ui/explorer.h"
 #include "ui/main_window.h"
+#include "ui/master_strip.h"
+#include "ui/scope_view.h"
+#include "ui/timing_rows.h"
+#include "ui/toolkit/style.h"
 #include "ui/overview.h"
 #include "ui/transport_bar.h"
 #include "ui/preferences.h"
@@ -70,6 +74,21 @@ void testSkin() {
     checkContrast("focus on field", focus, theme::c("base"), 3);
     checkContrast("focus on window", focus, theme::c("window"), 3);
     checkContrast("lit focus", theme::c("accent_text"), theme::c("accent"), 3);
+    // a dialog's default button: the design's #4d4d4d, told apart by a 1 px #ccc edge (3:1 on the window)
+    Button ok("OK");  // (a push button)
+    ok.setDefault(true);
+    const css::Style& look = ok.computedStyle();
+    Color edge = ui::style::color(look, "border-top-color", Color(255, 0, 255));
+    CHECK(ui::style::background(look).hex() == "#4d4d4d" && edge.hex() == "#cccccc");
+    CHECK(ui::style::px(look, "border-top-width", 0) == 1);
+    checkContrast("default button's edge", edge, theme::c("window"), 3);
+    checkContrast("default button's text", ui::style::foreground(look), ui::style::background(look), 4.5);
+    // a spin box at its least value (Insert time's 1 bar): both chevrons shown, the one that can't step dimmed
+    SpinBox spin;
+    spin.setRange(1, 999);
+    spin.setValue(1);
+    CHECK(ui::style::foreground(spin.computedStyle("down-button")).a > 0);
+    CHECK(ui::style::foreground(spin.computedStyle("up-button")).a > 0);
 }
 
 // a widget's rectangle in the Explorer dock's coordinates
@@ -128,6 +147,24 @@ void testExplorer() {
     CHECK(pixel(140, listRect.bottom() - 4) == "#333333" && pixel(140, listRect.bottom() + 3) == "#1a1a1a");
     Rect play = inDock(explorer->playButton, dock);
     CHECK(pixel(play.x + 3, play.y + play.h / 2) == "#ffffff");
+    // the master section as the design's: no scope under the Master row (the waveform is in the title bar), Master -
+    // BPM, Volume and Pan at y 72.7, 101.6 and 130.6, the #949494 line at 158.3
+    CHECK(!window->master->scope->isVisible());
+    auto topOf = [](Widget* w) { return w->mapToWindow(Point(0, 0)).y; };
+    CHECK_NEAR(topOf(window->tempoRow), 72.7, 2);
+    CHECK_NEAR(topOf(window->volumeRow), 101.6, 2);
+    CHECK_NEAR(topOf(window->panRow), 130.6, 2);
+    CHECK_NEAR(window->panRow->mapToWindow(Point(0, window->panRow->height())).y, 158.3, 2);
+    printf("  rows at y %d, %d, %d; the line at %d\n", topOf(window->tempoRow), topOf(window->volumeRow), topOf(window->panRow),
+           window->panRow->mapToWindow(Point(0, window->panRow->height())).y);
+    auto at = [&](int x, int y) { return frame.colorAt((int)(x * scale), (int)(y * scale)).hex(); };
+    CHECK(at(1800, 159) == "#949494");  // (the design's 158.3 to 159.9)
+    // under the track headers: #333 as the timeline, the scroll bar's strip #1a1a1a at the foot (the design's)
+    CHECK(at(1800, 600) == "#333333" && at(1800, 1072) == "#1a1a1a");
+    if (at(1800, 600) != "#333333" || at(1800, 1072) != "#1a1a1a")
+        printf("  under the headers: %s, at the foot %s\n", at(1800, 600).c_str(), at(1800, 1072).c_str());
+    // the real icons (data/icons): the master's automation button shows its icon, not a word
+    CHECK(window->master->lanesButton->text().empty());
     // pictures
     util::makeDirs(OUT);
     savePng(OUT + "/main-window-1920x1080.png", frame);
@@ -136,6 +173,26 @@ void testExplorer() {
     Image top = frame.copy(Rect(dockRect.x, dockRect.y, dockRect.w, (int)(260 * scale)));
     savePng(OUT + "/explorer-top-3x.png", top.scaled(top.width() * 3, top.height() * 3));
     window->requestClose();
+}
+
+// the main window as a new user sees it, in Exbit's own frame (its ─ □ ✕), at 1920 × 1080 and 2560 × 1440
+void testFinalPictures() {
+    App::get().setFramesWhenHeadless(true);
+    MainWindow* window = new MainWindow();
+    window->askBeforeClosing = false;
+    window->showWindow();
+    App::get().advanceTimers(7);  // (the sound device's message gone: the title back)
+    for (Point size : {Point(1920, 1080), Point(2560, 1440)}) {
+        window->resizeWindow(size.x, size.y);
+        for (int tick = 0; tick < 3; tick++) {
+            App::get().advanceTimers(0.02);
+            App::get().tick();
+        }
+        CHECK(window->transport->closeAction->button->isVisible());
+        savePng(OUT + "/final-" + std::to_string(size.x) + "x" + std::to_string(size.y) + ".png", window->framebuffer());
+    }
+    window->requestClose();
+    App::get().setFramesWhenHeadless(false);
 }
 
 // a window as a new one opens: shown, its first frames run
@@ -184,6 +241,35 @@ void testOverview() {
     back.save();
 }
 
+// 👁 View → Master scope: hidden in the Exbit skin until shown (the design's waveform is in the title bar), the choice
+// remembered; another skin without a choice shows it
+void testScope() {
+    MainWindow* window = openWindow();
+    ui::Action* entry = nullptr;
+    for (auto& a : window->transport->menus[2]->actions())
+        if (a->text == "Master &scope") entry = a.get();
+    CHECK(entry && entry->checkable && !entry->checked && !window->master->scope->isVisible());
+    if (entry) ui::Menu::activate(entry);
+    CHECK(window->master->scope->isVisible() && ScopeSettings::fromJson(Json::parse(Preferences::load().scope)).shown);
+    window->requestClose();
+    App::get().collectGarbage();
+    window = openWindow();  // (remembered)
+    CHECK(window->master->scope->isVisible());
+    window->requestClose();
+    App::get().collectGarbage();
+    settings::remove("options/scope");  // (no choice: the skin's)
+    Preferences dark = Preferences::load();
+    dark.skin = "Dark";
+    dark.save();
+    window = openWindow();
+    CHECK(window->skin.name == "Dark" && window->master->scope->isVisible());
+    window->requestClose();
+    App::get().collectGarbage();
+    Preferences back = Preferences::load();
+    back.skin = "Exbit";
+    back.save();
+}
+
 // the ▾ of drop-down lists and menu buttons, in every built-in skin that draws it with lines (default.css; not 90s, XP
 // or 7, which have their own pictures): 8-10 px wide (the chevron spans 0.6 of icon-size), lines 2 px as the design's
 void testDropDownArrows() {
@@ -213,10 +299,14 @@ int main() {
     App::get().initHeadless();
     util::makeDirs(OUT + "/tmp");
     settings::setPath(OUT + "/tmp/settings.json");
+    transport_bar::iconFolder = "data/icons";  // (the program finds them next to itself)
     testSkin();
     testExplorer();
     App::get().collectGarbage();
     testOverview();
+    testScope();
     testDropDownArrows();
+    App::get().collectGarbage();
+    testFinalPictures();
     TEST_MAIN_END();
 }

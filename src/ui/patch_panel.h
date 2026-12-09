@@ -88,6 +88,7 @@ constexpr int SCREW_EVERY = 150;  // px
 constexpr int SIDE_DX = 24;       // px from a unit's input jack to its sidechain jack
 constexpr int SOURCES_H = 52;     // px, the row of other tracks' jacks along the bottom
 constexpr int SOURCE_W = 132;     // px from one track's jack to the next
+constexpr int MIN_SOURCE_W = 90;  // …at the closest, when there are many
 constexpr int SOURCES_X = 118;    // px, the first track's jack
 constexpr int VOLUME_H = 26;      // px, a unit's fader under its name: an instrument's volume, an effect's Mix (dry / wet)
 constexpr int VOLUME_TEXT_W = 58; // px, its value, right of the fader (at least: valueWidth())
@@ -188,6 +189,7 @@ public:
     int top() const { return patch_panel::RAIL + patch_panel::PAD; }
     Point contentSize() const;       // room for every unit (the space grows as units are moved further)
     int sourcesTop() const;
+    int sourceSpacing() const;  // px between the other tracks' jacks: SOURCE_W, closer (to MIN_SOURCE_W) so OUT stays in sight
     void fit();
     Point sizeHint() const override { return contentSize(); }
     Rect unitRect(int index) const;

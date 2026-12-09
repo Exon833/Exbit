@@ -48,7 +48,7 @@ size_t needed(const ScopeSettings& s, int sr) {
 
 Json ScopeSettings::toJson() const {
     Json j = Json::object();
-    j["shown"] = Json(shown);
+    if (shownChosen) j["shown"] = Json(shown);
     j["mode"] = Json(std::string(spectrum ? "spectrum" : "waveform"));
     j["channels"] = Json(std::string(separate ? "separate" : "combined"));
     j["capture_ms"] = Json(captureMs);
@@ -64,7 +64,9 @@ Json ScopeSettings::toJson() const {
 
 ScopeSettings ScopeSettings::fromJson(const Json& j) {
     ScopeSettings s;
+    s.shown = theme::metric("scope-shown", 1) != 0;  // (no choice yet: as the skin says)
     if (!j.isObject()) return s;
+    s.shownChosen = j.has("shown");
     s.shown = j["shown"].toBool(s.shown);
     s.spectrum = j["mode"].toString("waveform") == "spectrum";
     s.separate = j["channels"].toString("combined") == "separate";

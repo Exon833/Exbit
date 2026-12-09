@@ -12,6 +12,7 @@
 
 #include "plugins/plugin.h"
 #include "ui/effect_window.h"
+#include "ui/patch_panel.h"
 #include "ui/preferences.h"
 #include "ui/shortcuts_dialog.h"
 #include "ui/transport_bar.h"
@@ -191,6 +192,26 @@ void run() {
     openEach("Sampler", [&] { sampler_dialog::openSampler(r.tracks[5]); });
     openEach("Pad Kit", [&] { pad_kit_dialog::openPadKit(r.tracks[6]); });
     openEach("MIDI effects", [&] { midi_effects_dialog::openMidiEffects(r.tracks[7]); });
+    {  // the patch space at its window's default size: OUT in sight (the other tracks' jacks closer together)
+        std::vector<Window*> before = shownOthers(&main);
+        main.openTrackPlugins(r.tracks[0]);
+        settle(2);
+        std::function<PatchPanel*(Widget*)> find = [&](Widget* w) -> PatchPanel* {
+            if (auto* panel = dynamic_cast<PatchPanel*>(w)) return panel;
+            for (auto& c : w->children())
+                if (PatchPanel* panel = find(c.get())) return panel;
+            return nullptr;
+        };
+        for (Window* win : shownOthers(&main))
+            if (std::find(before.begin(), before.end(), win) == before.end())
+                if (PatchPanel* panel = find(win)) {
+                    float out = panel->jackPoint({Jack::Target, PanelNode::out()}).x;
+                    printf("  the patch space (window %d px wide): OUT at x %.0f, %d px in sight\n", win->width(), out,
+                           panel->visibleWidth());
+                    CHECK(out + patch_panel::END_W / 2.f <= panel->visibleWidth());
+                    win->hideWindow();
+                }
+    }
     openEach("Effects (patch space)", [&] { main.openTrackPlugins(r.tracks[0]); });
     openEach("Command palette", [&] { main.showPalette(); });
     pictureEffect(main, "builtin:parametric_eq", "Effect - Parametric EQ");

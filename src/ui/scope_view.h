@@ -8,7 +8,8 @@
 //   note heard, standing still, its name shown) and how many cycles;
 //   for the spectrum: the FFT size, the window function, how fast it falls back, the slope (dB per
 //   octave) and the range shown.
-// Options → Master scope shows or hides it (the master's row is SCOPE_H shorter without it).
+// 👁 View → Master scope shows or hides it (the master's row is SCOPE_H shorter without it); until chosen, the skin's
+// --scope-shown decides (the Exbit skin: hidden, the design's waveform is in the title bar).
 //
 // A TRACK'S SCOPE (`key` a track: the built-in synth's window, ui/synth_dialog.h): the same, of what that track plays
 // (after its effects, fader and pan), captioned "Output"; Metering::watchScope keeps its audio while it is shown.
@@ -38,6 +39,7 @@ struct Track;
 
 struct ScopeSettings {
     bool shown = true;
+    bool shownChosen = false;  // the user chose `shown` (else the skin's --scope-shown decides)
     bool spectrum = false;  // (the waveform first)
     bool separate = false;  // left and right side by side
     int captureMs = 50;

@@ -258,15 +258,18 @@ void TitleCpu::show(double current, double average, int late, bool running) {
     update();
 }
 
-// "CPU %", then the bar (as tall as ::track's height, rounded) filled as far as the load
+// "CPU %", then the bar (as tall as ::track's height, rounded, from its margin-left) filled as far as the load
 void TitleCpu::paint(Painter& p) {
     const css::Style& st = computedStyle();
     Font f = ui::style::font(st, theme::uiFont());
     std::string label = "CPU %";
-    int labelW = (int)std::ceil(f.width(label)) + std::max(0, ui::style::px(st, "column-gap", 4));
-    ui::style::text(p, Rect(0, 0, labelW, height()), AlignLeft | AlignVCenter, label, f, ui::style::foreground(st));
+    int gap = std::max(0, ui::style::px(st, "column-gap", 4));
     const css::Style& track = computedStyle("track");
-    int left = std::max(labelW, ui::style::px(track, "margin-left", labelW)), barH = std::max(1, ui::style::px(track, "height", 7));
+    int left = std::max(1, ui::style::px(track, "margin-left", (int)std::ceil(f.width(label)) + gap));
+    float labelRoom = (float)std::max(1, left - gap);
+    if (f.width(label) > labelRoom) f = f.withPixelSize(f.pixelSize() * labelRoom / f.width(label));  // (a wider font: shrunk)
+    ui::style::text(p, Rect(0, 0, left, height()), AlignLeft | AlignVCenter, label, f, ui::style::foreground(st));
+    int barH = std::max(1, ui::style::px(track, "height", 7));
     RectF room((float)left, (height() - barH) / 2.0f, (float)std::max(0, width() - left), (float)barH);
     p.fillRoundedRect(room, barH / 2.0f, ui::style::color(track, "background-color", theme::c("base")));
     if (load > 0)

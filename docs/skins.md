@@ -451,6 +451,7 @@ made from `default.css` by `tools/skins_reference.py`.
 |---|---|---|
 | `--meter-gap` | `1px` | between a meter's bars |
 | `--scope-height` | `78px` | the master scope (with the gap above it) |
+| `--scope-shown` | `1` | the master scope shown (1) or hidden (0) until 👁 View → Master scope is chosen |
 | `--explorer-width` | `250px` | the Explorer's width at the start (it can be dragged) |
 | `--dock-title-height` | `22px` | the Explorer's title bar |
 | `--dock-close-size` | `18px` | its ✕ button |
@@ -797,7 +798,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
   `background-color`, `width`). **`MetronomeToggle`** (`#metronome`): a box; `::bar` (`color`, `width`: its
   thickness, `height`: its length), dimmed while the metronome is off; `:checked` while on. **`TitleCpu`**
   (`#cpu`): "CPU %" in its `color` and font, `column-gap`; `::track` (`background-color`, `height`, `margin-left`:
-  where the bar starts) and `::bar` (`background-color`): the load. `Button#tap`, `Label#title` and
+  where the bar starts, "CPU %" shrunk to fit before it; none: after it) and `::bar` (`background-color`): the load. `Button#tap`, `Label#title` and
   `Scope#spectrum` / `Scope#waveform` are its TAP, title and scopes. **`LoudnessDisplay`** (a `Label`: `#lufs`). **`LoudnessBar`** (under the master's meter: its short-term LUFS from −36 to 0, with a 2 px marker at Options → Loudness target; in `--meter-ok` / `--meter-warn` on `--meter-bg`; its height: the `lufs-bar-height` metric, 4 px). **`UpdateNotice`**: `color`, the font; `::link`
   `color`.
 
