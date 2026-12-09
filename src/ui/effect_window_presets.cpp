@@ -49,10 +49,12 @@ void EffectWindow::showDifferences() {
         bool differs = std::find(marked.begin(), marked.end(), (int)i) != marked.end();
         if (differs) {
             label->setColor(ui::style::foreground(computedStyle("changed")));  // (EffectWindow::changed)
+            label->addStyleClass("changed");  // (EffectWindow Label.changed: a skin may mark it more, e.g. underlined)
             presets::Compare* c = presets::compareOf(slot.get());
             label->setToolTip(std::string("Differs from the ") + (c && c->onKept ? "settings of Now" : "kept settings"));
         } else {
             label->clearColor();
+            label->removeStyleClass("changed");
             label->setToolTip("");
         }
     }

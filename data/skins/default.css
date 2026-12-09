@@ -523,6 +523,7 @@ FileDialog::form { row-gap: 6px; }
     --panel-width: 276px;          /* the track rows' panel */
     --overview-height: 44px;       /* the overview's standard height (the least it can be dragged to) */
     --overview-max-height: 320px;  /* … the most */
+    --overview-shown: 1;           /* the overview shown (1) or hidden (0) until 👁 View → Project overview is chosen */
     --clip-header-height: 16px;    /* a clip's name strip (drag it to move the clip) */
     --clip-edge-width: 6px;        /* a clip's ends (drag them to trim it) */
     --fade-handle-size: 7px;       /* an audio clip's fade handles */
@@ -1201,7 +1202,8 @@ UpdateNotice { color: var(--dimmed-text); font-size: 8pt; }
 UpdateNotice::link { color: var(--dimmed-text); }
 
 /* A built-in effect's window: the curve (an EQ's response, with the analyzer's spectrum behind it), the meters,
-   the tuner. ::changed colours a parameter's name that differs from the kept settings (Compare). */
+   the tuner. ::changed colours a parameter's name that differs from the kept settings (Compare; the name's Label
+   then has the class .changed too). */
 EffectWindow { background-color: var(--window); padding: 9px; row-gap: 6px; column-gap: 6px; }
 EffectWindow::slider { min-width: 220px; }
 EffectWindow::value { min-width: 80px; }

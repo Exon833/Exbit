@@ -14,6 +14,8 @@
 #include "ui/colors.h"
 #include "ui/explorer.h"
 #include "ui/main_window.h"
+#include "ui/overview.h"
+#include "ui/transport_bar.h"
 #include "ui/preferences.h"
 #include "ui/skin.h"
 #include "ui/theme.h"
@@ -135,6 +137,52 @@ void testExplorer() {
     window->requestClose();
 }
 
+// a window as a new one opens: shown, its first frames run
+MainWindow* openWindow() {
+    MainWindow* window = new MainWindow();
+    window->askBeforeClosing = false;
+    window->resizeWindow(1280, 800);
+    window->showWindow();
+    App::get().advanceTimers(0.02);
+    App::get().tick();
+    App::get().doLayouts();
+    return window;
+}
+
+// View → Project overview: hidden in the Exbit skin until shown (the design has no overview), the choice remembered;
+// another skin without a choice shows it
+void testOverview() {
+    MainWindow* window = openWindow();
+    ui::Action* entry = nullptr;
+    for (auto& a : window->transport->menus[2]->actions())
+        if (a->text == "Project &overview") entry = a.get();
+    CHECK(entry && entry->checkable && !entry->checked && !entry->tooltip.empty());
+    CHECK(!window->overview->isVisible() && !window->overviewCaption->isVisible());
+    if (entry) ui::Menu::activate(entry);
+    App::get().doLayouts();
+    CHECK(window->overview->isVisible() && window->overviewCaption->isVisible() && entry && entry->checked);
+    CHECK(window->overview->height() > 0 && Preferences::load().overview == 1);
+    window->requestClose();
+    App::get().collectGarbage();
+    window = openWindow();  // (remembered)
+    CHECK(window->overview->isVisible());
+    window->showOverview(false);
+    CHECK(!window->overview->isVisible() && Preferences::load().overview == 0);
+    window->requestClose();
+    App::get().collectGarbage();
+    settings::remove("options/overview");  // (no choice: the skin's)
+    Preferences dark = Preferences::load();
+    dark.skin = "Dark";
+    dark.save();
+    window = openWindow();
+    CHECK(window->skin.name == "Dark" && window->overview->isVisible());
+    window->requestClose();
+    App::get().collectGarbage();
+    Preferences back = Preferences::load();
+    back.skin = "Exbit";
+    back.save();
+}
+
 }  // namespace
 
 int main() {
@@ -148,5 +196,6 @@ int main() {
     testSkin();
     testExplorer();
     App::get().collectGarbage();
+    testOverview();
     TEST_MAIN_END();
 }

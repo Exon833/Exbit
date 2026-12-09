@@ -434,6 +434,7 @@ void MainWindow::buildLayout() {
     // (the status bar isn't shown either: the Explorer runs to the bottom, as the design has it; its messages show in
     // the title bar's middle, TransportBar::showMessage. It stays, 0 px and out of the layout: the log, the hints)
     status->setGeometry(0, 0, 0, 0);
+    fitOverview();
     fitTimelineFrame();
 }
 
@@ -727,6 +728,9 @@ void MainWindow::buildViewMenu() {
                                              [this](bool on) { showSignatureLane(on); });
     signatureLaneAction->tooltip = "A lane under the tempo lane with the time signatures: click a bar to add one, drag a "
                                    "block's start along the bars, double-click to type it, right-click to remove it";
+    overviewAction = menu->addCheckable("Project &overview", overview->isVisible(), [this](bool on) { showOverview(on); });
+    overviewAction->tooltip = "A strip over the timeline with the whole song in small: click or drag it to go there, "
+                              "drag its bottom edge to make it taller";
     menu->addSeparator();
     menu->addAction("Show all automation", [this] { showAllAutomation(true); });
     menu->addAction("Hide all automation", [this] { showAllAutomation(false); });
@@ -747,6 +751,20 @@ void MainWindow::showTempoLane(bool on) {
     timeline->lanesChanged();  // (the lanes start lower; the panel rebuilds)
     if (overview) overview->update();
     util::debugf("main window: tempo lane %s\n", on ? "shown" : "hidden");
+}
+
+void MainWindow::showOverview(bool on) {
+    prefs.overview = on ? 1 : 0;
+    prefs.save();
+    fitOverview();
+}
+
+void MainWindow::fitOverview() {
+    bool on = prefs.overview >= 0 ? prefs.overview == 1 : theme::metric("overview-shown", 1) != 0;
+    overview->setVisible(on);
+    overviewCaption->setVisible(on);
+    if (overviewAction) overviewAction->setChecked(on);
+    util::debugf("main window: overview %s\n", on ? "shown" : "hidden");
 }
 
 void MainWindow::showSignatureLane(bool on) {
@@ -1112,6 +1130,7 @@ void MainWindow::restyle() {
     fitExplorerWidth();
     panel->rebuild();
     master->restyle();
+    fitOverview();  // (as the new skin says, unless the user chose)
     overviewCaption->update();
     overview->forgetImage();  // (its cached image used the old colours)
     overview->refresh();
