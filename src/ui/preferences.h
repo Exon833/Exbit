@@ -38,6 +38,7 @@ struct Preferences {
     int gridContrast = 100;                 // Options → Grid contrast: % of the grid lines' distance from the lane
     std::string skinAdjustments;            // Options → Skin → Adjust colours…: skin::Adjustments::toText ("" = none)
     int overviewH = 44;
+    int overview = -1;                      // View → Project overview: 1 shown, 0 hidden, -1 as the skin says (--overview-shown)
     bool randomTrackColors = false;
     bool clipsFollowTrack = false;
     bool roundedCorners = true;

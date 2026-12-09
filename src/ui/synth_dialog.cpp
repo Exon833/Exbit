@@ -742,7 +742,7 @@ SynthDialog::SynthDialog(ui::Window* window, TrackPtr track_)
     presetName = add<ui::Label>();
     presetName->addStyleClass("heading");
     presetName->setElide(true);  // (a long preset or tuning name: shortened with …, whole in its tooltip)
-    presetsButton = ui::pushButton(this, "Presets \xe2\x96\xbe");
+    presetsButton = ui::pushButton(this, "Presets");  // (its menu draws its ▾)
     presetsMenu.aboutToShow = [this](ui::Menu* m) { fillPresets(m); };
     presetsButton->setMenu(&presetsMenu);
     presetsButton->setToolTip("The presets by category, your own, and the classic voice");

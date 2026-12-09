@@ -206,6 +206,9 @@ public:
     ui::Action* tempoLaneAction = nullptr;
     void showSignatureLane(bool on);     // View → Time signature lane: under the tempo lane (timeline_signature.cpp)
     ui::Action* signatureLaneAction = nullptr;
+    void showOverview(bool on);          // View → Project overview: the song's strip over the timeline (remembered)
+    void fitOverview();                  // shown as chosen; with no choice, as the skin says (--overview-shown)
+    ui::Action* overviewAction = nullptr;
     void refreshTimingRows();            // the lanes' rows: shown with their lanes, as tall, the range as it is
     void setExplorerWidth(int w);        // chosen (clamped to the window's room)
     void fitExplorerWidth();             // the chosen width, in the room the window has now

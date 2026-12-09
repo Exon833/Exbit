@@ -974,7 +974,7 @@ void ListWidget::scrollToRow(int row) {
     if (row < 0 || row >= count()) return;
     int y = row * rowHeight, v = bar_->value(), vh = viewRect().h;
     if (y < v) v = y;
-    else if (y + rowHeight > v + vh) v = y + rowHeight - vh;
+    else if (y + rowHeight > v + vh) v = vh >= rowHeight ? y + rowHeight - vh : y;  // (no room yet: the row on top)
     bar_->setValue(v);
 }
 
@@ -1354,7 +1354,7 @@ void TreeWidget::scrollToNode(Node* n) {
     if (row < 0) return;
     int y = row * rowHeight, v = bar_->value(), vh = viewRect().h;
     if (y < v) v = y;
-    else if (y + rowHeight > v + vh) v = y + rowHeight - vh;
+    else if (y + rowHeight > v + vh) v = vh >= rowHeight ? y + rowHeight - vh : y;  // (no room yet: the row on top)
     bar_->setValue(v);
 }
 

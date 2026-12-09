@@ -360,7 +360,9 @@ void CommandPalette::refill() {
         it.tooltip = c.tooltip;
         list->addItem(std::move(it));
     }
-    if (list->count()) list->setCurrentRow(0);
+    int first = 0;  // (the first one Enter can run: a greyed one shows no highlight)
+    while (first < list->count() - 1 && !list->item(first).enabled) first++;
+    if (list->count()) list->setCurrentRow(first);
     util::debugf("command palette: \"%s\": %d of %zu commands\n", q.c_str(), list->count(), commands.size());
 }
 

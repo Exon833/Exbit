@@ -436,6 +436,7 @@ made from `default.css` by `tools/skins_reference.py`.
 | `--panel-width` | `276px` | the track rows' panel |
 | `--overview-height` | `44px` | the overview's standard height (the least it can be dragged to) |
 | `--overview-max-height` | `320px` | … the most |
+| `--overview-shown` | `1` | the overview shown (1) or hidden (0) until 👁 View → Project overview is chosen |
 | `--clip-header-height` | `16px` | a clip's name strip (drag it to move the clip) |
 | `--clip-edge-width` | `6px` | a clip's ends (drag them to trim it) |
 | `--fade-handle-size` | `7px` | an audio clip's fade handles |
@@ -860,7 +861,7 @@ from its style is `--layout-spacing` (rows and columns) and `--grid-spacing` (gr
 ### Effect windows and other windows
 
 - **`EffectWindow`**: `background-color`, `padding`, `row-gap`, `column-gap`. Parts `::slider` and `::value`
-  (`min-width`), `::changed` (`color`).
+  (`min-width`), `::changed` (`color`; the changed name's `Label` has the class `.changed` too).
 - **`CurveView`**: a box. Parts `::grid` (`color`, `stroke-width`, the font), `::analyzer` (`color`,
   `fill-opacity`, `stroke-opacity`, `stroke-width`), `::curve` (`color`, `stroke-width`), `::grid-label` (the
   grid's labels: `color`, the font; by default the grid's), `::fill` (the area under the curve: `color`,

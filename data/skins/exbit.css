@@ -96,3 +96,71 @@ Explorer::list { background-color: var(--base); padding: 4px; row-gap: 4px; }
 FileView::header { background-color: var(--base); }
 SampleWaveform { background-color: var(--base); }
 ToolButton.explorer-play { color: #ffffff; }
+
+/* ======================================== other windows (agent 4) ========================================
+   The windows the design doesn't show, in its idea: #1a1a1a windows, #333 fields and surfaces, #4d4d4d buttons with
+   2 px corners, white text and lines, #949494 dividers, no accent colour (light grey #ccc with dark text where a
+   control is lit or chosen), flat. Colours that are data stay: clips and notes, the synth's sources, the patch's
+   cables, the Pad Kit's choke groups, an EQ's bands. */
+
+:root {
+    --overview-shown: 0;           /* the song's overview strip: hidden (the design has none); 👁 View → Project overview */
+    --accent-audio: #b3b3b3;       /* (the kinds of track: greys, as the design's track headers) */
+    --accent-midi: #b3b3b3;
+    --accent-return: #b3b3b3;
+    --meter-ok: #b3b3b3;           /* meters in greys, as the design's; 0 dB stays red (--meter-hot) */
+    --meter-warn: #e6e6e6;
+    --key-sounding: #8c8c8cc8;     /* a key sounding: grey over the white and black keys */
+    --keys-label: #333333;
+    --title-bar-height: 25px;      /* the windows' own frames: as the main window's title bar (24.6 px) */
+}
+
+/* windows in Exbit's own frame: the main window's title bar (#1a1a1a, its title centred, light grey glyphs) */
+Window:framed { border-color: #333333; }
+Window:framed:active { border-color: #4d4d4d; }
+TitleBar, TitleBar:inactive { background-color: #1a1a1a; }
+TitleBar::title { text-align: center; }
+TitleBar::minimize, TitleBar::maximize, TitleBar::close { width: 30px; color: #e6e6e6; }
+TitleBar::minimize:hover, TitleBar::maximize:hover, TitleBar::close:hover { background-color: #4d4d4d; color: #ffffff; }
+TitleBar::minimize:pressed, TitleBar::maximize:pressed, TitleBar::close:pressed { background-color: #666666; color: #ffffff; }
+
+/* menus, drop-down lists, tooltips: #333 boxes edged #949494, compact rows */
+Menu { padding: 3px 0; }
+Menu::item { padding: 4px 22px; }
+Menu, ComboPopup, ToolTip { border-radius: 0; box-shadow: none; }
+ToolTip { padding: 3px 5px; }
+
+/* fields, tabs, sliders, check boxes: flat, 2 px corners; a slider as the design's fader (a #949494 line) */
+LineEdit, SpinBox, ComboBox, ProgressBar, CheckBox::indicator, ListWidget::indicator, PatchPanel::unit,
+PatchPanel::reload, PatchPanel::knob, SynthPage::choice, SynthPage::wave, Swatch::chip { border-radius: 2px; }
+Slider::groove { width: 2px; height: 2px; background-color: #949494; border-radius: 0; }
+Slider::fill { background-color: #e6e6e6; border-radius: 0; }
+Slider::handle { background-color: #e6e6e6; }
+Slider::handle:hover, Slider::handle:pressed { background-color: #ffffff; }
+TabWidget::tab:selected { color: #ffffff; }
+/* a switched-on button (a page chosen, Scope, Steps…): light grey with dark text, as the headers' lit buttons; its
+   focus edge dark on it */
+Button:checked { background-color: #cccccc; color: #1a1a1a; }
+Button:checked:hover { background-color: #e6e6e6; }
+PushButton:focus:checked, ToolButton:focus:checked { border-color: #1a1a1a; }
+SplitterHandle:hover, SplitterHandle:pressed { color: #e6e6e6; }
+
+ListWidget::indicator { border-color: #949494; }  /* (a row's check box: 3:1 on the list's #333) */
+
+/* the built-in synth: flat sections with 2 px corners; its choices (Saw, None, Filter 1…) as the design's buttons */
+SynthPage::section { border-radius: 2px; box-shadow: none; }
+SynthPage::choice { background-color: #4d4d4d; border-color: #4d4d4d; color: #ffffff; }
+/* the MIDI editor: black keys' rows a step darker than the white keys' (the lanes are one grey); Steps' pads as
+   buttons on their rows */
+PianoRoll::row:white { background-color: #333333; }
+PianoRoll::row:black { background-color: #2b2b2b; }
+Steps::row { background-color: #2b2b2b; }
+Steps::pad { background-color: #4d4d4d; }
+
+/* effect windows: a changed parameter's name underlined (its colour, --accent, is a grey here like the others') */
+EffectWindow Label.changed { text-decoration: underline; }
+CurveView::grid-label { color: #b3b3b3; }  /* (the scale's numbers: 4.5:1 on the curve's #333) */
+Tuner::note:in-tune { color: #ffffff; }
+Tuner::needle:in-tune { background-color: #ffffff; }
+PatchPanel::led:on { background-color: #e6e6e6; }
+PatchPanel::led:idle { background-color: #808080; }

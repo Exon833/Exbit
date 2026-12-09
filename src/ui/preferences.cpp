@@ -125,6 +125,7 @@ Preferences Preferences::load() {
     p.skinAdjustments = getStr("skin_adjustments", p.skinAdjustments);
     p.gridContrast = std::clamp(getInt("grid_contrast", p.gridContrast), 25, 300);
     p.overviewH = getInt("overview_h", p.overviewH);
+    p.overview = getInt("overview", p.overview);
     p.randomTrackColors = getBool("random_track_colors", p.randomTrackColors);
     p.clipsFollowTrack = getBool("clips_follow_track", p.clipsFollowTrack);
     p.roundedCorners = getBool("rounded_corners", p.roundedCorners);
@@ -183,6 +184,7 @@ Preferences Preferences::load() {
     p.known_["skin_adjustments"] = Json(p.skinAdjustments);
     p.known_["grid_contrast"] = Json(p.gridContrast);
     p.known_["overview_h"] = Json(p.overviewH);
+    p.known_["overview"] = Json(p.overview);
     p.known_["random_track_colors"] = Json(p.randomTrackColors);
     p.known_["clips_follow_track"] = Json(p.clipsFollowTrack);
     p.known_["rounded_corners"] = Json(p.roundedCorners);
@@ -249,6 +251,7 @@ void Preferences::save() const {
     put("skin_adjustments", skinAdjustments);
     put("grid_contrast", gridContrast);
     put("overview_h", overviewH);
+    put("overview", overview);
     put("random_track_colors", randomTrackColors);
     put("clips_follow_track", clipsFollowTrack);
     put("rounded_corners", roundedCorners);
