@@ -1116,20 +1116,29 @@ int mixClips(Project& project, float* out, int outChannels, int frames, bool has
             }
         }
     }
-    if (plugins && !only) {
+    const int heardLate = st.compensate ? latest + master : 0;
+    // THE MASTER'S AUTOMATION (model.h): its Volume and Pan lanes after the master effects, read where what is heard
+    // now was played (as a track's fader is), only while one has points
+    bool masterLanes = false;
+    auto masterLaneList = project.master->automation.get();  // (kept for the buffer: model.h THREADS)
+    if (hasStart)
+        for (auto& lane : *masterLaneList) masterLanes = masterLanes || !lane->points.get()->empty();
+    bool masterPatch = plugins && !only && !patch::isStraight(*masterCables);
+    if (masterPatch || masterLanes) {
         int w = std::min(2, outChannels);
         float* m[2] = {st.master.data(), st.master.data() + cap};
-        if (!patch::isStraight(*masterCables)) {
-            for (int c = 0; c < w; c++)
-                for (int i = 0; i < frames; i++) m[c][i] = out[(size_t)i * outChannels + c];
+        for (int c = 0; c < w; c++)
+            for (int i = 0; i < frames; i++) m[c][i] = out[(size_t)i * outChannels + c];
+        if (masterPatch) {
             auto state = patch::stateOf(project.masterPatchState);
             patch::runPatch(masterCables, *masterEffects, m, w, frames, sr, *state, st.feeds.data(), st.feeds.size(),
                             latest, transport);
-            for (int c = 0; c < w; c++)
-                for (int i = 0; i < frames; i++) out[(size_t)i * outChannels + c] = m[c][i];
         }
+        if (masterLanes) applyFader(m, w, frames, *project.master, hasStart, start - heardLate, sr);
+        for (int c = 0; c < w; c++)
+            for (int i = 0; i < frames; i++) out[(size_t)i * outChannels + c] = m[c][i];
     }
-    return st.compensate ? latest + master : 0;
+    return heardLate;
 }
 
 }  // namespace mixer

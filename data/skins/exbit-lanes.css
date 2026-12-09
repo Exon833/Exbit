@@ -3,7 +3,7 @@
    Where the controls go is the program's (ui/lane_panel_header.h THE HEADER); these are their sizes and colours. */
 
 :root {
-    --ruler-height: 48px;            /* the Master row (the ruler's bars in a thin strip at its top): 47 px + 1 gap */
+    --ruler-height: 47px;            /* the Master row (the ruler's bars in a thin strip at its top): 46 px + 1 gap (the design's 46.6 + 1: its rows under it land within 1 px) */
     --tempo-lane-height: 29px;       /* "Master - BPM": 28 px + 1 gap */
     --signature-lane-height: 29px;   /* "Master - Signature" */
     --master-divider-height: 2px;    /* the line under the master section, across the timeline and the rows */

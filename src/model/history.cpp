@@ -155,7 +155,9 @@ Snapshot::Snapshot(const Project& p) : d_(std::make_unique<SnapshotData>()) {
     };
     for (auto& g : p.groups())  // (nested groups too, and their buses below as tracks: model.h GROUP BUSES)
         if (first(g.get())) d.groupData.emplace_back(g, take(*g));
-    for (auto& t : p.allTracks()) {
+    std::vector<TrackPtr> every = p.allTracks();
+    every.push_back(p.master);  // (its Volume and Pan lanes: model.h THE MASTER'S AUTOMATION)
+    for (auto& t : every) {
         if (first(t.get())) d.trackData.emplace_back(t, take(*t));
         if (t->frozen) clip(t->frozen);
         for (auto& lane : t->automation)

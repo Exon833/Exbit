@@ -110,6 +110,8 @@ struct Screen {  // the design's layout at 1920 × 1080: the timeline, the maste
     Timeline* timeline = nullptr;
     std::unique_ptr<MasterStrip> master;
     TimingLaneRow* bpm = nullptr;
+    TimingLaneRow* volume = nullptr;  // (Master - Volume, Master - Pan: under it)
+    TimingLaneRow* pan = nullptr;
     LanePanel* panel = nullptr;
     Screen() {
         audio = project.addTrack(Kind::Audio);
@@ -128,7 +130,12 @@ struct Screen {  // the design's layout at 1920 × 1080: the timeline, the maste
         int x = 1920 - lane_panel::panelWidth();
         masterRow->setGeometry(x, 25, lane_panel::panelWidth(), lanes::masterHeight());
         bpm = win.add<TimingLaneRow>(TimingLaneRow::Kind::Tempo, *timeline, [] { lanes::setTempoLaneShown(false); });
-        bpm->setGeometry(x, 25 + lanes::rulerHeight(), lane_panel::panelWidth(), lanes::tempoLaneHeight());
+        bpm->setGeometry(x, 25 + lanes::tempoLaneTop(), lane_panel::panelWidth(), lanes::tempoLaneHeight());
+        volume = win.add<TimingLaneRow>(TimingLaneRow::Kind::Volume, *timeline, [] { lanes::setTempoLaneShown(false); });
+        volume->setGeometry(x, 25 + lanes::masterLanesTop(), lane_panel::panelWidth(), lanes::tempoLaneHeight());
+        pan = win.add<TimingLaneRow>(TimingLaneRow::Kind::Pan, *timeline, [] { lanes::setTempoLaneShown(false); });
+        pan->setGeometry(x, 25 + lanes::masterLanesTop() + lanes::tempoLaneHeight(), lane_panel::panelWidth(),
+                         lanes::tempoLaneHeight());
         panel = win.add<LanePanel>(project, *timeline, *master, engine.channels, [](const TrackPtr&) {});
         panel->instruments.fill = [](ui::Menu& m, const TrackPtr&) { m.addAction("Built-in synth"); };
         panel->rebuild();
@@ -149,7 +156,7 @@ struct Screen {  // the design's layout at 1920 × 1080: the timeline, the maste
 static void testGeometry() {
     Screen s;  // (the tempo lane shown)
     // the sizes the skin gives the master section and the rows (the design's, rounded to whole pixels)
-    CHECK(lane_panel::panelWidth() == 235 && lanes::rulerHeight() == 48 && lanes::tempoLaneHeight() == 29 &&
+    CHECK(lane_panel::panelWidth() == 235 && lanes::rulerHeight() == 47 && lanes::tempoLaneHeight() == 29 &&
           lanes::dividerHeight() == 2 && config::TRACK_H == 48 && header::buttonSize() == 16);
     LaneFrame* track = s.panel->frames[s.audio];
     LaneFrame* midi = s.panel->frames[s.midi];
@@ -161,16 +168,30 @@ static void testGeometry() {
     CHECK_NEAR(s.master->frame->height() - 1, 46.6, 2);
     CHECK_NEAR(s.bpm->mapTo(&s.win, Point(0, 0)).y, 72.7, 2);
     CHECK_NEAR(s.bpm->height() - 1, 27.7, 2);
+    // Master - Volume (101.6) and Master - Pan (130.6), 27.7 tall, each as its lane on the timeline
+    CHECK_NEAR(s.volume->mapTo(&s.win, Point(0, 0)).y, 101.643, 2);
+    CHECK_NEAR(s.pan->mapTo(&s.win, Point(0, 0)).y, 130.585, 2);
+    CHECK_NEAR(s.volume->height() - 1, 27.7, 2);
+    CHECK_NEAR(s.pan->height() - 1, 27.7, 2);
+    CHECK(s.volume->name->text() == "Master - Volume" && s.pan->name->text() == "Master - Pan");
+    nearDesign(s.pan->close, 214.0, 5.4, 16.45, 16.45, "Master - Pan's ✕");
+    std::vector<Lane> masterLanes = lanes::masterLanes(s.project);
+    CHECK(masterLanes.size() == 2);
+    if (masterLanes.size() == 2) {
+        CHECK(masterLanes[0].automation->param == "Volume" && masterLanes[1].automation->param == "Pan");
+        CHECK(25 + masterLanes[0].top == s.volume->mapTo(&s.win, Point(0, 0)).y);
+        CHECK(25 + masterLanes[1].bottom() == s.pan->mapTo(&s.win, Point(0, s.pan->height())).y);
+    }
     CHECK_NEAR(track->height() - 1, 46.6, 2);
     CHECK_NEAR(track->width(), 235.2, 2);
     // the divider (1.634 px of #949494) right above the first track's row, and the second row 47.8 below the first
     int trackTop = track->mapTo(&s.win, Point(0, 0)).y, dividerY = s.panel->mapTo(&s.win, Point(0, 0)).y;
     CHECK(trackTop - dividerY == lanes::dividerHeight());
     CHECK_NEAR(midi->mapTo(&s.win, Point(0, 0)).y - trackTop, 207.713 - 159.928, 2);
-    // (the design's master section also has Master - Volume and Master - Pan: the master has no automation of its own
-    // yet, so its tracks start that much higher: said, not failed)
-    std::printf("  tracks start at y %d (the design's 159.9: its Master - Volume and Master - Pan rows %d px)\n",
-                trackTop, (int)std::lround(159.928 - trackTop));
+    // the divider follows Master - Pan (the design's at 158.3), the tracks under it (159.9)
+    CHECK(dividerY == s.pan->mapTo(&s.win, Point(0, s.pan->height())).y);
+    CHECK_NEAR(dividerY, 158.294, 2);
+    CHECK_NEAR(trackTop, 159.928, 2);
     // a track's row (Exbit-Style.svg, "Audio lane 1" at 1684.8, 159.928)
     nearDesign(buttonOf(track, "M"), 25.8, 5.0, 16.45, 16.45, "M");
     nearDesign(findAll<SoloButton>(track).front(), 45.5, 5.0, 16.45, 16.45, "S");
@@ -300,6 +321,43 @@ static void testRemoveUndo() {
     CHECK(s.panel->frames.size() == 2);
 }
 
+static void testMasterLanes() {
+    // Master - Volume and Master - Pan: drawn on the timeline as any automation lane (a double-click adds a point,
+    // undone by Edit → Undo), never removed, never the track recorded onto; ✕ and the Master row hide all three
+    Screen s;
+    history::History history(s.project, s.engine.sr);
+    std::vector<Lane> master = lanes::masterLanes(s.project);
+    CHECK(master.size() == 2);
+    if (master.size() != 2) return;
+    const Lane volume = master[0];
+    ui::MouseEvent click;
+    click.pos = Point(400, volume.top + volume.height / 2);
+    click.globalPos = click.pos;
+    click.button = click.buttons = plat::LeftButton;
+    auto lane = s.timeline->laneAt(click.pos.y);
+    CHECK(lane && lane->automation == volume.automation && lane->owner == s.project.master);
+    s.timeline->mouseDoubleClick(click);
+    s.timeline->mouseRelease(click);
+    CHECK(volume.automation->points.size() == 1);
+    CHECK(s.timeline->currentTrack != s.project.master);
+    s.timeline->removeAutomation(s.project.master, volume.automation);  // (refused: the master's lanes stay)
+    CHECK(s.project.master->automation.size() == 2);
+    CHECK(history.check(s.engine.sr) && history.undo(s.engine.sr));
+    CHECK(volume.automation->points.empty());
+    CHECK(history.redo(s.engine.sr) && volume.automation->points.size() == 1);
+    s.picture("master-drawn");
+    // ✕ on Master - Pan hides BPM, Volume and Pan; the Master row's automation button shows them again
+    s.pan->close->clicked.emit();
+    CHECK(!lanes::tempoLaneShown() && lanes::masterLanes(s.project).empty());
+    CHECK(lanes::lanesTop() == lanes::masterHeight() + lanes::signatureLaneHeight() + lanes::dividerHeight());
+    s.volume->fit();
+    CHECK(!s.volume->isVisible());
+    s.master->lanesButton->clicked.emit();
+    CHECK(lanes::tempoLaneShown() && lanes::masterLanes(s.project).size() == 2);
+    s.volume->fit();
+    CHECK(s.volume->isVisible());
+}
+
 static void testPictures() {
     // the whole layout at 1920 × 1080, and the headers enlarged 3× (as the design's crop: viewBox 1680 22 240 235)
     Screen s;
@@ -307,6 +365,15 @@ static void testPictures() {
     Image all = s.win.framebuffer();
     savePng(SAMPLES + "/lanes-headers-3x.png", enlarged(all.copy(Rect(1680, 22, 240, 235)), 3));
     savePng(SAMPLES + "/lanes-master-3x.png", enlarged(all.copy(Rect(1680, 22, 240, 90)), 3));
+    // the master section as the design's crops have it (viewBox "1680 22 240 140" and "288 22 1632 140"), a point drawn
+    // on Master - Volume and Master - Pan each
+    for (auto& lane : s.project.master->automation)
+        lane->setPoints({{0.5, lane->param == "Volume" ? 0.8 : 0.5, 0}, {4.0, lane->param == "Volume" ? 0.4 : 0.9, 0}});
+    s.picture("master");
+    Image drawn = s.win.framebuffer();
+    savePng(SAMPLES + "/master-right-3x.png", enlarged(drawn.copy(Rect(1680, 22, 240, 140)), 3));
+    savePng(SAMPLES + "/master-wide.png", drawn.copy(Rect(288, 22, 1632, 140)));
+    savePng(SAMPLES + "/master-wide-left-3x.png", enlarged(drawn.copy(Rect(288, 22, 400, 140)), 3));
     // colours: a row #1a1a1a, a button #4d4d4d, a meter #333, the timeline #333, the divider #949494
     CHECK(all.colorAt(1800, 60) == Color(0x1a, 0x1a, 0x1a));
     Point m = s.master->muteButton->mapTo(&s.win, Point(2, 8));
@@ -327,6 +394,7 @@ int main() {
     testGeometry();
     testLeftOutControlsReachable();
     testRemoveUndo();
+    testMasterLanes();
     testPictures();
     TEST_MAIN_END();
 }

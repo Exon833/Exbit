@@ -6,12 +6,12 @@
 //     +----------+------------------------------------------+---------------+
 //     | Explorer | Overview (whole project, compressed)     | caption       |
 //     | (dock,   +------------------------------------------+---------------+
-//     | View     | Timeline (in a ScrollArea)               | CpuMonitor    |
-//     | menu)    |   ruler                                  +---------------+
-//     |          |   track lanes ...                        | LanePanel     |
+//     | View     | Timeline (in a ScrollArea)               | Master row    |
+//     | menu)    |   ruler, master lanes (BPM, Volume, Pan) | their rows    |
+//     |          |   track lanes ...                        +---------------+
+//     |          |                                          | LanePanel     |
 //     |          |                                          |  (scroll-     |
 //     |          |                                          |   synced)     |
-//     |          | master lane (pinned over the tracks)     | master row    |
 //     +----------+------------------------------------------+---------------+
 //     | status bar                                                          |
 //     +---------------------------------------------------------------------+
@@ -37,7 +37,6 @@
 #include "ui/toolkit/menu.h"
 #include "ui/toolkit/widget.h"
 
-class CpuMonitor;
 class TimingLaneRow;
 class Explorer;
 class HistoryWindow;
@@ -46,7 +45,6 @@ class MasterStrip;
 class MidiEditor;
 class MixExporter;
 class Overview;
-class PinToBottom;
 class PluginHost;
 class PluginsDialog;
 class Recording;
@@ -143,19 +141,19 @@ public:
     Timeline* timeline = nullptr;
     ui::ScrollArea* panelScroll = nullptr;
     LanePanel* panel = nullptr;
-    CpuMonitor* cpuMonitor = nullptr;
     Overview* overview = nullptr;
     ui::Label* overviewCaption = nullptr;
-    ui::Widget* frameGap = nullptr;      // above the CPU monitor: as tall as the timeline frame's top
-    TimingLaneRow* tempoRow = nullptr;   // under the CPU monitor: the tempo lane's row (Min, Max, Auto, ✕)…
-    TimingLaneRow* signatureRow = nullptr;  // …and the time-signature lane's (timing_rows.h)
+    ui::Widget* frameGap = nullptr;      // above the Master row: as tall as the timeline frame's top
+    TimingLaneRow* tempoRow = nullptr;   // under the Master row: the tempo lane's row (Master - BPM; range on its menu)…
+    TimingLaneRow* signatureRow = nullptr;  // …the time-signature lane's (timing_rows.h)…
+    TimingLaneRow* volumeRow = nullptr;  // …and the master's Volume and Pan lanes' (Master - Volume, Master - Pan)
+    TimingLaneRow* panRow = nullptr;
     Explorer* explorer = nullptr;
     ui::Widget* explorerDock = nullptr;  // the Explorer with its title bar
     ui::SplitterHandle* explorerHandle = nullptr;
     int explorerWidth = 0;   // as shown (narrower while the window is too narrow for the one chosen)
     int explorerChosen = 0;  // as dragged to (or the skin's): shown again when the window is wide enough
     ui::StatusBar* status = nullptr;
-    std::vector<std::unique_ptr<PinToBottom>> masterPins;
     std::unique_ptr<UpdateChecker> updates;
     // menu entries
     ui::Action* explorerAction = nullptr;

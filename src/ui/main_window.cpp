@@ -28,7 +28,6 @@
 #include "ui/autosave.h"
 #include "ui/colors.h"
 #include "ui/commands.h"
-#include "ui/cpu_monitor.h"
 #include "ui/timing_rows.h"
 #include "ui/explorer.h"
 #include "ui/history_window.h"
@@ -240,7 +239,6 @@ MainWindow::MainWindow() : ui::Window(mainOptions()) {
         panel->loadPlugins = [this](const std::vector<SlotPtr>& slots) { return plugins->restore(slots); };
         panelScroll->setContent(std::move(p), false);  // (it sets its own height)
     }
-    cpuMonitor = add<CpuMonitor>();
     overview = add<Overview>(project, engine, timeline, scroll, prefs.overviewH);
     overview->resizedTo.connect([this](int h) { overviewResized(h); });
     explorer = new Explorer([this](const std::string& path) { timeline->addFile(path, timeline->cursor); }, engine);
@@ -347,7 +345,6 @@ MainWindow::~MainWindow() {
     fxWindows.clear();
     midiEditors.clear();
     updates.reset();
-    masterPins.clear();
     if (plugins) {
         plugins->closeEditor();
         plugins->stopFindingKinds();
@@ -371,11 +368,6 @@ void MainWindow::buildLayout() {
     panelScroll->setHorizontalPolicy(ui::ScrollArea::Policy::AlwaysOff);
     panelScroll->setVerticalPolicy(ui::ScrollArea::Policy::AlwaysOff);
     panelScroll->setFixedWidth(lane_panel::panelWidth());
-    // the master lane and its row stay at the bottom of the screen, over the tracks scrolling beneath
-    std::unique_ptr<ui::Widget> lane = timeline->takeMasterView();
-    masterPins.push_back(std::make_unique<PinToBottom>(std::move(lane), scroll->viewport(), lanes::masterHeight()));
-    masterPins.push_back(std::make_unique<PinToBottom>(master->releaseFrame(), panelScroll->viewport(),
-                                                       lanes::masterHeight(), theme::scrollbarWidth()));
     ui::ScrollBar* timelineBar = scroll->verticalScrollBar();
     ui::ScrollBar* panelBar = panelScroll->verticalScrollBar();
     timelineBar->valueChanged.connect([panelBar](int v) { panelBar->setValue(v); });
@@ -412,22 +404,28 @@ void MainWindow::buildLayout() {
     auto* line = ui::hbox(central, 0, 0);
     auto left = std::make_unique<ui::VBox>();
     left->spacing = 0;
-    // (the overview, scroll, caption, monitor and panel scroll are the window's children so far)
-    for (ui::Widget* w : std::initializer_list<ui::Widget*>{overview, scroll, caption, cpuMonitor, panelScroll})
+    // (the overview, scroll, caption and panel scroll are the window's children so far)
+    for (ui::Widget* w : std::initializer_list<ui::Widget*>{overview, scroll, caption, panelScroll})
         central->adopt(release(w));
     frameGap = central->add<ui::Widget>();
+    central->adopt(master->releaseFrame());  // (THE MASTER SECTION, lanes.h: the Master row beside the ruler)
+    master->showLanes = [this](bool on) { showTempoLane(on); };  // (its automation button and ✕: BPM, Volume, Pan)
     tempoRow = central->add<TimingLaneRow>(TimingLaneRow::Kind::Tempo, *timeline, [this] { showTempoLane(false); });
     signatureRow =
         central->add<TimingLaneRow>(TimingLaneRow::Kind::Signature, *timeline, [this] { showSignatureLane(false); });
+    volumeRow = central->add<TimingLaneRow>(TimingLaneRow::Kind::Volume, *timeline, [this] { showTempoLane(false); });
+    panRow = central->add<TimingLaneRow>(TimingLaneRow::Kind::Pan, *timeline, [this] { showTempoLane(false); });
     left->addWidget(overview);
     left->addWidget(scroll, 1);
     auto right = std::make_unique<ui::VBox>();
     right->spacing = 0;
     right->addWidget(caption);
     right->addWidget(frameGap);    // (the timeline frame's top: none in the default look)
-    right->addWidget(cpuMonitor);  // same height as the ruler, so the rows still line up
+    right->addWidget(master->frame);  // as tall as the master section's top (lanes::masterHeight), so the rows line up
     right->addWidget(tempoRow);    // (as tall as the tempo lane, while shown)
     right->addWidget(signatureRow);  // (as tall as the time-signature lane)
+    right->addWidget(volumeRow);   // (the master's Volume and Pan lanes: as tall as the tempo lane, shown with it)
+    right->addWidget(panRow);
     right->addWidget(panelScroll, 1);
     line->addLayout(std::move(left), 1);
     line->addLayout(std::move(right));
@@ -446,9 +444,8 @@ void MainWindow::fitTimelineFrame() {
         frameGap->setFixedHeight(std::max(0, top));
         frameGap->setVisible(top > 0);
     }
-    if (masterPins.size() > 1) masterPins[1]->setMargin(theme::scrollbarWidth() + std::max(0, bottom));
-    // (the window no lower than the master row pinned at the bottom and a whole track row above it)
-    panelScroll->setMinimumHeight(lanes::masterHeight() + config::TRACK_H + theme::scrollbarWidth() + std::max(0, bottom));
+    // (the window no lower than a whole track row under the master section)
+    panelScroll->setMinimumHeight(config::TRACK_H + theme::scrollbarWidth() + std::max(0, bottom));
 }
 
 void MainWindow::setExplorerVisible(bool on) {
@@ -724,7 +721,8 @@ void MainWindow::buildViewMenu() {
     explorerAction = menu->addCheckable("&Explorer", true, [this](bool on) { setExplorerVisible(on); }, "Ctrl+E");
     tempoLaneAction = menu->addCheckable("&Tempo lane", lanes::tempoLaneShown(), [this](bool on) { showTempoLane(on); });
     tempoLaneAction->tooltip = "A lane under the ruler with the tempo changes: click to add one, drag it, double-click "
-                               "to type its tempo, right-click for ramps and the timebase";
+                               "to type its tempo, right-click for ramps and the timebase. The master's Volume and Pan "
+                               "lanes show and hide with it";
     signatureLaneAction = menu->addCheckable("Time &signature lane", lanes::signatureLaneShown(),
                                              [this](bool on) { showSignatureLane(on); });
     signatureLaneAction->tooltip = "A lane under the tempo lane with the time signatures: click a bar to add one, drag a "
@@ -763,7 +761,7 @@ void MainWindow::showSignatureLane(bool on) {
 }
 
 void MainWindow::refreshTimingRows() {
-    for (TimingLaneRow* row : {tempoRow, signatureRow})
+    for (TimingLaneRow* row : {tempoRow, signatureRow, volumeRow, panRow})
         if (row) {
             row->fit();
             row->refresh();
@@ -1109,8 +1107,8 @@ void MainWindow::restyle() {
     // set once (the panel's width, the master row's height and margin, the scope's, the Explorer's)
     lanes::setMasterScopeHeight(master->scope->settings.shown ? theme::metric("scope-height", config::SCOPE_H) : 0);
     panelScroll->setFixedWidth(lane_panel::panelWidth());
-    for (auto& pin : masterPins) pin->setHeight(lanes::masterHeight());
-    fitTimelineFrame();  // (the panel's master row's margin too)
+    master->frame->setFixedHeight(lanes::masterHeight());
+    fitTimelineFrame();
     fitExplorerWidth();
     panel->rebuild();
     master->restyle();
@@ -1242,8 +1240,7 @@ void MainWindow::chooseVst2Folders() {
 void MainWindow::showScope(bool on) {
     // Options → Master scope (and "Hide the scope" in its menu): the Master row and lane that much taller
     lanes::setMasterScopeHeight(on ? theme::metric("scope-height", config::SCOPE_H) : 0);
-    master->setScopeShown(on);
-    for (auto& pin : masterPins) pin->setHeight(lanes::masterHeight());
+    master->setScopeShown(on);  // (the Master row that much taller; the timeline's master section starts lower: lanes.h)
     fitTimelineFrame();  // (the window's least height)
     if (scopeAction) scopeAction->setChecked(on);
     timeline->relayout();
@@ -2159,10 +2156,9 @@ void MainWindow::onCpuTimer() {
     std::optional<std::pair<double, double>> load;
     double cur = 0, avg = 0;
     if (engine.isOpen() && engine.cpu.read(config::CPU_AVERAGE_SECONDS, cur, avg)) load = std::make_pair(cur, avg);
-    cpuMonitor->showLoad(load, engine.cpu.late);
     transport->cpu->show(cur, avg, engine.cpu.late, load.has_value());
     feedDiscordPresence(load ? load->second : -1);
-    {  // each track's share of a core (the monitor's tooltip; the rows' bars: Options → CPU per track)
+    {  // each track's share of a core (the title bar's CPU tooltip; the rows' bars: Options → CPU per track)
         std::vector<const Track*> known;
         for (auto& t : *project.tracks) known.push_back(t.get());
         auto shares = engine.trackCpu.read(known);
@@ -2173,7 +2169,11 @@ void MainWindow::onCpuTimer() {
                 for (auto& t : *project.tracks)
                     if (t.get() == s.first) top.emplace_back(t->name, s.second);
             }
-            cpuMonitor->showTracks(top);
+            if (!top.empty()) {  // (what the CPU monitor beside the ruler showed: on the title bar's CPU %)
+                std::string tip = transport->cpu->toolTip() + "\n\nThe costliest tracks (share of one core):";
+                for (auto& [name, share] : top) tip += "\n  " + std::to_string((int)std::lround(share * 100)) + " %  " + name;
+                transport->cpu->setToolTip(tip + "\n(Options → CPU per track shows it on every row)");
+            }
         }
         if (prefs.trackCpu && load)
             for (auto& kv : panel->frames) {

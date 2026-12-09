@@ -90,8 +90,26 @@ void setSignatureLaneShown(bool on) { signatureShown = on; }
 int signatureLaneHeight() {
     return signatureShown ? theme::metric("--signature-lane-height", config::SIGNATURE_LANE_H) : 0;
 }
-int signatureLaneTop() { return rulerHeight() + tempoLaneHeight(); }
-int lanesTop() { return signatureLaneTop() + signatureLaneHeight() + dividerHeight(); }
+int tempoLaneTop() { return masterHeight(); }
+int signatureLaneTop() { return tempoLaneTop() + tempoLaneHeight(); }
+int masterLanesTop() { return signatureLaneTop() + signatureLaneHeight(); }
+std::vector<Lane> masterLanes(const Project& project) {
+    std::vector<Lane> out;
+    int y = masterLanesTop(), h = tempoLaneHeight();  // (0 while hidden: none)
+    for (auto& a : project.master->automation)
+        if (h > 0) {
+            Lane l;
+            l.top = y;
+            l.height = h;
+            l.automation = a;
+            l.owner = project.master;
+            out.push_back(l);
+            y += h;
+        }
+    return out;
+}
+// (the master's two lanes: model.h)
+int lanesTop() { return masterLanesTop() + 2 * tempoLaneHeight() + dividerHeight(); }
 int dividerHeight() { return theme::metric("--master-divider-height", 0); }
 
 int masterHeight() { return rulerHeight() + scopeHeight; }

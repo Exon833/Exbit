@@ -485,6 +485,13 @@ void Project::clear() {
     markers = std::vector<Marker>{};
     midiLinks.clear();
     keyFocusLocked = false;
+    std::vector<AutomationPtr> masterLanes;  // (THE MASTER'S AUTOMATION: its two lanes, empty)
+    for (const char* param : {"Volume", "Pan"}) {
+        masterLanes.push_back(std::make_shared<Automation>());
+        masterLanes.back()->slot = master->controls;
+        masterLanes.back()->param = param;
+    }
+    master->automation = masterLanes;
     createdUnixSeconds = (int64_t)std::time(nullptr);  // (a new project: made now)
 }
 

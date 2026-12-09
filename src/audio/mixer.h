@@ -25,6 +25,8 @@
 // Each track's fader and pan (applyFader) come after its effects; automated (automation::mixerValues),
 // they go in a straight line from their values at the buffer's start to those at its end. Pan is a
 // balance: centre leaves both sides alone; towards one side the other goes down (cos), to silence at ±1.
+// The master's own Volume and Pan lanes (model.h THE MASTER'S AUTOMATION) work the same way on outputs 1/2, after
+// the master effects, read as late as what comes out is (the returned lateness), in playback and renders alike.
 //
 // An audio clip's own gain and fades (Clip::level, each fade of its shape: model.h FADE SHAPES) and its gain
 // envelope (model/clip_envelope.h, walked forwards a STEP at a time) apply before the track's effects (addClip).
